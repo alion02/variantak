@@ -52,7 +52,7 @@ When creating a game, the user can specify:
         - board fill (enabled/disabled),
         - flat out (one side out of pieces to place) (enabled/disabled),
     - snak:
-        - the restriction on changing directions during a spread are loosened,
+        - the restriction on changing directions during a spread is relaxed,
         - drop at least one per visited square restriction is kept,
         - available modes:
             - off,
@@ -101,7 +101,7 @@ When creating a game, the user can specify:
         - spreads are not performed instantly:
             - they travel at a fixed real time speed (configurable, animated linear),
             - dropping does not take any time,
-            - they reserve the next drop square as they travel in order to ensure that no illogical result happens (flat or wall on top of wall or capstone, capstone on top of capstone); specifically prevents:
+            - they reserve the next drop square as they travel in order to ensure that no illogical result happens (flat or wall on top of wall, anything on top of capstone or duck); specifically prevents:
                 - capstone placements,
                 - wall placements if the next drop is not a solo capstone,
                 - another spread reserving this square if the drop of the current reservation would make the new drop illegal (see illogical results),
@@ -110,6 +110,7 @@ When creating a game, the user can specify:
             - cooldown is not applied to placement if it is prevented due to tie resolution,
         - premoves are allowed (execute as soon as off cooldown),
         - countdown at the start of the game, accepts premoves,
+        - compat note: duck is only moved on placements in this mode,
         - technical notes:
             - event-based system with integer timestamps,
             - no client-side prediction,
