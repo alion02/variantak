@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f3e9">
+  <meta name="description" content="Variantak: a table for every kind of Tak. Play standard and variant games, open a room, or review a game.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/board.css">
+  <title>Variantak - The Tak Variant Club</title>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header"><div class="frame header-inner">
+    <a href="/" class="brand" aria-label="Variantak home"><img src="/favicon.svg" alt="" width="36" height="36"><span>variantak<span class="brand-period">.</span></span></a>
+    <nav aria-label="Main navigation" id="navigation">
+      <a href="/" data-nav="play">Play</a><a href="/lobby" data-nav="lobby">Lobby</a><a href="/archive" data-nav="archive">Archive</a>
+    </nav>
+    <div class="head-actions"><button type="button" id="appearance-button" class="button square" title="Appearance" aria-label="Appearance"></button><button type="button" id="account-button" class="button account-button" aria-label="Account"></button></div>
+  </div></header>
+  <main class="frame" id="main"></main>
+  <footer class="site-footer frame"><span>VARIANTAK / THE TAK VARIANT CLUB</span><button type="button" id="shortcut-button">Keyboard shortcuts</button><span class="footer-index">NO. 01 / PLAY WHAT IF.</span></footer>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <noscript><div class="frame">Turn on JavaScript to play Variantak.</div></noscript>
+  <script type="module" src="/dist/client.js"></script>
+</body>
+</html>

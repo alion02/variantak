@@ -1,0 +1,652 @@
+import { randomBytes, randomInt } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname, extname, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
+  normalizeSettings, opposite, visibleSquares,
+} from './rules.js';
+import type { Action, Color, Pos, Settings, State } from './rules.js';
+import { createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
+import type { KungFu } from './kungfu.js';
+
+const colors = ['W', 'B'] as const;
+const root = fileURLToPath(new URL('..', import.meta.url));
+const cookieName = 'variantak';
+const maxBody = 128 * 1024;
+const transferLife = 5 * 60_000;
+type Input = Record<string, unknown>;
+type Preset = { name: string; settings: Settings };
+type Account = { id: string; name: string; prefs: Input; presets: Preset[] };
+type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
+type History = { action?: Action; state: State; actor?: Color; label?: string };
+type Game = {
+  id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
+  created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
+  state: State; history: History[]; clocks?: Record<Color, number>; clockAt?: number;
+  choices?: Partial<Record<Color, Action>>; bans?: Record<Color, Action[]>; runtime?: KungFu;
+};
+type Data = { accounts: Record<string, Account>; sessions: Record<string, string>; transfers: Record<string, Transfer>; games: Record<string, Game> };
+type Access = Color | 'spectator' | 'local';
+
+class RequestError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+const invalid = (message: string): never => { throw new RequestError(message); };
+const id = () => randomBytes(18).toString('base64url');
+const byName = (name: string) => name.normalize('NFKC').toLowerCase();
+const isColor = (v: unknown): v is Color => v === 'W' || v === 'B';
+const isFog = (s: Settings) => s.sides.W.fog || s.sides.B.fog;
+
+function object(value: unknown, field = 'request'): Input {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(`Invalid ${field}`);
+  return value as Input;
+}
+function text(value: unknown, limit: number, field: string): string {
+  if (typeof value !== 'string') return invalid(`Invalid ${field}`);
+  const str = value.trim();
+  if (!str || str.length > limit || /[\p{C}]/u.test(str)) return invalid(`Invalid ${field}`);
+  return str;
+}
+function yesNo(value: unknown, fallback: boolean, field: string): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') return invalid(`Invalid ${field}`);
+  return value;
+}
+function inputPos(value: unknown): Pos {
+  const { x, y } = object(value, 'square');
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
+      Math.abs(x) > 100 || Math.abs(y) > 100) return invalid('Invalid square');
+  return { x, y };
+}
+function inputAction(value: unknown): Action {
+  const raw = object(value, 'action');
+  const duck = raw.duck === undefined ? {} : { duck: inputPos(raw.duck) };
+  if (raw.type === 'place') {
+    if (raw.kind !== 'F' && raw.kind !== 'S' && raw.kind !== 'C') return invalid('Invalid piece');
+    return { type: 'place', at: inputPos(raw.at), kind: raw.kind, ...duck };
+  }
+  if (raw.type === 'spread') {
+    if (!Array.isArray(raw.drops) || !raw.drops.length || raw.drops.length > 9) return invalid('Invalid spread');
+    const drops = raw.drops.map(value => {
+      const { at, count } = object(value, 'drop');
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 9) return invalid('Invalid drop');
+      return { at: inputPos(at), count };
+    });
+    return { type: 'spread', from: inputPos(raw.from), drops, ...duck };
+  }
+  if ((raw.type === 'pie' || raw.type === 'pass') && raw.duck === undefined) return { type: raw.type };
+  return invalid('Invalid action');
+}
+function json(res: ServerResponse, data: unknown, status = 200): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+async function body(req: IncomingMessage): Promise<Input> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBody) {
+      // Drain instead of destroying the connection, so the caller gets JSON.
+      req.resume();
+      throw new RequestError('Request too large', 413);
+    }
+    chunks.push(chunk);
+  }
+  if (!size) return {};
+  let data: unknown;
+  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { return invalid('Invalid JSON'); }
+  return object(data);
+}
+function checkOrigin(req: IncomingMessage): void {
+  if (req.headers['sec-fetch-site'] === 'cross-site') throw new RequestError('Cross-site requests are blocked', 403);
+  if (!req.headers.origin) return;
+  let origin: URL;
+  try { origin = new URL(req.headers.origin); }
+  catch { throw new RequestError('Invalid request origin', 403); }
+  if (origin.host !== req.headers.host || !['https:', 'http:'].includes(origin.protocol)) {
+    throw new RequestError('Cross-site requests are blocked', 403);
+  }
+}
+
+function localActor(game: Game): Color | undefined {
+  if (game.status !== 'live') return;
+  if (game.settings.order === 'simultak') return colors.find(color => !game.choices?.[color]);
+  if (game.settings.order !== 'kung-fu') return game.state.turn;
+}
+function running(game: Game): Color[] {
+  if (!game.clocks || game.status !== 'live') return [];
+  const active = game.settings.order === 'simultak' ? (game.local ? [localActor(game)] : colors.filter(c => !game.choices?.[c]))
+    : game.settings.order === 'kung-fu' ? colors : [game.state.turn];
+  return active.filter((c): c is Color => c !== undefined && game.settings.sides[c].base > 0);
+}
+function clockExpiry(game: Game): number {
+  if (!game.clocks || game.clockAt === undefined) return Infinity;
+  return Math.min(Infinity, ...running(game).map(c => game.clockAt! + game.clocks![c]));
+}
+function updateClock(game: Game, time: number): void {
+  if (!game.clocks || game.clockAt === undefined || time < game.clockAt) return;
+  const elapsed = time - game.clockAt;
+  for (const color of running(game)) game.clocks[color] = Math.max(0, game.clocks[color] - elapsed);
+  game.clockAt = time;
+}
+function increment(game: Game, actor: Color): void {
+  const side = game.settings.sides[actor];
+  if (game.clocks && side.base > 0) game.clocks[actor] = Math.min(Number.MAX_SAFE_INTEGER, game.clocks[actor] + Math.round(side.increment * 1000));
+}
+function endGame(game: Game): void {
+  if (!game.state.result) return;
+  game.status = 'finished';
+  if (game.runtime) game.state = settleKungFu(game.runtime, game.state, game.settings);
+  game.choices = undefined;
+}
+function record(game: Game, entry: Omit<History, 'state'> = {}): void {
+  game.history.push({ ...entry, state: game.state });
+}
+function adjudicate(game: Game, winner: Color | null, reason: string, time: number): void {
+  updateClock(game, time);
+  game.state = { ...game.state, result: { winner, reason } };
+  endGame(game);
+  record(game, { label: reason === 'time' ? 'Time' : 'Resignation', actor: winner ? opposite(winner) : undefined });
+}
+
+function publicSquares(state: State, settings: Settings, actor?: Color): Set<string> {
+  const W = visibleSquares(state, settings, actor ?? 'W');
+  const black = actor ? undefined : visibleSquares(state, settings, 'B');
+  const out = black ? new Set([...W].filter(k => black.has(k))) : W;
+  if (state.duck) out.add(key(state.duck));
+  return out;
+}
+function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color): State {
+  const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
+  const reserves = { W: { stones: settings.sides.W.stones, caps: settings.sides.W.caps },
+    B: { stones: settings.sides.B.stones, caps: settings.sides.B.caps } };
+  for (const stack of Object.values(board)) for (const { color, kind } of stack) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
+  if (actor) reserves[actor] = state.reserves[actor];
+  // The duck is a public neutral blocker, not a player piece hidden by fog.
+  // Publishing it lets every player reject a blocked lift, drop or placement locally.
+  return { ...state, board, reserves, last: state.last.filter(p => visible.has(key(p))) };
+}
+
+/** Do not turn hidden duck targets or hidden blockers into a server error oracle. */
+function validateMove(state: State, settings: Settings, action: Action, actor: Color, simultaneous = false): State {
+  const options = simultaneous ? { ignoreTurn: true, deferTurn: true, deferEnd: true } : {};
+  if (!settings.sides[actor].fog || (action.type !== 'place' && action.type !== 'spread')) {
+    return applyAction(state, settings, action, actor, options);
+  }
+  const squares = visibleSquares(state, settings, actor);
+  const apparent = maskState(state, settings, squares, actor);
+  apparent.reserves = state.reserves; // Openings may consume the opponent's reserves.
+  const candidate = applyAction(apparent, settings, action, actor, options);
+  try { return applyAction(state, settings, action, actor, options); }
+  catch {
+    // Consume the turn just like a placement into an occupied fog square.
+    return { ...state, ply: candidate.ply, turn: candidate.turn, last: [] };
+  }
+}
+
+function prepareRound(game: Game): void {
+  game.choices = {};
+  game.bans ??= { W: [], B: [] };
+  for (const c of colors) {
+    if (!hasLegalAction(game.state, game.settings, c, game.bans[c])) game.choices[c] = { type: 'pass' };
+  }
+  if (colors.every(c => game.choices?.[c]?.type === 'pass')) {
+    const { W, B } = flatCount(game.state, game.settings);
+    game.state = { ...game.state, result: { winner: W > B ? 'W' : B > W ? 'B' : null, reason: 'no-legal-actions' } };
+    endGame(game);
+    record(game, { label: 'No legal actions' });
+  }
+}
+function resolveRound(game: Game): void {
+  const W = game.choices?.W, B = game.choices?.B;
+  if (!W || !B) return;
+  const snapshot = game.state;
+  const black = new Set(impacted(B, game.settings));
+  if (impacted(W, game.settings).some(k => black.has(k))) {
+    game.bans!.W.push(W);
+    game.bans!.B.push(B);
+    record(game, { action: W, actor: 'W', label: 'Conflict' });
+    record(game, { action: B, actor: 'B', label: 'Conflict' });
+    prepareRound(game);
+    return;
+  }
+  // Validate both from the same start, then merge the non-overlapping pieces.
+  // In particular, a newly visible square must not retroactively change whether
+  // a blind placement from this round was allowed.
+  const white = validateMove(snapshot, game.settings, W, 'W', true);
+  const blackState = validateMove(snapshot, game.settings, B, 'B', true);
+  const board = { ...snapshot.board };
+  for (const [action, next] of [[W, white], [B, blackState]] as const) {
+    for (const square of impacted(action, game.settings)) {
+      if (next.board[square]) board[square] = next.board[square];
+      else delete board[square];
+    }
+  }
+  const reserves = { W: { ...snapshot.reserves.W }, B: { ...snapshot.reserves.B } };
+  for (const c of colors) for (const k of ['stones', 'caps'] as const) {
+    reserves[c][k] = white.reserves[c][k] + blackState.reserves[c][k] - snapshot.reserves[c][k];
+  }
+  const last = [...white.last, ...blackState.last];
+  const duck = white.duck !== snapshot.duck ? white.duck : blackState.duck;
+  game.state = { ...snapshot, board, reserves, duck, last, ply: snapshot.ply + 2 };
+  const firstActor = W.type === 'pass' ? 'B' : 'W';
+  const secondActor = opposite(firstActor);
+  game.state = finish(finish(game.state, game.settings, firstActor), game.settings, secondActor);
+  if (W.type !== 'pass') increment(game, 'W');
+  if (B.type !== 'pass') increment(game, 'B');
+  game.bans = { W: [], B: [] };
+  endGame(game);
+  record(game, { action: W, actor: 'W' });
+  record(game, { action: B, actor: 'B' });
+  if (game.status === 'live') prepareRound(game);
+}
+
+function startGame(game: Game, now: number): void {
+  game.status = 'live';
+  if (game.settings.order === 'kung-fu') game.runtime = createKungFu(now);
+  if (colors.some(c => game.settings.sides[c].base > 0)) {
+    const { W, B } = game.settings.sides;
+    game.clocks = { W: Math.round(W.base * 1000), B: Math.round(B.base * 1000) };
+    game.clockAt = game.runtime?.startAt ?? now;
+  }
+  if (game.settings.order === 'simultak') prepareRound(game);
+}
+
+function gameTick(game: Game, until: number, inclusive: boolean): boolean {
+  let dirty = false;
+  while (game.status === 'live') {
+    const clock = clockExpiry(game);
+    const event = game.runtime ? kungFuAt(game.runtime) : Infinity;
+    const at = Math.min(clock, event);
+    if (!Number.isFinite(at) || at > until || (!inclusive && at === until)) break;
+    dirty = true;
+    if (clock <= event) {
+      const expired = running(game).filter(c => game.clockAt! + game.clocks![c] <= at);
+      adjudicate(game, expired.length === 1 ? opposite(expired[0]) : null, 'time', at);
+      break;
+    }
+    updateClock(game, at);
+    for (const change of runKungFu(game.runtime!, game.state, game.settings, at)) {
+      const { state, ...entry } = change;
+      game.state = state;
+      if (entry.action) increment(game, entry.actor);
+      endGame(game);
+      if (entry.action || state.result) record(game, entry);
+    }
+  }
+  return dirty;
+}
+
+function gameRole(game: Game, account: Account): Access {
+  if (game.local && game.seats.W === account.id) return 'local';
+  return colors.find(c => game.seats[c] === account.id) ?? 'spectator';
+}
+function canView(game: Game, account: Account): boolean {
+  if (gameRole(game, account) !== 'spectator') return true;
+  if (game.local || (game.invite && game.invite !== account.id)) return false;
+  return game.status === 'open' || game.spectators;
+}
+
+function initialFrom(game: Game, settings: Settings, index: number): State {
+  if (!Number.isInteger(index) || index < 0 || index >= game.history.length) return invalid('Unknown history position');
+  if (game.settings.size !== settings.size) return invalid('Starting position requires the same board size');
+  const snapshot = game.history[index].state;
+  if ([...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k => settings.holes.includes(k))) {
+    return invalid('A starting piece or duck is on a hole');
+  }
+  const reserves = { W: { ...snapshot.reserves.W }, B: { ...snapshot.reserves.B } };
+  for (const c of colors) for (const k of ['stones', 'caps'] as const) {
+    reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
+    if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
+  }
+  return { board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] };
+}
+
+const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webp': 'image/webp' };
+function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string): void {
+  if (req.method !== 'GET' && req.method !== 'HEAD') throw new RequestError('Not found', 404);
+  const built = pathname.startsWith('/dist/');
+  const fileRoot = resolve(root, built ? 'dist' : 'public');
+  const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
+  if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|rules|ui|create|timeline)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  const ext = extname(path);
+  let content: Buffer;
+  let type = mime[ext];
+  try { content = readFileSync(path); }
+  catch {
+    if (built || (ext && !pathname.startsWith('/game/') && !pathname.startsWith('/games/'))) throw new RequestError('Not found', 404);
+    content = readFileSync(resolve(fileRoot, 'index.html'));
+    type = mime['.html'];
+  }
+  res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Content-Length': content.length });
+  res.end(req.method === 'HEAD' ? undefined : content);
+}
+
+export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(root, 'data'), 'store.json')) {
+  let data: Data;
+  try { data = JSON.parse(readFileSync(dataFile, 'utf8')) as Data; }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    data = { accounts: {}, sessions: {}, transfers: {}, games: {} };
+  }
+  mkdirSync(dirname(dataFile), { recursive: true, mode: 0o700 });
+  const listeners = new Map<ServerResponse, string>();
+  const rate = new Map<string, { count: number; until: number }>();
+  let timer: NodeJS.Timeout | undefined;
+  let closed = false;
+  function save(): void {
+    const pending = `${dataFile}.tmp`;
+    writeFileSync(pending, JSON.stringify(data), { mode: 0o600 });
+    renameSync(pending, dataFile);
+  }
+  function notify(recipients?: Set<string>): void {
+    for (const [res, token] of listeners) {
+      if (recipients && !recipients.has(data.sessions[token])) continue;
+      if (!res.writableEnded && res.writableLength < 8192) res.write('event: update\ndata: {}\n\n');
+    }
+  }
+  function gameAudience(game: Game): Set<string> | undefined {
+    return game.local || game.invite || (!game.spectators && game.status !== 'open')
+      ? new Set([...Object.values(game.seats), ...(game.invite ? [game.invite] : [])]) : undefined;
+  }
+  function schedule(): void {
+    clearTimeout(timer);
+    if (closed) return;
+    let event = Infinity;
+    for (const game of Object.values(data.games)) if (game.status === 'live') {
+      event = Math.min(event, clockExpiry(game), game.runtime ? kungFuAt(game.runtime) + 1 : Infinity);
+    }
+    if (!Number.isFinite(event)) return;
+    timer = setTimeout(() => {
+      try { tick(Date.now(), false); }
+      catch (err) { console.error('Could not persist game events:', err); }
+      schedule();
+    }, Math.min(2_147_483_647, Math.max(1, event - Date.now())));
+    timer.unref();
+  }
+  function tick(now: number, inclusive: boolean): void {
+    const dirty: Game[] = [];
+    for (const game of Object.values(data.games)) if (gameTick(game, now, inclusive)) dirty.push(game);
+    if (!dirty.length) return;
+    save();
+    const audiences = dirty.map(gameAudience);
+    notify(audiences.some(audience => !audience) ? undefined : new Set(audiences.flatMap(audience => [...audience!])));
+  }
+  function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
+    const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+    const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) && data.accounts[data.sessions[cookie]];
+    if (cookie && previous) return { account: previous, token: cookie };
+    const token = id();
+    let name: string;
+    do { name = `Guest-${randomBytes(4).toString('hex')}`; }
+    while (Object.values(data.accounts).some(a => byName(a.name) === byName(name)));
+    const account = { id: id(), name, prefs: {}, presets: [] };
+    data.accounts[account.id] = account;
+    data.sessions[token] = account.id;
+    const secure = req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
+    res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+    save();
+    return { account, token };
+  }
+  function accountView(account: Account, token: string) {
+    const transfer = Object.entries(data.transfers).find(([, t]) => t.starter === token && t.expires > Date.now());
+    return { name: account.name, prefs: account.prefs, presets: account.presets,
+      transfer: transfer ? { code: transfer[0], claimed: !!transfer[1].claimant } : undefined };
+  }
+  function summary(game: Game) {
+    const players: Partial<Record<Color, string>> = {};
+    for (const c of colors) {
+      const seat = game.seats[c];
+      if (seat && data.accounts[seat]) players[c] = data.accounts[seat].name;
+    }
+    const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
+    return { id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local };
+  }
+  function view(game: Game, account: Account) {
+    const role = gameRole(game, account);
+    const actor = role === 'local' ? localActor(game) : isColor(role) ? role : undefined;
+    const masked = game.status !== 'finished' && isFog(game.settings) &&
+      (actor ? game.settings.sides[actor].fog : role !== 'local');
+    const visible = masked ? publicSquares(game.state, game.settings, actor) : undefined;
+    const state = visible ? maskState(game.state, game.settings, visible, actor) : game.state;
+    const history = masked ? game.history.map(({ state, action, actor: moved, label }, index) => {
+      const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
+      const seen = publicSquares(state, game.settings, seat);
+      const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
+      const known = action && (moved === seat || impacted(action, game.settings).every(k => seen.has(k) || before.has(k)));
+      return { state: maskState(state, game.settings, seen, seat), action: known ? action : undefined, actor: moved, label };
+    }) : game.history;
+    const submitted = !!actor && !!game.choices?.[actor];
+    return { ...summary(game), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
+      running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
+      submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
+      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators };
+  }
+  function gameFor(gameId: string, account: Account): Game {
+    const game = /^[A-Za-z0-9_-]{24}$/.test(gameId) && data.games[gameId];
+    if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
+    return game;
+  }
+  function create(input: Input, account: Account, now: number): Game {
+    const settings = normalizeSettings(input.settings);
+    const local = yesNo(input.local, false, 'local play');
+    const spectators = !local && yesNo(input.spectators, true, 'spectators');
+    let invite: string | undefined;
+    if (input.opponent !== undefined && input.opponent !== '') {
+      if (local) return invalid('Local games do not have invitations');
+      const name = byName(text(input.opponent, 24, 'opponent name'));
+      invite = Object.values(data.accounts).find(a => byName(a.name) === name)?.id;
+      if (!invite) throw new RequestError('Opponent not found', 404);
+      if (invite === account.id) return invalid('Choose another account or local play');
+    }
+    if (input.color !== undefined && input.color !== 'random' && !isColor(input.color)) return invalid('Invalid color');
+    const color = isColor(input.color) ? input.color : colors[randomInt(2)];
+    let state = initialState(settings);
+    if (input.source !== undefined) {
+      if (settings.tps) return invalid('Choose either a source game or TPS');
+      const source = object(input.source, 'source');
+      const game = gameFor(String(source.id), account);
+      if (game.status !== 'finished' && (isFog(game.settings) || game.runtime)) return invalid('This position is available after the game ends');
+      if (typeof source.index !== 'number') return invalid('Invalid history position');
+      state = initialFrom(game, settings, source.index);
+    }
+    const game: Game = { id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
+      settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now };
+    if (local) startGame(game, now);
+    return game;
+  }
+  function useActor(game: Game, account: Account, input: Input): Color {
+    const role = gameRole(game, account);
+    if (role === 'spectator') throw new RequestError('You are not playing in this game', 403);
+    if (input.actor !== undefined && !isColor(input.actor)) return invalid('Invalid color');
+    const actor = role === 'local' ? (input.actor ?? localActor(game) ?? game.state.turn) : role;
+    if (input.actor !== undefined && input.actor !== actor) throw new RequestError('Cannot act for the other player', 403);
+    return actor;
+  }
+  function transfer(operation: string, input: Input, token: string, account: Account, req: IncomingMessage, now: number): unknown {
+    for (const [code, t] of Object.entries(data.transfers)) if (t.expires <= now) delete data.transfers[code];
+    if (operation === 'start') {
+      for (const [code, t] of Object.entries(data.transfers)) if (t.starter === token) delete data.transfers[code];
+      const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      let code: string;
+      do { code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (data.transfers[code]);
+      data.transfers[code] = { owner: account.id, starter: token, expires: now + transferLife };
+      save(); notify(new Set([account.id]));
+      return { code };
+    }
+    const code = text(input.code, 4, 'transfer code').toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(code)) return invalid('Invalid transfer code');
+    if (operation === 'claim') {
+      const peer = req.socket.remoteAddress ?? token;
+      for (const [ip, entry] of rate) if (entry.until <= now) rate.delete(ip);
+      const entry = rate.get(peer) ?? { count: 0, until: now + 60_000 };
+      if (++entry.count > 30) throw new RequestError('Too many attempts; try again later', 429);
+      rate.set(peer, entry);
+    }
+    const t = data.transfers[code];
+    if (!t) throw new RequestError('Unknown or expired transfer code', 404);
+    if (operation === 'claim') {
+      if (t.owner === account.id) return invalid('Open the claim on another device or browser');
+      if (t.claimant && t.claimant !== token) throw new RequestError('This code has already been claimed', 409);
+      t.claimant = token;
+      save(); notify(new Set([t.owner]));
+      return { ok: true };
+    }
+    if (t.starter !== token || t.owner !== account.id) throw new RequestError('Confirm the claim on the device that created the code', 403);
+    if (!t.claimant) return invalid('No claim to confirm');
+    data.sessions[t.claimant] = account.id;
+    delete data.transfers[code];
+    save(); notify(new Set([account.id]));
+    return { ok: true };
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    try {
+      let path: string;
+      try { path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname); }
+      catch { return invalid('Invalid request path'); }
+      if (!path.startsWith('/api/')) { staticFile(req, res, path); return; }
+      const method = req.method;
+      if (method !== 'GET') checkOrigin(req);
+      const input = method === 'POST' || method === 'PATCH' ? await body(req) : {};
+      const now = Date.now();
+      tick(now, false);
+      const { account, token } = accountFor(req, res);
+      if (method === 'GET' && path === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+        res.write('retry: 1000\n\nevent: update\ndata: {}\n\n');
+        listeners.set(res, token);
+        const heartbeat = setInterval(() => { if (res.writableLength < 8192) res.write(': ping\n\n'); }, 15000);
+        heartbeat.unref();
+        res.on('close', () => { clearInterval(heartbeat); listeners.delete(res); });
+        return;
+      }
+      if (method === 'GET' && path === '/api/bootstrap') {
+        const games = Object.values(data.games).filter(g => canView(g, account)).sort((a, b) => b.created - a.created);
+        json(res, { account: accountView(account, token), open: games.filter(g => g.status === 'open').map(summary),
+          active: games.filter(g => g.status === 'live').map(summary), finished: games.filter(g => g.status === 'finished').map(summary) });
+        return;
+      }
+      if (method === 'PATCH' && path === '/api/account') {
+        const name = input.name === undefined ? account.name : text(input.name, 24, 'name');
+        if (Object.values(data.accounts).some(a => a.id !== account.id && byName(a.name) === byName(name))) {
+          throw new RequestError('This name is taken', 409);
+        }
+        const prefs = input.prefs === undefined ? account.prefs : { ...account.prefs, ...object(input.prefs, 'preferences') };
+        let presets = account.presets;
+        if (input.presets !== undefined) {
+          if (!Array.isArray(input.presets) || input.presets.length > 50) return invalid('Invalid presets');
+          presets = input.presets.map(value => {
+            const p = object(value, 'preset');
+            return { name: text(p.name, 40, 'preset name'), settings: normalizeSettings(p.settings) };
+          });
+          if (new Set(presets.map(p => byName(p.name))).size !== presets.length) return invalid('Preset names must be unique');
+        }
+        const renamed = name !== account.name;
+        Object.assign(account, { name, prefs, presets });
+        save(); notify(renamed ? undefined : new Set([account.id]));
+        json(res, accountView(account, token));
+        return;
+      }
+      const transferPath = /^\/api\/transfer\/(start|claim|confirm)$/.exec(path);
+      if (method === 'POST' && transferPath) { json(res, transfer(transferPath[1], input, token, account, req, now)); return; }
+      if (method === 'POST' && path === '/api/games') {
+        const game = create(input, account, now);
+        data.games[game.id] = game;
+        save(); notify(gameAudience(game));
+        json(res, { id: game.id }, 201);
+        return;
+      }
+      const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|resign))?$/.exec(path);
+      if (gamePath) {
+        const game = gameFor(gamePath[1], account);
+        const actionPath = gamePath[2];
+        if (method === 'GET' && !actionPath) { json(res, view(game, account)); return; }
+        if (method === 'POST' && actionPath) {
+          if (actionPath === 'join') {
+            if (gameRole(game, account) !== 'spectator') { json(res, { id: game.id }); return; }
+            if (game.status !== 'open') throw new RequestError('Game is not open', 409);
+            const seat = colors.find(c => !game.seats[c]);
+            if (!seat) throw new RequestError('Room is full', 409);
+            game.seats[seat] = account.id;
+            startGame(game, now);
+            save(); notify(game.invite ? gameAudience(game) : undefined);
+            json(res, { id: game.id });
+            return;
+          }
+          if (game.status !== 'live') throw new RequestError('Game is not live', 409);
+          // At a clock deadline, the clock is authoritative even before the timer callback.
+          if (clockExpiry(game) <= now) {
+            gameTick(game, now, true);
+            save(); notify(gameAudience(game));
+            throw new RequestError('Time has expired', 409);
+          }
+          const actor = useActor(game, account, input);
+          let audience = gameAudience(game);
+          if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
+          else {
+            const action = inputAction(input.action);
+            if (game.runtime) {
+              submitKungFu(game.runtime, game.state, game.settings, action, actor, now);
+              audience = new Set([account.id]);
+            } else if (game.choices) {
+              if (game.local && actor !== localActor(game)) return invalid('Choose the next local player');
+              if (game.choices[actor]) throw new RequestError('Action already submitted for this round', 409);
+              if (action.type === 'pass') return invalid('Passing is automatic when no action is available');
+              if (game.bans![actor].some(a => actionId(a, game.settings) === actionId(action, game.settings))) return invalid('Action was banned by a conflict');
+              validateMove(game.state, game.settings, action, actor, true);
+              updateClock(game, now);
+              game.choices[actor] = action;
+              if (game.choices.W && game.choices.B) resolveRound(game);
+              else audience = new Set([account.id]);
+            } else {
+              const next = validateMove(game.state, game.settings, action, actor);
+              updateClock(game, now);
+              game.state = next;
+              if (action.type === 'pie') {
+                [game.seats.W, game.seats.B] = [game.seats.B, game.seats.W];
+                game.pieAt = game.history.length;
+                if (game.clocks) [game.clocks.W, game.clocks.B] = [game.clocks.B, game.clocks.W];
+              } else increment(game, actor);
+              endGame(game);
+              record(game, { action, actor });
+            }
+          }
+          save(); notify(audience);
+          json(res, { id: game.id });
+          return;
+        }
+      }
+      throw new RequestError('Not found', 404);
+    } catch (error) {
+      if (res.headersSent) { res.end(); return; }
+      if (error instanceof RequestError) json(res, { error: error.message }, error.status);
+      else if (error instanceof Error && !('code' in error)) json(res, { error: error.message }, 400);
+      else { console.error(error); json(res, { error: 'Server error' }, 500); }
+    } finally { schedule(); }
+  });
+  server.requestTimeout = 30_000;
+  server.on('close', () => { closed = true; clearTimeout(timer); });
+  schedule();
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const port = Number(process.env.PORT ?? process.env.PASEO_PORT ?? 3000);
+  const host = process.env.HOST || '0.0.0.0';
+  const server = createApp();
+  server.listen(port, host, () => {
+    const address = server.address();
+    console.log(`Variantak listening on ${host}:${typeof address === 'object' ? address?.port : address}`);
+  });
+}

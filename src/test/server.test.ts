@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createApp } from '../server.js';
+import { defaultSettings } from '../rules.js';
+import type { Action, Color, Settings, State } from '../rules.js';
+
+function settings(overrides: Partial<Settings> = {}): Settings {
+  const out = defaultSettings(5);
+  for (const side of Object.values(out.sides)) {
+    side.base = 0; side.road = 'off'; side.fill = side.flatOut = false;
+  }
+  return { ...out, opening: 'none', ...overrides };
+}
+async function fixture(t: TestContext) {
+  const path = await mkdtemp(join(tmpdir(), 'variantak-'));
+  const file = join(path, 'store.json');
+  let server: ReturnType<typeof createApp> | undefined;
+  let origin: string;
+  async function stop() {
+    if (server) await new Promise<void>((done, fail) => server!.close(error => error ? fail(error) : done()));
+    server = undefined;
+  }
+  async function start() {
+    server = createApp(file);
+    await new Promise<void>((done, fail) => server!.listen(0, '127.0.0.1', done).once('error', fail));
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    origin = `http://127.0.0.1:${address.port}`;
+  }
+  await start();
+  t.after(async () => { await stop(); await rm(path, { recursive: true, force: true }); });
+  function browser() {
+    let cookie: string | undefined;
+    return async function req<T>(path: string, method = 'GET', payload?: object, expected = 200): Promise<T> {
+      const res = await fetch(`${origin}${path}`, { method, headers: { ...(cookie ? { Cookie: cookie } : {}),
+        ...(payload ? { 'Content-Type': 'application/json' } : {}) }, body: payload ? JSON.stringify(payload) : undefined });
+      cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+      const body = await res.json();
+      assert.equal(res.status, expected, JSON.stringify(body));
+      if (expected >= 400) assert.equal(typeof body.error, 'string');
+      return body as T;
+    };
+  }
+  return { browser, restart: async () => { await stop(); await start(); }, origin: () => origin };
+}
+type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
+type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; finished: { id: string }[] };
+type View = { role: string; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
+  running: Color[]; banned?: Action[]; history: { action?: Action; actor?: Color; label?: string }[] };
+const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
+
+test('private challenge, account confirmation, persistence, and archive position', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), stranger = f.browser();
+  await a('/api/account', 'PATCH', { name: 'Alice', prefs: { coords: false }, presets: [{ name: 'Classic', settings: settings() }] });
+  await b('/api/account', 'PATCH', { name: 'Bob' });
+  await stranger('/api/account', 'PATCH', { name: 'ALICE' }, 409);
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  assert.equal((await b<Bootstrap>('/api/bootstrap')).open[0].id, id);
+  assert.equal((await stranger<Bootstrap>('/api/bootstrap')).open.length, 0);
+  await stranger(game, 'GET', undefined, 404);
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { actor: 'B', action: flat(0) }, 403);
+  await a(`${game}/action`, 'POST', { action: flat(0) });
+  const { code } = await a<{ code: string }>('/api/transfer/start', 'POST', {});
+  assert.match(code, /^[0-9A-Z]{4}$/);
+  await stranger('/api/transfer/claim', 'POST', { code });
+  assert.notEqual((await stranger<Bootstrap>('/api/bootstrap')).account.name, 'Alice');
+  assert.deepEqual((await a<Bootstrap>('/api/bootstrap')).account.transfer, { code, claimed: true });
+  await stranger('/api/transfer/confirm', 'POST', { code }, 403);
+  await a('/api/transfer/confirm', 'POST', { code });
+  await f.restart();
+  assert.equal((await stranger<Bootstrap>('/api/bootstrap')).account.name, 'Alice');
+  assert.deepEqual((await stranger<Bootstrap>('/api/bootstrap')).account.prefs, { coords: false });
+  assert.equal((await stranger<View>(game)).role, 'W');
+  await b(`${game}/resign`, 'POST', {});
+  assert.equal((await a<View>(game)).state.result?.winner, 'W');
+  const fork = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), source: { id, index: 1 }, local: true }, 201);
+  assert.equal((await a<View>(`/api/games/${fork.id}`)).state.board['0,0'][0].color, 'W');
+});
+
+test('fog strips the start TPS, hidden stack, history move, and spectator state', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ tps: '2,x4/x5/x5/x5/x5 1 2' });
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  assert.equal((await observer<Bootstrap>('/api/bootstrap')).open[0].settings.tps, '');
+  await b(`${game}/join`, 'POST', {});
+  const white = await a<View>(game);
+  assert.equal(white.settings.tps, '');
+  assert.deepEqual(white.state.board, {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 4) });
+  assert.equal((await a<View>(game)).state.turn, 'B');
+  await b(`${game}/action`, 'POST', { action: flat(1, 4) });
+  assert.equal((await a<View>(game)).history.at(-1)?.action, undefined);
+  assert.deepEqual((await observer<View>(game)).state.board, {});
+  await a('/api/games', 'POST', { settings: s, source: { id, index: 0 } }, 400);
+  await a(`${game}/resign`, 'POST', {});
+  assert.equal((await observer<View>(game)).settings.tps, s.tps);
+  assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
+});
+
+test('local simultak alternates secret submissions, then bans and clears collisions', async t => {
+  const f = await fixture(t);
+  const a = f.browser();
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings({ order: 'simultak' }), local: true }, 201);
+  const game = `/api/games/${id}`;
+  assert.equal((await a<View>(game)).actor, 'W');
+  await a(`${game}/action`, 'POST', { action: flat(0), actor: 'W' });
+  const black = await a<View>(game);
+  assert.equal(black.actor, 'B');
+  assert.equal(black.ready, true);
+  assert.equal(black.submitted, false);
+  assert.equal(black.history.length, 1);
+  assert.deepEqual(black.state.board, {});
+  await a(`${game}/action`, 'POST', { action: flat(0), actor: 'B' });
+  const conflict = await a<View>(game);
+  assert.equal(conflict.actor, 'W');
+  assert.deepEqual(conflict.banned, [flat(0)]);
+  assert.deepEqual(conflict.state.board, {});
+  await a(`${game}/action`, 'POST', { action: flat(0), actor: 'W' }, 400);
+  await a(`${game}/action`, 'POST', { action: flat(1), actor: 'W' });
+  await a(`${game}/action`, 'POST', { action: flat(2), actor: 'B' });
+  const resolved = await a<View>(game);
+  assert.deepEqual(resolved.banned, []);
+  assert.equal(resolved.state.board['1,0'][0].color, 'W');
+  assert.equal(resolved.state.board['2,0'][0].color, 'B');
+});
+
+test('serves all browser modules and resolves clocks without a client move', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  for (const path of ['/game/example', '/dist/client.js', '/dist/rules.js', '/dist/timeline.js']) {
+    const res = await fetch(`${f.origin()}${path}`);
+    await res.arrayBuffer();
+    assert.equal(res.status, 200, path);
+  }
+  assert.equal((await fetch(`${f.origin()}/dist/server.js`)).status, 404);
+  const s = settings();
+  s.sides.W.base = 0.25;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  assert.deepEqual((await a<View>(game)).running, ['W']);
+  await delay(320);
+  const ended = await a<View>(game);
+  assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
+  assert.equal(ended.status, 'finished');
+});

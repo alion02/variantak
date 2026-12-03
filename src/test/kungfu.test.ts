@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createKungFu, kungFuAt, kungFuView, runKungFu, submitKungFu } from '../kungfu.js';
+import { defaultSettings, initialState } from '../rules.js';
+import type { Action, Kind, Settings } from '../rules.js';
+
+const flatAt = (x: number, kind: Kind = 'F', y = 0): Action => ({ type: 'place', at: { x, y }, kind });
+const spread = (x: number, ...drops: number[]): Action => ({ type: 'spread', from: { x, y: 0 },
+  drops: drops.map(at => ({ at: { x: at, y: 0 }, count: 1 })) });
+function settings(tps = ''): Settings {
+  const s = defaultSettings(5);
+  s.order = 'kung-fu'; s.opening = 'none'; s.travelMs = 100; s.placementMs = 350; s.movementMs = 200;
+  s.tps = tps;
+  for (const side of Object.values(s.sides)) { side.fill = side.flatOut = false; side.road = 'off'; }
+  return s;
+}
+
+test('countdown and equal-time placements resolve White first without charging the loser', () => {
+  const s = settings();
+  s.sides.B.fog = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, flatAt(0), 'B', 1400);
+  submitKungFu(run, state, s, flatAt(0), 'W', 1500);
+  assert.equal(kungFuAt(run), 4000);
+  assert.deepEqual(runKungFu(run, state, s, 3999), []);
+  const events = runKungFu(run, state, s, 4000);
+  assert.deepEqual(events.map(e => e.actor), ['W']);
+  state = events[0].state;
+  assert.equal(run.placements.B, undefined);
+  assert.equal(run.placements.W, 4350);
+  assert.equal(run.squares['0,0'], 4200);
+  submitKungFu(run, state, s, flatAt(1), 'B', 4010);
+  submitKungFu(run, state, s, flatAt(2), 'W', 4010);
+  assert.equal(kungFuAt(run), 4010);
+  state = runKungFu(run, state, s, 4010)[0].state;
+  assert.equal(state.board['1,0'][0].color, 'B');
+  assert.equal(kungFuAt(run), 4350);
+});
+
+test('one leg is published at a time; reservations permit a flat but reject a blocker', () => {
+  const s = settings('x5/x5/x5/x5/11C,x4 1 2');
+  s.sides.B.caps = 2;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1, 2), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  assert.equal(state.board['0,0'], undefined);
+  assert.equal(run.squares['0,0'], 4200);
+  assert.deepEqual(kungFuView(run, new Set(['1,0']), 'B').flights, []);
+  const [flight] = kungFuView(run, new Set(['0,0', '1,0']), 'B').flights;
+  assert.deepEqual(Object.keys(flight).sort(), ['actor', 'arrive', 'depart', 'from', 'pieces', 'to']);
+  assert.deepEqual(flight.to, { x: 1, y: 0 });
+  assert.equal(flight.arrive, 4100);
+  submitKungFu(run, state, s, flatAt(1, 'S'), 'B', 4010);
+  assert.equal(runKungFu(run, state, s, 4010).length, 0);
+  submitKungFu(run, state, s, flatAt(1, 'C'), 'B', 4020);
+  assert.equal(runKungFu(run, state, s, 4020).length, 0);
+  assert.equal(run.placements.B, undefined);
+  submitKungFu(run, state, s, flatAt(1), 'B', 4030);
+  state = runKungFu(run, state, s, 4030)[0].state;
+  assert.equal(state.board['1,0'][0].color, 'B');
+  [state] = runKungFu(run, state, s, 4100).map(e => e.state);
+  assert.deepEqual(kungFuView(run).flights[0].to, { x: 2, y: 0 });
+  state = runKungFu(run, state, s, 4200)[0].state;
+  assert.equal(state.board['2,0'][0].kind, 'C');
+  assert.equal(run.squares['2,0'], 4400);
+});
+
+test('a later impossible reservation truncates the recorded spread and drops the rest', () => {
+  const s = settings('x5/x5/x5/x5/11C,x4 1 2');
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1, 2), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  submitKungFu(run, state, s, flatAt(2, 'C'), 'B', 4050);
+  state = runKungFu(run, state, s, 4050)[0].state;
+  const completed = runKungFu(run, state, s, 4100)[0];
+  assert.deepEqual(completed.action, { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] });
+  assert.equal(completed.label, 'Spread stopped');
+  assert.deepEqual(completed.state.board['1,0'].map(p => p.kind), ['F', 'C']);
+  assert.equal(run.flights.length, 0);
+});
+
+test('a wall is permitted for a reserved final capstone and the duck cannot occupy a reservation', () => {
+  const s = settings('x5/x5/x5/x5/1C,x4 1 2');
+  s.sides.B.duck = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  submitKungFu(run, state, s, { ...flatAt(2), duck: { x: 1, y: 0 } }, 'B', 4010);
+  assert.equal(runKungFu(run, state, s, 4010).length, 0);
+  submitKungFu(run, state, s, { ...flatAt(1, 'S'), duck: { x: 2, y: 0 } }, 'B', 4020);
+  state = runKungFu(run, state, s, 4020)[0].state;
+  assert.equal(state.board['1,0'][0].kind, 'S');
+  state = runKungFu(run, state, s, 4100)[0].state;
+  assert.deepEqual(state.board['1,0'].map(p => p.kind), ['F', 'C']);
+  assert.deepEqual(state.duck, { x: 2, y: 0 });
+});
+
+test('fog spends the placement cooldown if the new duck target was secretly occupied', () => {
+  const s = settings('x5/x5/x5/x5/2,x4 1 2');
+  s.sides.W.duck = s.sides.W.fog = true;
+  const run = createKungFu(1000);
+  const state = initialState(s);
+  submitKungFu(run, state, s, { ...flatAt(1), duck: { x: 0, y: 0 } }, 'W', 4000);
+  const attempt = runKungFu(run, state, s, 4000)[0];
+  assert.equal(attempt.state.board, state.board);
+  assert.equal(attempt.state.duck, state.duck);
+  assert.deepEqual(attempt.state.last, []);
+  assert.equal(run.placements.W, 4350);
+});

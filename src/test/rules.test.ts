@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  actionId, applyAction, defaultSettings, finish, flatCount, hasLegalAction, hasRoad, impacted, initialState,
+  legalSpreadSteps, normalizeSettings, visibleSquares,
+} from '../rules.js';
+import type { Action, Color, Kind, Piece, Pos, Settings, State } from '../rules.js';
+
+const p = (x: number, y: number): Pos => ({ x, y });
+const piece = (color: Color, kind: Kind = 'F'): Piece => ({ color, kind });
+const place = (x: number, y: number, kind: Kind = 'F'): Action => ({ type: 'place', at: p(x, y), kind });
+const spread = (from: Pos, ...drops: [number, number, number][]): Action => ({
+  type: 'spread', from, drops: drops.map(([x, y, count]) => ({ at: p(x, y), count })),
+});
+const open = { opening: 'none' };
+const active = (settings: Settings, board: State['board'], turn: Color = 'W'): State => ({
+  ...initialState(settings), board, ply: 4, turn,
+});
+
+function playOpening(opening: Settings['opening']): { s: Settings; before: State; after: State } {
+  const s = normalizeSettings({ opening });
+  const before = initialState(s);
+  const after = applyAction(before, s, place(2, 2));
+  return { s, before, after };
+}
+
+test('normalization validates input and merges asymmetric defaults independently', () => {
+  const s = normalizeSettings({ size: 6, holes: ['A1', '0,0', 'f6'], komi: -0.5,
+    order: 'kung-fu', sides: { B: { walls: false, carry: 9 } } });
+  assert.equal(s.opening, 'none');
+  assert.deepEqual(s.holes, ['0,0', '5,5']);
+  assert.equal(s.sides.W.stones, 30);
+  assert.equal(s.sides.W.carry, 6);
+  assert.equal(s.sides.W.walls, true);
+  assert.equal(s.sides.B.walls, false);
+  assert.equal(s.sides.B.carry, 9);
+  assert.throws(() => normalizeSettings({ size: 10 }), /size/i);
+  assert.throws(() => normalizeSettings({ komi: 0.25 }), /half-integer/);
+  assert.throws(() => normalizeSettings({ holes: ['f6'] }), /hole/i);
+  assert.throws(() => normalizeSettings({ opening: 'pie', order: 'simultak' }), /opening/i);
+  assert.throws(() => normalizeSettings({ sides: { W: { carry: 0 } } }), /carry/i);
+  assert.throws(() => normalizeSettings({ sides: { W: { voidCaps: 'yes' } } }), /void/i);
+});
+
+test('reads TPS bottom-first stacks, active color, reserve counts and a duck', () => {
+  const s = normalizeSettings({ ...open, size: 3, holes: ['b2'], komi: 1.5,
+    sides: { W: { caps: 1 } }, tps: '[TPS "21C,x,2S/D,x2/x,1,x 2 7"]' });
+  const state = initialState(s);
+  assert.equal(state.turn, 'B');
+  assert.equal(state.ply, 13);
+  assert.deepEqual(state.board, { '0,2': [piece('B'), piece('W', 'C')], '2,2': [piece('B', 'S')], '1,0': [piece('W')] });
+  assert.deepEqual(state.duck, p(0, 1));
+  assert.deepEqual(state.reserves, { W: { stones: 9, caps: 0 }, B: { stones: 8, caps: 0 } });
+  assert.deepEqual(flatCount(state, s), { W: 1, B: 1.5 });
+  assert.throws(() => normalizeSettings({ size: 3, tps: 'x3/x3/x,2C,x 1 2' }), /reserves/);
+  assert.throws(() => normalizeSettings({ size: 3, tps: 'x3/x2/x3 1 2' }), /width/);
+  assert.throws(() => normalizeSettings({ size: 3, tps: 'D,D,x/x3/x3 1 2' }), /duck/);
+  assert.throws(() => normalizeSettings({ size: 3, holes: ['b1'], tps: 'x3/x3/x,1,x 1 2' }), /square/);
+});
+
+test('swap, double, Danish and no-edge openings charge the right reserves', () => {
+  const swap = playOpening('swap');
+  assert.deepEqual(swap.after.board['2,2'], [piece('B')]);
+  assert.equal(swap.after.reserves.B.stones, swap.before.reserves.B.stones - 1);
+  assert.throws(() => applyAction(swap.after, swap.s, place(3, 3, 'S')), /opening/i);
+  const afterBlack = applyAction(swap.after, swap.s, place(3, 3));
+  assert.deepEqual(afterBlack.board['3,3'], [piece('W')]);
+  assert.equal(afterBlack.reserves.W.stones, swap.before.reserves.W.stones - 1);
+  assert.deepEqual(swap.before.board, {});
+
+  const double = playOpening('double');
+  assert.deepEqual(double.after.board['2,2'], [piece('B'), piece('B')]);
+  assert.equal(double.after.reserves.B.stones, double.before.reserves.B.stones - 2);
+  const danish = playOpening('danish');
+  assert.deepEqual(danish.after.board['2,2'], [piece('B'), piece('W')]);
+  assert.equal(danish.after.reserves.W.stones, danish.before.reserves.W.stones - 1);
+  assert.deepEqual(applyAction(danish.after, danish.s, place(3, 3, 'C')).board['3,3'], [piece('B', 'C')]);
+  const noedge = playOpening('noedge');
+  assert.throws(() => applyAction(noedge.before, noedge.s, place(0, 2)), /edge/);
+  assert.doesNotThrow(() => applyAction(noedge.after, noedge.s, place(0, 2)));
+});
+
+test('pie changes seats outside the engine and does not consume the next board move', () => {
+  const { s, after } = playOpening('pie');
+  const action: Action = { type: 'pie' };
+  assert.throws(() => applyAction(after, s, action, 'W'), /turn/);
+  const swapped = applyAction(after, s, action, 'B');
+  assert.deepEqual(swapped.board, after.board);
+  assert.equal(swapped.ply, 1);
+  assert.equal(swapped.turn, 'B');
+  assert.throws(() => applyAction(swapped, s, action, 'B'), /pie/);
+  assert.equal(applyAction(swapped, s, place(1, 1)).turn, 'W');
+});
+
+test('alternating, doubled and Thue-Morse orders advance without consuming deferred turns', () => {
+  const cases = [
+    ['alternating', 'WBWBWBWBW'], ['doubled', 'WBBWWBBWW'], ['thue-morse', 'WBBWBWWBB'],
+  ] as const;
+  for (const [order, sequence] of cases) {
+    const settings = normalizeSettings({ ...open, order });
+    const start = initialState(settings);
+    assert.equal(applyAction(start, settings, place(0, 0), 'W', { deferTurn: true }).turn, 'W');
+    let state = start;
+    let turns = state.turn as string;
+    for (let i = 0; i < 8; i++) {
+      state = applyAction(state, settings, place(i % 4, Math.floor(i / 4)));
+      turns += state.turn;
+    }
+    assert.equal(turns, sequence, order);
+  }
+});
+
+test('spreads move a top slice bottom first and flatten only with a lone final capstone', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { carry: 2, walls: false } } });
+  const state = active(s, { '0,0': [piece('B'), piece('W'), piece('W', 'C')], '2,0': [piece('B', 'S')] });
+  assert.throws(() => applyAction(state, s, spread(p(0, 0), [1, 0, 2], [2, 0, 1])), /carry/);
+  assert.throws(() => applyAction(state, s, spread(p(0, 0), [2, 0, 1])), /drop/);
+  assert.throws(() => applyAction(state, s, spread(p(0, 0), [1, 0, 0])), /positive/);
+  assert.throws(() => applyAction(state, s, place(1, 1, 'S')), /Walls/);
+  const next = applyAction(state, s, spread(p(0, 0), [1, 0, 1], [2, 0, 1]));
+  assert.deepEqual(next.board, {
+    '0,0': [piece('B')], '1,0': [piece('W')], '2,0': [piece('B'), piece('W', 'C')],
+  });
+  assert.deepEqual(next.last, [p(0, 0), p(1, 0), p(2, 0)]);
+  assert.deepEqual(state.board['2,0'], [piece('B', 'S')]);
+
+  const blocked = active(s, { '0,0': [piece('W'), piece('W', 'C')], '1,0': [piece('B', 'S')] });
+  assert.throws(() => applyAction(blocked, s, spread(p(0, 0), [1, 0, 2])), /drop/);
+  assert.deepEqual(applyAction(blocked, s, spread(p(0, 0), [1, 0, 1])).board['1,0'], [piece('B'), piece('W', 'C')]);
+});
+
+test('snak direction and revisits distinguish all five modes', () => {
+  const cases = [
+    ['off', false, false, false], ['full', true, true, true], ['snake', true, false, true],
+    ['unique', true, false, false], ['stutterstep', false, true, false],
+  ] as const;
+  const turn = spread(p(1, 1), [2, 1, 1], [2, 2, 1]);
+  const reverse = spread(p(1, 1), [2, 1, 1], [1, 1, 1]);
+  const loop = spread(p(1, 1), [2, 1, 1], [2, 2, 1], [1, 2, 1], [1, 1, 1]);
+  for (const [snak, ...expected] of cases) {
+    const settings = normalizeSettings({ ...open, sides: { W: { snak } } });
+    const start = active(settings, { '1,1': Array.from({ length: 4 }, () => piece('W')) });
+    for (const [i, action] of [turn, reverse, loop].entries()) {
+      if (expected[i]) assert.doesNotThrow(() => applyAction(start, settings, action), `${snak}/${i}`);
+      else assert.throws(() => applyAction(start, settings, action), /drop/, `${snak}/${i}`);
+    }
+  }
+});
+
+test('wraps spreads and deduplicates normalized impacted squares and action bans', () => {
+  const settings = normalizeSettings({ ...open, size: 3, torus: true, sides: { W: { duck: true } } });
+  const start = active(settings, { '0,1': [piece('W'), piece('W'), piece('W')] });
+  const action = { ...spread(p(0, 1), [-1, 1, 1], [-2, 1, 1], [-3, 1, 1]), duck: p(4, 2) };
+  const canonical = { ...spread(p(0, 1), [2, 1, 1], [1, 1, 1], [0, 1, 1]), duck: p(1, 2) };
+  assert.deepEqual(impacted(action, settings), ['0,1', '2,1', '1,1', '1,2']);
+  assert.equal(actionId(action, settings), actionId(canonical, settings));
+  const next = applyAction(start, settings, action);
+  assert.deepEqual(next.duck, p(1, 2));
+  assert.equal(next.result?.winner, 'W');
+});
+
+test('void drops outside and into holes can be lost or returned to each piece owner', () => {
+  const s = normalizeSettings({ ...open, holes: ['b1'], sides: { W: { snak: 'full', void: 'return' } } });
+  const start = active(s, { '0,0': [piece('B'), piece('W'), piece('W', 'C')] });
+  const action = spread(p(0, 0), [-1, 0, 1], [0, 0, 1], [1, 0, 1]);
+  assert.throws(() => applyAction(start, s, action), /drop/);
+  s.sides.W.voidCaps = true;
+  const returned = applyAction(start, s, action);
+  assert.deepEqual(returned.board, { '0,0': [piece('W')] });
+  assert.equal(returned.reserves.B.stones, start.reserves.B.stones + 1);
+  assert.equal(returned.reserves.W.caps, start.reserves.W.caps + 1);
+  s.sides.W.void = 'remove';
+  assert.deepEqual(applyAction(start, s, action).reserves, start.reserves);
+  s.sides.W.void = 'off';
+  assert.throws(() => applyAction(start, s, action), /drop/);
+});
+
+test('duck must move to an empty different square and totally blocks a spread', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { duck: true } } });
+  const start = { ...active(s, { '0,0': [piece('W', 'C')] }), duck: p(1, 0) };
+  assert.throws(() => applyAction(start, s, spread(p(0, 0), [1, 0, 1])), /drop/);
+  assert.throws(() => applyAction(start, s, place(1, 0)), /square/);
+  assert.throws(() => applyAction(start, s, place(0, 1)), /duck/);
+  assert.throws(() => applyAction(start, s, { ...place(0, 1), duck: p(1, 0) }), /empty/);
+  const moved = applyAction(start, s, { ...spread(p(0, 0), [0, 1, 1]), duck: p(0, 0) });
+  assert.deepEqual(moved.duck, p(0, 0));
+  const kung = normalizeSettings({ order: 'kung-fu', sides: { W: { duck: true } } });
+  assert.deepEqual(applyAction(start, kung, spread(p(0, 0), [0, 1, 1])).duck, p(1, 0));
+  assert.throws(() => applyAction(start, kung, place(0, 1)), /duck/);
+});
+
+test('flat outcomes include komi and honor asymmetric termination triggers', () => {
+  const s = normalizeSettings({ ...open, size: 3, komi: 0.5, sides: {
+    W: { stones: 1, flatOut: false, fill: false }, B: { stones: 1 },
+  } });
+  const white = applyAction(initialState(s), s, place(0, 0));
+  assert.equal(white.result, undefined);
+  const black = applyAction(white, s, place(1, 0));
+  assert.deepEqual(flatCount(black, s), { W: 1, B: 1.5 });
+  assert.deepEqual(black.result, { winner: 'B', reason: 'flat-out' });
+  assert.throws(() => applyAction(black, s, place(2, 0)), /ended/);
+  const almostFull = normalizeSettings({ ...open, size: 3, komi: 1, holes: ['b1', 'c1', 'a2', 'b2', 'c2', 'a3', 'b3'],
+    sides: { W: { duck: true } } });
+  const before = { ...initialState(almostFull), duck: p(2, 2) };
+  const fill = applyAction(before, almostFull, place(0, 0));
+  assert.deepEqual(fill.result, { winner: null, reason: 'fill' });
+});
+
+test('deferEnd leaves a decisive state available for round-level adjudication', () => {
+  const s = normalizeSettings({ size: 3, order: 'simultak' });
+  const start = active(s, { '0,0': [piece('W')], '1,0': [piece('W')] });
+  const pending = applyAction(start, s, place(2, 0), 'W', { deferEnd: true });
+  assert.equal(pending.result, undefined);
+  assert.equal(pending.turn, start.turn);
+  assert.deepEqual(finish(pending, s, 'W').result, { winner: 'W', reason: 'road' });
+});
+
+test('road priority, crossroads, and genuine noncontractible torus cycles', () => {
+  const s = defaultSettings(5);
+  const board = Object.fromEntries(Array.from({ length: 5 }, (_, x) => [`${x},1`, [piece('W', x === 4 ? 'C' : 'F')]]));
+  for (let x = 0; x < 5; x++) board[`${x},2`] = [piece('B')];
+  const both = active(s, board);
+  assert.equal(finish(both, s, 'W').result?.winner, 'W');
+  assert.equal(finish(both, s, 'B').result?.winner, 'B');
+  const blackOnly = active(s, Object.fromEntries(Object.entries(board).filter(([k]) => k.endsWith(',2'))));
+  assert.equal(finish(blackOnly, s, 'W').result?.winner, 'B');
+  s.sides.W.road = 'crossroads';
+  assert.equal(finish(blackOnly, s, 'W').result?.winner, 'W');
+  s.sides.W.road = 'off';
+  s.sides.B.road = 'off';
+  assert.equal(finish(both, s, 'W').result, undefined);
+  const t = normalizeSettings({ torus: true, size: 5 });
+  const seam = active(t, { '0,0': [piece('W')], '4,0': [piece('W')], '0,1': [piece('W')], '4,1': [piece('W')] });
+  assert.equal(hasRoad(seam, t, 'W'), false, 'a contractible square spanning the seam is not a winding road');
+  const staircase = active(t, Object.fromEntries(Array.from({ length: 5 }, (_, i) => [
+    [`${i},${i}`, [piece('W')]], [`${(i + 1) % 5},${i}`, [piece('W')]],
+  ]).flat()));
+  assert.equal(hasRoad(staircase, t, 'W'), true, 'a road can wind in both axes');
+  t.holes.push('4,4');
+  assert.equal(hasRoad(staircase, t, 'W'), false);
+});
+
+test('fog visibility follows reachable drops and failed hidden placements are forfeits', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { fog: true, duck: true, snak: 'unique' } } });
+  const state = { ...active(s, {
+    '0,0': [piece('B'), piece('W')], '0,1': [piece('B', 'S')], '1,0': [piece('B')], '4,4': [piece('B')],
+  }), duck: p(2, 0) };
+  assert.deepEqual([...visibleSquares(state, s, 'W')].sort(), ['0,0', '1,0', '1,1']);
+  assert.equal(visibleSquares(state, s, 'B').size, 25);
+  const failed = applyAction(state, s, place(4, 4));
+  assert.equal(failed.turn, 'B');
+  assert.equal(failed.ply, state.ply + 1);
+  assert.deepEqual(failed.board, state.board);
+  assert.deepEqual(failed.duck, state.duck);
+  assert.deepEqual(failed.reserves, state.reserves);
+  assert.deepEqual(failed.last, []);
+  assert.throws(() => applyAction(state, s, place(4, 4), 'W', { strictFog: true }), /occupied/);
+  assert.throws(() => applyAction(state, s, place(1, 0)), /occupied/);
+});
+
+test('legal spread steps validate partial routes against the board after earlier drops', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { snak: 'stutterstep' } } });
+  const from = p(0, 0);
+  const start = active(s, { '0,0': [piece('W'), piece('W', 'C')], '2,0': [piece('B', 'S')], '0,1': [piece('B', 'C')] });
+  assert.deepEqual(legalSpreadSteps(start, s, from, 2), [{ at: p(1, 0), count: 1 }, { at: p(1, 0), count: 2 }]);
+  assert.deepEqual(legalSpreadSteps(start, s, from, 2, [{ at: p(1, 0), count: 1 }]), [
+    { at: p(2, 0), count: 1 }, { at: p(0, 0), count: 1 },
+  ]);
+  assert.deepEqual(legalSpreadSteps(start, s, from, 2, [{ at: p(0, 1), count: 1 }]), []);
+});
+
+test('simultak exhaustion checks exact bans including duck choices and normalized coordinates', () => {
+  const s = normalizeSettings({ size: 3, torus: true, order: 'simultak', holes: ['b1', 'c1', 'a2', 'b2', 'c2', 'a3'],
+    sides: { W: { duck: true, walls: false } } });
+  const state = { ...initialState(s), duck: p(2, 2) };
+  const ban1 = { ...place(3, 0), duck: p(1, 2) };
+  const ban2 = { ...place(1, 2), duck: p(0, 0) };
+  assert.equal(hasLegalAction(state, s, 'W'), true);
+  assert.equal(hasLegalAction(state, s, 'W', [ban1]), true);
+  assert.equal(hasLegalAction(state, s, 'W', [ban1, ban2]), false);
+  assert.equal(applyAction(state, s, { type: 'pass' }, 'B').turn, 'W');
+  assert.throws(() => applyAction(initialState(defaultSettings()), defaultSettings(), { type: 'pass' }), /pass/);
+});
+
+test('exhaustion considers spreads when no placements are possible', () => {
+  const s = normalizeSettings({ size: 3, order: 'simultak', holes: ['c1', 'a2', 'b2', 'c2', 'a3', 'b3', 'c3'],
+    sides: { W: { stones: 0, flatOut: false } } });
+  const state = active(s, { '0,0': [piece('W')] });
+  const only = spread(p(0, 0), [1, 0, 1]);
+  assert.equal(hasLegalAction(state, s, 'W'), true);
+  assert.equal(hasLegalAction(state, s, 'W', [only]), false);
+});

@@ -1,0 +1,697 @@
+export type Color = 'W' | 'B';
+export type Kind = 'F' | 'S' | 'C';
+export type Piece = { color: Color; kind: Kind };
+export type Pos = { x: number; y: number };
+export type Side = {
+  stones: number;
+  caps: number;
+  base: number;
+  increment: number;
+  carry: number;
+  walls: boolean;
+  road: 'on' | 'crossroads' | 'off';
+  fill: boolean;
+  flatOut: boolean;
+  snak: 'off' | 'full' | 'snake' | 'unique' | 'stutterstep';
+  duck: boolean;
+  void: 'off' | 'return' | 'remove';
+  voidCaps: boolean;
+  fog: boolean;
+};
+export type Settings = {
+  size: number;
+  holes: string[];
+  komi: number;
+  opening: 'swap' | 'none' | 'double' | 'danish' | 'noedge' | 'pie';
+  torus: boolean;
+  sides: Record<Color, Side>;
+  order: 'alternating' | 'doubled' | 'thue-morse' | 'simultak' | 'kung-fu';
+  tps: string;
+  placementMs: number;
+  movementMs: number;
+  travelMs: number;
+};
+export type Drop = { at: Pos; count: number };
+export type Action = (
+  | { type: 'place'; at: Pos; kind: Kind }
+  | { type: 'spread'; from: Pos; drops: Drop[] }
+  | { type: 'pie' }
+  | { type: 'pass' }
+) & { duck?: Pos };
+export type State = {
+  board: Record<string, Piece[]>;
+  reserves: Record<Color, { stones: number; caps: number }>;
+  ply: number;
+  turn: Color;
+  duck?: Pos;
+  result?: { winner: Color | null; reason: string };
+  last: Pos[];
+};
+export type ApplyOptions = {
+  ignoreTurn?: boolean;
+  deferEnd?: boolean;
+  deferTurn?: boolean;
+  skipDuck?: boolean;
+  strictFog?: boolean;
+};
+
+const COLORS = ['W', 'B'] as const;
+const DIRS = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+
+export const key = (p: Pos): string => `${p.x},${p.y}`;
+export const coord = (p: Pos): string => `${String.fromCharCode(97 + p.x)}${p.y + 1}`;
+export const opposite = (color: Color): Color => color === 'W' ? 'B' : 'W';
+
+function fromKey(k: string): Pos {
+  const [x, y] = k.split(',').map(Number);
+  return { x, y };
+}
+
+function onBoard(p: Pos, size: number): boolean {
+  return p.x >= 0 && p.x < size && p.y >= 0 && p.y < size;
+}
+
+function wrap(p: Pos, size: number): Pos {
+  const mod = (n: number) => ((n % size) + size) % size;
+  return { x: mod(p.x), y: mod(p.y) };
+}
+
+function at(p: Pos, settings: Settings): Pos {
+  if (!p || !Number.isSafeInteger(p.x) || !Number.isSafeInteger(p.y)) {
+    throw new Error('Invalid square');
+  }
+  return settings.torus ? wrap(p, settings.size) : { x: p.x, y: p.y };
+}
+
+function playable(p: Pos, settings: Settings): boolean {
+  return onBoard(p, settings.size) && !settings.holes.includes(key(p));
+}
+
+function* squares(settings: Settings): Generator<Pos> {
+  for (let y = 0; y < settings.size; y++) {
+    for (let x = 0; x < settings.size; x++) {
+      const p = { x, y };
+      if (!settings.holes.includes(key(p))) yield p;
+    }
+  }
+}
+
+function top(stack: Piece[] | undefined): Piece | undefined {
+  return stack?.[stack.length - 1];
+}
+
+export function defaultSettings(size = 5): Settings {
+  if (!Number.isInteger(size) || size < 3 || size > 9) throw new Error('Invalid board size');
+  const side: Side = {
+    stones: [10, 15, 21, 30, 40, 50, 60][size - 3],
+    caps: size < 5 ? 0 : size < 7 ? 1 : size < 9 ? 2 : 3,
+    base: 300,
+    increment: 5,
+    carry: size,
+    walls: true,
+    road: 'on',
+    fill: true,
+    flatOut: true,
+    snak: 'off',
+    duck: false,
+    void: 'off',
+    voidCaps: false,
+    fog: false,
+  };
+  return {
+    size, holes: [], komi: 0, opening: 'swap', torus: false,
+    sides: { W: { ...side }, B: { ...side } }, order: 'alternating', tps: '',
+    placementMs: 1000, movementMs: 1000, travelMs: 250,
+  };
+}
+
+function obj(value: unknown, field: string): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid ${field}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function num(value: unknown, fallback: number, field: string, min: number, max: number, integer = true): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max ||
+      (integer && !Number.isSafeInteger(value))) throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function bool(value: unknown, fallback: boolean, field: string): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function choice<T extends string>(value: unknown, fallback: T, values: readonly T[], field: string): T {
+  if (value === undefined) return fallback;
+  if (!values.some(candidate => candidate === value)) throw new Error(`Invalid ${field}`);
+  return value as T;
+}
+
+export function normalizeSettings(input: unknown): Settings {
+  const raw = obj(input, 'settings');
+  const settings = defaultSettings(num(raw.size, 5, 'size', 3, 9));
+  const max = Number.MAX_SAFE_INTEGER;
+  settings.komi = num(raw.komi, 0, 'komi', -max / 2, max / 2, false);
+  if (!Number.isSafeInteger(2 * settings.komi)) throw new Error('Komi must be an integer or half-integer');
+  settings.torus = bool(raw.torus, false, 'torus');
+  settings.order = choice(raw.order, settings.order, ['alternating', 'doubled', 'thue-morse', 'simultak', 'kung-fu'], 'order');
+  const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
+  settings.opening = choice(raw.opening, turnless ? 'none' : settings.opening,
+    ['swap', 'none', 'double', 'danish', 'noedge', 'pie'], 'opening');
+  if (turnless && settings.opening !== 'none') throw new Error('This turn order requires no special opening');
+
+  if (raw.holes !== undefined) {
+    if (!Array.isArray(raw.holes)) throw new Error('Invalid holes');
+    const holes = new Set<string>();
+    for (const hole of raw.holes) {
+      if (typeof hole !== 'string') throw new Error('Invalid hole');
+      const name = hole.trim().toLowerCase();
+      const p = /^[a-i][1-9]$/.test(name)
+        ? { x: name.charCodeAt(0) - 97, y: Number(name[1]) - 1 }
+        : /^\d+,\d+$/.test(name) ? fromKey(name) : undefined;
+      if (!p || !onBoard(p, settings.size)) throw new Error(`Invalid hole: ${hole}`);
+      holes.add(key(p));
+    }
+    if (holes.size === settings.size ** 2) throw new Error('The board must have a playable square');
+    settings.holes = [...holes];
+  }
+
+  const sides = obj(raw.sides, 'sides');
+  for (const color of COLORS) {
+    const s = settings.sides[color];
+    const given = obj(sides[color], `${color} side`);
+    s.stones = num(given.stones, s.stones, 'stones', 0, max);
+    s.caps = num(given.caps, s.caps, 'caps', 0, max);
+    s.base = num(given.base, s.base, 'base time', 0, max / 1000, false);
+    s.increment = num(given.increment, s.increment, 'increment', 0, max / 1000, false);
+    s.carry = num(given.carry, s.carry, 'carry limit', 1, 9);
+    s.walls = bool(given.walls, s.walls, 'walls');
+    s.road = choice(given.road, s.road, ['on', 'crossroads', 'off'], 'roads');
+    s.fill = bool(given.fill, s.fill, 'board fill');
+    s.flatOut = bool(given.flatOut, s.flatOut, 'flat out');
+    s.snak = choice(given.snak, s.snak, ['off', 'full', 'snake', 'unique', 'stutterstep'], 'snak');
+    s.duck = bool(given.duck, s.duck, 'duck');
+    s.void = choice(given.void, s.void, ['off', 'return', 'remove'], 'void');
+    s.voidCaps = bool(given.voidCaps, s.voidCaps, 'void caps');
+    s.fog = bool(given.fog, s.fog, 'fog');
+  }
+
+  settings.placementMs = num(raw.placementMs, settings.placementMs, 'placement cooldown', 0, max);
+  settings.movementMs = num(raw.movementMs, settings.movementMs, 'movement cooldown', 0, max);
+  settings.travelMs = num(raw.travelMs, settings.travelMs, 'travel time', 1, max);
+  if (raw.tps !== undefined) {
+    if (typeof raw.tps !== 'string') throw new Error('Invalid TPS');
+    settings.tps = raw.tps.trim();
+    if (settings.tps) parseTPS(settings.tps, settings);
+  }
+  return settings;
+}
+
+function emptyState(settings: Settings): State {
+  const { W, B } = settings.sides;
+  return {
+    board: {}, reserves: { W: { stones: W.stones, caps: W.caps }, B: { stones: B.stones, caps: B.caps } },
+    ply: 0, turn: 'W', last: [],
+  };
+}
+
+export function parseTPS(tps: string, settings: Settings): State {
+  const text = tps.trim().replace(/^\[TPS\s+"([^"]*)"\s*\]$/i, '$1').trim();
+  const [diagram, player, move, ...extra] = text.split(/\s+/);
+  const moveNumber = Number(move);
+  if (extra.length || (player !== '1' && player !== '2') || !/^\d+$/.test(move ?? '') ||
+      moveNumber < 1 || moveNumber > Number.MAX_SAFE_INTEGER / 2) throw new Error('Invalid TPS turn');
+  const rows = diagram.split('/');
+  if (rows.length !== settings.size) throw new Error('TPS does not match the board size');
+  const state = emptyState(settings);
+  state.turn = player === '1' ? 'W' : 'B';
+  state.ply = 2 * (moveNumber - 1) + (player === '2' ? 1 : 0);
+  for (const [rowIndex, row] of rows.entries()) {
+    let x = 0;
+    const y = settings.size - 1 - rowIndex;
+    for (const rawCell of row.split(',')) {
+      const cell = rawCell.toUpperCase();
+      if (/^X(?:[1-9])?$/.test(cell)) {
+        x += cell.length === 1 ? 1 : Number(cell[1]);
+        if (x > settings.size) throw new Error('Invalid TPS row width');
+        continue;
+      }
+      const p = { x, y };
+      if (!playable(p, settings)) throw new Error('TPS piece or duck on an invalid square');
+      if (cell === 'D') {
+        if (state.duck) throw new Error('TPS contains more than one duck');
+        state.duck = p;
+      } else {
+        if (!/^[12]+[SC]?$/.test(cell)) throw new Error('Invalid TPS stack');
+        const suffix = cell[cell.length - 1];
+        const kind = suffix === 'S' || suffix === 'C' ? suffix : 'F';
+        const digits = kind === 'F' ? cell : cell.slice(0, -1);
+        const stack: Piece[] = [];
+        for (let i = 0; i < digits.length; i++) {
+          const piece: Piece = { color: digits[i] === '1' ? 'W' : 'B', kind: i === digits.length - 1 ? kind : 'F' };
+          const stock = piece.kind === 'C' ? 'caps' : 'stones';
+          if (--state.reserves[piece.color][stock] < 0) throw new Error('TPS exceeds the starting reserves');
+          stack.push(piece);
+        }
+        state.board[key(p)] = stack;
+      }
+      x++;
+    }
+    if (x !== settings.size) throw new Error('Invalid TPS row width');
+  }
+  return state;
+}
+
+export function initialState(settings: Settings): State {
+  return settings.tps.trim() ? parseTPS(settings.tps, settings) : emptyState(settings);
+}
+
+function orderedColor(ply: number, order: Settings['order']): Color {
+  if (order === 'doubled') return ply % 4 === 1 || ply % 4 === 2 ? 'B' : 'W';
+  if (order === 'thue-morse') {
+    let odd = false;
+    for (let n = ply; n > 0; n = Math.floor(n / 2)) if (n % 2) odd = !odd;
+    return odd ? 'B' : 'W';
+  }
+  return ply % 2 ? 'B' : 'W';
+}
+
+function nextTurn(state: State, settings: Settings, actor: Color, options: ApplyOptions): Color {
+  const { order } = settings;
+  if (options.deferTurn || order === 'simultak' || order === 'kung-fu') return state.turn;
+  // Preserve an explicitly supplied TPS turn even if its color differs from the schedule.
+  return orderedColor(state.ply, order) === orderedColor(state.ply + 1, order) ? actor : opposite(actor);
+}
+
+function swaps(state: State, settings: Settings): boolean {
+  return state.ply < 2 && (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge');
+}
+
+function sandwich(state: State, settings: Settings, actor: Color): boolean {
+  return state.ply === 0 && actor === 'W' && settings.opening === 'danish';
+}
+
+function forcedPlacement(state: State, settings: Settings, actor: Color): boolean {
+  return swaps(state, settings) || sandwich(state, settings, actor);
+}
+
+function canPie(state: State, settings: Settings, actor: Color): boolean {
+  return settings.opening === 'pie' && state.ply === 1 && actor === 'B' && state.turn === 'B' && state.last.length > 0;
+}
+
+function copyReserves(reserves: State['reserves']): State['reserves'] {
+  return { W: { ...reserves.W }, B: { ...reserves.B } };
+}
+
+function duckAt(state: State, p: Pos): boolean {
+  return state.duck !== undefined && key(state.duck) === key(p);
+}
+
+function needsDuck(settings: Settings, actor: Color, type: Action['type']): boolean {
+  return settings.sides[actor].duck && (type === 'place' || (type === 'spread' && settings.order !== 'kung-fu'));
+}
+
+function* duckTargets(state: State, settings: Settings): Generator<Pos> {
+  for (const p of squares(settings)) {
+    if (!duckAt(state, p) && !state.board[key(p)]?.length) yield p;
+  }
+}
+
+function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kind: Kind): Piece[] {
+  if (!playable(p, settings) || duckAt(state, p)) throw new Error('Cannot place on this square');
+  if (kind !== 'F' && kind !== 'S' && kind !== 'C') throw new Error('Invalid piece kind');
+  if (forcedPlacement(state, settings, actor) && kind !== 'F') throw new Error('The opening requires a flat');
+  if (kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
+  if (state.ply === 0 && settings.opening === 'noedge' &&
+      (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)) {
+    throw new Error('Opening placement cannot be on an edge');
+  }
+  const color = swaps(state, settings) ? opposite(actor) : actor;
+  const piece = { color, kind };
+  const pieces: Piece[] = sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
+    : state.ply === 0 && settings.opening === 'double' ? [piece, piece] : [piece];
+  const stock = copyReserves(state.reserves);
+  for (const placed of pieces) {
+    if (--stock[placed.color][placed.kind === 'C' ? 'caps' : 'stones'] < 0) throw new Error('Not enough pieces in reserve');
+  }
+  return pieces;
+}
+
+// The cursor contains only the movable, not-yet-dropped pieces, bottom first.
+type Cursor = {
+  at: Pos;
+  board: State['board'];
+  remaining: Piece[];
+  lost: Piece[];
+  direction: number;
+  visited: string[];
+};
+
+type SpreadContext = { settings: Settings; side: Side; state: State };
+
+function startSpread(ctx: SpreadContext, actor: Color, from: Pos, carry: number): Cursor {
+  if (forcedPlacement(ctx.state, ctx.settings, actor)) throw new Error('The opening requires placement');
+  const k = key(from);
+  const stack = ctx.state.board[k];
+  if (!playable(from, ctx.settings) || duckAt(ctx.state, from) || !stack || top(stack)?.color !== actor) {
+    throw new Error('You do not control the starting stack');
+  }
+  if (!Number.isSafeInteger(carry) || carry < 1 || carry > ctx.side.carry || carry > stack.length) {
+    throw new Error('Invalid carry count');
+  }
+  const board = { ...ctx.state.board };
+  if (carry === stack.length) delete board[k];
+  else board[k] = stack.slice(0, -carry);
+  return { at: from, board, remaining: stack.slice(-carry), lost: [], direction: -1, visited: [k] };
+}
+
+function neighbor(p: Pos, direction: number, settings: Settings): Pos {
+  const dir = DIRS[direction];
+  const next = { x: p.x + dir.x, y: p.y + dir.y };
+  return settings.torus ? wrap(next, settings.size) : next;
+}
+
+function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor | undefined {
+  const { settings, side, state } = ctx;
+  if (!Number.isSafeInteger(count) || count < 1 || count > cursor.remaining.length) return;
+  const k = key(p);
+  const direction = DIRS.findIndex((_, i) => key(neighbor(cursor.at, i, settings)) === k);
+  if (direction < 0 || duckAt(state, p)) return;
+  if (side.snak === 'unique' && cursor.visited.includes(k)) return;
+  if (cursor.direction >= 0) {
+    if (side.snak === 'off' && direction !== cursor.direction) return;
+    if (side.snak === 'snake' && direction === (cursor.direction ^ 1)) return;
+    if (side.snak === 'stutterstep' && (direction >> 1) !== (cursor.direction >> 1)) return;
+  }
+
+  const dropped = cursor.remaining.slice(0, count);
+  const remaining = cursor.remaining.slice(count);
+  let { board, lost } = cursor;
+  if (!playable(p, settings)) {
+    if (side.void === 'off' || (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))) return;
+    if (side.void === 'return') lost = [...lost, ...dropped];
+  } else {
+    const stack = board[k] ?? [];
+    const target = top(stack);
+    if (target?.kind === 'C') return;
+    if (target?.kind === 'S') {
+      if (count !== 1 || remaining.length !== 0 || dropped[0].kind !== 'C') return;
+      board = { ...board, [k]: [...stack.slice(0, -1), { ...target, kind: 'F' }, ...dropped] };
+    } else {
+      board = { ...board, [k]: [...stack, ...dropped] };
+    }
+  }
+  return { at: p, board, remaining, lost, direction, visited: [...cursor.visited, k] };
+}
+
+function* continuations(ctx: SpreadContext, cursor: Cursor): Generator<{ drop: Drop; next: Cursor }> {
+  for (let d = 0; d < DIRS.length; d++) {
+    const p = neighbor(cursor.at, d, ctx.settings);
+    for (let count = 1; count <= cursor.remaining.length; count++) {
+      const next = step(ctx, cursor, p, count);
+      if (next) yield { drop: { at: p, count }, next };
+    }
+  }
+}
+
+function canComplete(ctx: SpreadContext, cursor: Cursor): boolean {
+  if (!cursor.remaining.length) return true;
+  for (const { next } of continuations(ctx, cursor)) if (canComplete(ctx, next)) return true;
+  return false;
+}
+
+/** Drop candidates for an exact pickup and prefix. The duck choice is a separate stage. */
+export function legalSpreadSteps(
+  state: State, settings: Settings, from: Pos, carry: number, drops: Drop[] = [], actor: Color = state.turn,
+): Drop[] {
+  if (state.result) return [];
+  const ctx = { state, settings, side: settings.sides[actor] };
+  try {
+    let cursor = startSpread(ctx, actor, at(from, settings), carry);
+    for (const drop of drops) {
+      const next = step(ctx, cursor, at(drop.at, settings), drop.count);
+      if (!next) return [];
+      cursor = next;
+    }
+    return [...continuations(ctx, cursor)].filter(({ next }) => canComplete(ctx, next)).map(({ drop }) => drop);
+  } catch {
+    return [];
+  }
+}
+
+export function applyAction(
+  state: State, settings: Settings, action: Action, actor: Color = state.turn, options: ApplyOptions = {},
+): State {
+  if (state.result) throw new Error('Game has ended');
+  if (actor !== 'W' && actor !== 'B') throw new Error('Invalid player color');
+  if (!options.ignoreTurn && settings.order !== 'simultak' && settings.order !== 'kung-fu' && actor !== state.turn) {
+    throw new Error('Not your turn');
+  }
+  if (!action || typeof action !== 'object') throw new Error('Invalid action');
+  const turn = nextTurn(state, settings, actor, options);
+  const next: State = { ...state, ply: state.ply + 1, turn, last: [] };
+  if (action.type === 'pie') {
+    if (!canPie(state, settings, actor) || action.duck !== undefined) throw new Error('Cannot invoke pie now');
+    // The caller swaps seats. Consuming the offer does not consume Black's board move.
+    return { ...state, last: [] };
+  }
+  if (action.type === 'pass') {
+    // Exhaustion depends on the round's conflict bans, which are owned by the caller.
+    if (settings.order !== 'simultak') throw new Error('Cannot pass');
+  } else if (action.type === 'place') {
+    const p = at(action.at, settings);
+    const k = key(p);
+    const pieces = placePieces(state, settings, actor, p, action.kind);
+    if (state.board[k]?.length) {
+      if (!options.strictFog && settings.sides[actor].fog && !visibleSquares(state, settings, actor).has(k)) {
+        return next; // A blind probe lost its turn, but its piece and duck stay where they were.
+      }
+      throw new Error('Square is occupied');
+    }
+    next.board = { ...state.board, [k]: pieces };
+    next.reserves = copyReserves(state.reserves);
+    for (const piece of pieces) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']--;
+  } else if (action.type === 'spread') {
+    if (!Array.isArray(action.drops) || !action.drops.length || action.drops.length > 9 ||
+        !action.drops.every(drop => drop && Number.isSafeInteger(drop.count) && drop.count > 0 && drop.count <= 9)) {
+      throw new Error('A spread requires positive drops within the carry limit');
+    }
+    const carry = action.drops.reduce((sum, drop) => sum + drop.count, 0);
+    const ctx = { state, settings, side: settings.sides[actor] };
+    let cursor = startSpread(ctx, actor, at(action.from, settings), carry);
+    for (const drop of action.drops) {
+      const moved = step(ctx, cursor, at(drop.at, settings), drop.count);
+      if (!moved) throw new Error('Illegal spread drop');
+      cursor = moved;
+    }
+    next.board = cursor.board;
+    if (cursor.lost.length) {
+      next.reserves = copyReserves(state.reserves);
+      for (const piece of cursor.lost) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
+    }
+  } else {
+    throw new Error('Invalid action');
+  }
+
+  if (!options.skipDuck) {
+    if (needsDuck(settings, actor, action.type)) {
+      if (action.duck === undefined) {
+        // If the action fills the last playable square, there is nowhere to move the duck.
+        if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result) throw new Error('Choose an empty square for the duck');
+      } else {
+        const p = at(action.duck, settings);
+        if (!playable(p, settings) || duckAt(state, p) || next.board[key(p)]?.length) {
+          throw new Error('The duck needs a new empty square');
+        }
+        next.duck = p;
+      }
+    } else if (action.duck !== undefined) {
+      throw new Error('Cannot move the duck on this action');
+    }
+  }
+  const footprint = options.skipDuck && action.duck !== undefined ? { ...action, duck: undefined } : action;
+  next.last = impacted(footprint, settings).filter(k => playable(fromKey(k), settings)).map(fromKey);
+  return options.deferEnd ? next : finish(next, settings, actor);
+}
+
+export function impacted(action: Action, settings: Settings): string[] {
+  const positions = action.type === 'place' ? [action.at]
+    : action.type === 'spread' ? [action.from, ...action.drops.map(drop => drop.at)] : [];
+  if (action.duck !== undefined) positions.push(action.duck);
+  return [...new Set(positions.map(p => key(at(p, settings))))];
+}
+
+export function actionId(action: Action, settings?: Settings): string {
+  const id = (p: Pos) => key(settings ? at(p, settings) : p);
+  const parts: (string | number)[] = [action.type];
+  if (action.type === 'place') parts.push(id(action.at), action.kind);
+  if (action.type === 'spread') {
+    parts.push(id(action.from));
+    for (const drop of action.drops) parts.push(id(drop.at), drop.count);
+  }
+  if (action.duck !== undefined) parts.push('duck', id(action.duck));
+  return JSON.stringify(parts);
+}
+
+export function flatCount(state: State, settings: Settings): Record<Color, number> {
+  const count = { W: 0, B: settings.komi };
+  for (const p of squares(settings)) {
+    const piece = top(state.board[key(p)]);
+    if (piece?.kind === 'F') count[piece.color]++;
+  }
+  return count;
+}
+
+/** Find a spanning component, or a cycle with nonzero translation on a torus. */
+export function hasRoad(state: State, settings: Settings, color: Color): boolean {
+  // The map stores a lift of each component into the unwrapped plane.
+  const visited = new Map<string, Pos>();
+  const roadPiece = (p: Pos) => {
+    const piece = top(state.board[key(p)]);
+    return piece?.color === color && piece.kind !== 'S';
+  };
+  for (const start of squares(settings)) {
+    const startKey = key(start);
+    if (visited.has(startKey) || !roadPiece(start)) continue;
+    const queue = [start];
+    visited.set(startKey, start);
+    let left = false, right = false, bottom = false, topEdge = false;
+    for (const p of queue) {
+      const lift = visited.get(key(p))!;
+      left ||= p.x === 0;
+      right ||= p.x === settings.size - 1;
+      bottom ||= p.y === 0;
+      topEdge ||= p.y === settings.size - 1;
+      if (!settings.torus && ((left && right) || (bottom && topEdge))) return true;
+      for (let d = 0; d < DIRS.length; d++) {
+        const next = neighbor(p, d, settings);
+        if (!playable(next, settings) || !roadPiece(next)) continue;
+        const k = key(next);
+        const nextLift = { x: lift.x + DIRS[d].x, y: lift.y + DIRS[d].y };
+        const previous = visited.get(k);
+        if (!previous) {
+          visited.set(k, nextLift);
+          queue.push(next);
+        } else if (settings.torus && (previous.x !== nextLift.x || previous.y !== nextLift.y)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function finish(state: State, settings: Settings, actor: Color): State {
+  if (state.result) return state;
+  const other = opposite(actor);
+  const road = settings.sides[actor].road;
+  if ((road !== 'off' && hasRoad(state, settings, actor)) ||
+      (road === 'crossroads' && hasRoad(state, settings, other))) {
+    return { ...state, result: { winner: actor, reason: 'road' } };
+  }
+  if (settings.sides[other].road === 'on' && hasRoad(state, settings, other)) {
+    return { ...state, result: { winner: other, reason: 'road' } };
+  }
+  // Fill is a privilege of the mover; exhaustion follows the owner of the reserve.
+  // A duck blocks the last vacancy but does not score a flat.
+  const full = settings.sides[actor].fill && [...squares(settings)].every(p => duckAt(state, p) || state.board[key(p)]?.length);
+  const out = COLORS.some(color => settings.sides[color].flatOut &&
+    state.reserves[color].stones === 0 && state.reserves[color].caps === 0);
+  if (!full && !out) return state;
+  const { W, B } = flatCount(state, settings);
+  return { ...state, result: { winner: W > B ? 'W' : B > W ? 'B' : null, reason: full ? 'fill' : 'flat-out' } };
+}
+
+export function visibleSquares(state: State, settings: Settings, color: Color): Set<string> {
+  const side = settings.sides[color];
+  const all = [...squares(settings)];
+  if (!side.fog) return new Set(all.map(key));
+  const seen = new Set<string>();
+  for (const origin of all) {
+    const originKey = key(origin);
+    const stack = state.board[originKey];
+    const head = top(stack);
+    if (!stack || head?.color !== color) continue;
+    seen.add(originKey);
+    const limit = Math.min(stack.length, side.carry);
+    if (!limit || forcedPlacement(state, settings, color)) continue;
+    // For visibility the shortest route suffices. Before its final drop all
+    // carried pieces dropped on that route can be flats (one per square).
+    const free = side.snak !== 'off' && side.snak !== 'stutterstep';
+    const visited = new Set([originKey]);
+    const queue = [{ p: origin, n: 0, dir: -1 }];
+    for (const { p, n, dir } of queue) {
+      for (let d = 0; d < DIRS.length; d++) {
+        if (!free && dir >= 0 && d !== dir) continue;
+        const q = neighbor(p, d, settings);
+        const k = key(q);
+        if (visited.has(k) || duckAt(state, q)) continue;
+        if (playable(q, settings)) {
+          const target = top(state.board[k]);
+          if (target?.kind === 'C' || (target?.kind === 'S' && head.kind !== 'C')) continue;
+          seen.add(k);
+          if (target?.kind === 'S') continue; // A crush must be the last drop.
+        } else if (side.void === 'off') continue;
+        visited.add(k);
+        if (n + 1 < limit) queue.push({ p: q, n: n + 1, dir: d });
+      }
+    }
+  }
+  return seen;
+}
+
+function* completedSpreads(ctx: SpreadContext, cursor: Cursor, drops: Drop[] = []): Generator<Drop[]> {
+  if (!cursor.remaining.length) {
+    yield drops;
+    return;
+  }
+  for (const { drop, next } of continuations(ctx, cursor)) yield* completedSpreads(ctx, next, [...drops, drop]);
+}
+
+export function hasLegalAction(state: State, settings: Settings, color: Color, banned: Action[] = []): boolean {
+  if (state.result) return false;
+  const ids = new Set(banned.map(action => actionId(action, settings)));
+  const allowed = (action: Action) => !ids.has(actionId(action, settings));
+  const options = { ignoreTurn: true, deferEnd: true, deferTurn: true, strictFog: true };
+  const test = (action: Action): boolean => {
+    if (!needsDuck(settings, color, action.type) && !allowed(action)) return false;
+    try {
+      if (!needsDuck(settings, color, action.type)) {
+        applyAction(state, settings, action, color, options);
+        return true;
+      }
+      const moved = applyAction(state, settings, action, color, { ...options, skipDuck: true });
+      let hasTarget = false;
+      for (const duck of duckTargets(moved, settings)) {
+        hasTarget = true;
+        if (allowed({ ...action, duck })) return true;
+      }
+      return !hasTarget && allowed(action) && !!finish(moved, settings, color).result;
+    } catch {
+      return false;
+    }
+  };
+  if (canPie(state, settings, color) && allowed({ type: 'pie' })) return true;
+  for (const p of squares(settings)) {
+    if (state.board[key(p)]?.length || duckAt(state, p)) continue;
+    for (const kind of ['F', 'S', 'C'] as const) {
+      if (test({ type: 'place', at: p, kind })) return true;
+    }
+  }
+  if (forcedPlacement(state, settings, color)) return false;
+  const ctx = { state, settings, side: settings.sides[color] };
+  for (const from of squares(settings)) {
+    const stack = state.board[key(from)];
+    if (!stack || top(stack)?.color !== color) continue;
+    for (let n = 1; n <= Math.min(stack.length, ctx.side.carry); n++) {
+      const cursor = startSpread(ctx, color, from, n);
+      for (const drops of completedSpreads(ctx, cursor)) if (test({ type: 'spread', from, drops })) return true;
+    }
+  }
+  return false;
+}
