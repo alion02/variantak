@@ -1,4 +1,4 @@
-Create a new server and web client for playing the board game Tak. This server focuses on Tak variants. The board looks like ptn.ninja's and roughly has feature parity with it for input and visual stylization (theming, disabling or enabling elements, etc.; 2D only). The analysis features of ptn.ninja are reduced (basic exploration of alternative branches in analysis post game is ported, however).
+Create a new server and web client for playing the board game Tak. This server focuses on Tak variants. The board looks like PTN-Ninja's and roughly has feature parity with it for input and visual stylization (theming, disabling or enabling elements, etc.; 2D only). The analysis features of PTN-Ninja are reduced (basic exploration of alternative branches in analysis post game is ported, however). The PTN-Ninja repo is available for reference.
 
 When creating a game, the user can specify:
 - opponent name (private challenge, otherwise public),
@@ -11,9 +11,9 @@ When creating a game, the user can specify:
 - opening protocol:
     - swap,
     - no swap,
-    - double black stack (swap, but the black stack that white places is a double stack, i.e. two black flats on one square),
-    - danish sandwich (no swap, but the first piece that white places is a white flat on top of a black flat),
-    - no edge (swap, but the placement of black's first flat by white cannot be adjacent to any edge of the board),
+    - double black stack (swap, but the first placement that white makes is two black flats on one square),
+    - danish sandwich (no swap, but the first placement that white makes is a white flat on top of a black flat),
+    - no edge (swap, but the placement first placement that white makes cannot be adjacent to any edge of the board),
     - pie rule,
 - the following settings can be set for both colors or changed separately for each color:
     - reserves (number of starting flats),
@@ -23,7 +23,7 @@ When creating a game, the user can specify:
     - end conditions (enabled/disabled):
         - road,
         - board fill,
-        - flat out (out of pieces),
+        - flat out (one side out of pieces to place),
     - Snak (Snake Tak):
         - the restriction on changing directions during a spread are loosened,
         - drop at least one per visited square restriction is kept,
@@ -35,8 +35,7 @@ When creating a game, the user can specify:
             - stutterstep (locked into a line at the start, can move arbitrarily along it),
     - Torak (Torus Tak):
         - the board becomes a torus (horizontal and vertical wraparound), 
-        - a road counts if it circumnavigates the torus (completes a horizontal, vertical, or multiple wraparound),
-            - i.e., there exists at least one square such that, when you start from it, you can get back to it by traveling along a road in such a way that your cumulative translation is nonzero,
+        - a road counts if it circumnavigates the torus (completes a horizontal, vertical, or multiple wraparound, i.e., there exists at least one square such that, when you start from it, you can get back to it by traveling along a road in such a way that your cumulative translation is nonzero),
     - Crossroads Tak:
         - win if you make a road of either color on your turn,
     - Duck Tak:
@@ -53,7 +52,7 @@ When creating a game, the user can specify:
         - you can only see the pieces on squares that you own or can spread onto,
         - you can always try to place a piece into the fog of war,
             - if it's occupied, the piece returns to your hand and your turn is forfeit,
-        - (technical note) do not send secret state to clients,
+        - (technical note) secret state is not sent to clients,
 - turn order:
     - alternating (WBWBWB...),
     - doubled (WBBWWBBWW...),
@@ -76,18 +75,18 @@ When creating a game, the user can specify:
         - spreads are not performed instantly:
             - they travel at a fixed real time speed (configurable),
             - dropping does not take any time,
-            - they reserve the next drop square as they travel in order to ensure that no illogical result happens; specifically prevents:
+            - they reserve the next drop square as they travel in order to ensure that no illogical result happens (flat or wall on top of wall or capstone, capstone on top of capstone); specifically prevents:
                 - capstone placements,
                 - wall placements if the next drop is not a solo capstone,
-                - another spread reserving this square if the reserved drop plans to place a capstone or wall, according to the rules above,
+                - another spread reserving this square if the drop of the current reservation would make the new drop illegal (see illogical results),
             - if a spread fails a reservation it immediately ends on the current square (drops all remaining pieces),
         - timing ties are resolved in favor of white (white is resolved first),
             - cooldown is not applied to placement if it is prevented due to tie resolution,
         - premoves are allowed (execute as soon as off cooldown),
-        - (technical notes) event-based system with integer timestamps, no client-side prediction,
+        - (technical notes) event-based system with integer timestamps, no client-side prediction, and only minimum-information events sent to clients (i.e., not the full spread).
 
 Variants/settings can be almost arbitrarily mixed unless obviously incompatible.
 
-Ongoing games can be spectated. Finished games are saved on the server and can be reviewed. Accounts are based on a long-lived cookie. They can be copied to another device via a short alphanumeric temporary code + confirmation, or a large temporary QR code. Names can be chosen, with no duplicates globally. Players can save game presets and other customization (such as visual). They are synced.
+Finished games are saved on the server and can be reviewed. Accounts are based on a long-lived cookie. They can be copied to another device via a short alphanumeric temporary code + confirmation, or a large temporary QR code. Names can be chosen, with no duplicates globally. Players can save game presets and other customization (such as visual). They are synced. Wake Lock is held while playing or spectating.
 
-Use pnpm and TypeScript. No framework. Neo brutalist aesthetic with thin borders. Do not over-explain every little detail in various random places on the site. Node on the backend. Few dependencies (within reason). The server will be put up behind a Cloudflare Tunnel.
+Use pnpm and TypeScript. No framework. Neo brutalist aesthetic with thin borders. Do not over-explain every little detail in various random places on the site - prefer minimalistic, low-text UI. Node on the backend. Few dependencies (within reason). The server will be put up behind a Cloudflare Tunnel.
