@@ -498,7 +498,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const code = text(input.code, 4, 'transfer code').toUpperCase();
     if (!/^[A-Z0-9]{4}$/.test(code)) return invalid('Invalid transfer code');
     if (operation === 'claim') {
-      const peer = req.socket.remoteAddress ?? token;
+      const peer = (req.headers['cf-connecting-ip'] as string | undefined)?.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? token;
       for (const [ip, entry] of rate) if (entry.until <= now) rate.delete(ip);
       const entry = rate.get(peer) ?? { count: 0, until: now + 60_000 };
       if (++entry.count > 30) throw new RequestError('Too many attempts; try again later', 429);
