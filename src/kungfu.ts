@@ -100,8 +100,11 @@ function canReserve(run: KungFu, state: State, s: Settings, next: Flight): boole
   return true;
 }
 
-function cooldown(run: KungFu, s: Settings, at: Pos, time: number): void {
-  if (playable(at, s)) run.squares[key(at)] = timeAdd(time, s.movementMs);
+/** A changed square cools down; an empty one has nothing to move, so it does not. */
+function cooldown(run: KungFu, s: Settings, state: State, at: Pos, time: number): void {
+  const k = key(at);
+  if (playable(at, s) && state.board[k]?.length) run.squares[k] = timeAdd(time, s.movementMs);
+  else delete run.squares[k];
 }
 
 function land(state: State, s: Settings, actor: Color, at: Pos, pieces: Piece[]): State {
@@ -135,10 +138,10 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
       const reserved = run.flights.filter(f => key(f.to) === hit);
       if (reserved.length && !canDrop(action.kind, planned(reserved.sort(arrivalOrder)[0]), reserved[0].pieces.length === 1)) return;
       if (next.duck !== state.duck && next.duck && run.flights.some(f => key(f.to) === key(next.duck!))) return;
-      cooldown(run, s, action.at, time);
+      cooldown(run, s, next, action.at, time);
       if (next.duck !== state.duck) {
-        if (state.duck) cooldown(run, s, state.duck, time);
-        if (next.duck) cooldown(run, s, next.duck, time);
+        if (state.duck) cooldown(run, s, next, state.duck, time);
+        if (next.duck) cooldown(run, s, next, next.duck, time);
       }
     }
     run.placements[actor] = timeAdd(time, s.placementMs);
@@ -155,7 +158,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   const flight: Flight = { actor, action, serial: cmd.serial, from: action.from, to: action.drops[0].at,
     depart: time, arrive: timeAdd(time, s.travelMs), pieces, landed: 0 };
   if (!canReserve(run, next, s, flight)) return;
-  cooldown(run, s, action.from, time);
+  cooldown(run, s, next, action.from, time);
   run.flights.push(flight);
   return { state: next, actor };
 }
@@ -165,7 +168,7 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
   run.flights.splice(run.flights.indexOf(flight), 1);
   const drop = planned(flight);
   let next = land(state, s, actor, to, drop);
-  cooldown(run, s, to, time);
+  cooldown(run, s, next, to, time);
   const remaining = flight.pieces.slice(drop.length);
   const last = [action.from, ...action.drops.slice(0, landed + 1).map(d => d.at)].filter(p => playable(p, s));
   if (remaining.length) {

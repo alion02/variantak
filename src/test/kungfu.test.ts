@@ -46,7 +46,8 @@ test('one leg is published at a time; reservations permit a flat but reject a bl
   submitKungFu(run, state, s, spread(0, 1, 2), 'W', 4000);
   state = runKungFu(run, state, s, 4000)[0].state;
   assert.equal(state.board['0,0'], undefined);
-  assert.equal(run.squares['0,0'], 4200);
+  // The whole stack left, so there is nothing on the origin to cool down.
+  assert.equal(run.squares['0,0'], undefined);
   assert.deepEqual(kungFuView(run, new Set(['1,0']), 'B').flights, []);
   const [flight] = kungFuView(run, new Set(['0,0', '1,0']), 'B').flights;
   assert.deepEqual(Object.keys(flight).sort(), ['actor', 'arrive', 'depart', 'from', 'pieces', 'to']);
@@ -97,6 +98,22 @@ test('a wall is permitted for a reserved final capstone and the duck cannot occu
   state = runKungFu(run, state, s, 4100)[0].state;
   assert.deepEqual(state.board['1,0'].map(p => p.kind), ['F', 'C']);
   assert.deepEqual(state.duck, { x: 2, y: 0 });
+  assert.deepEqual(Object.keys(run.squares).sort(), ['1,0']);
+});
+
+test('only occupied squares cool down', () => {
+  const s = settings('x5/x5/x5/x5/12,x4 1 2');
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1), 'B', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  assert.deepEqual(state.board['0,0'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(run.squares['0,0'], 4200);
+  state = runKungFu(run, state, s, 4100)[0].state;
+  assert.equal(run.squares['1,0'], 4300);
+  submitKungFu(run, state, s, spread(1, 2), 'B', 4400);
+  state = runKungFu(run, state, s, 4400)[0].state;
+  assert.equal(run.squares['1,0'], undefined);
 });
 
 test('fog spends the placement cooldown if the new duck target was secretly occupied', () => {
