@@ -123,7 +123,7 @@ function renderHistory(force = false) {
   $('#history-list').innerHTML = shown.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>White</th><th>Black</th><th>Result</th><th>Variants</th><th></th></tr></thead><tbody>${shown.map(g=>`<tr><td class="nowrap">${new Date(g.created).toISOString().slice(0,10)}</td><td>${esc(g.local ? 'Local' : g.players.W ?? '-')}</td><td>${esc(g.local ? 'Local' : g.players.B ?? '-')}</td><td>${esc(resultText(g.result, g.local ? undefined : g.players))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,'Review')}</td></tr>`).join('')}</tbody></table></div>` : empty(!bootstrap ? 'Loading...' : games.length ? 'No games match.' : 'No finished games yet.');
 }
 function transferHTML(transfer: Account['transfer']) {
-  return `${transfer ? `<span class="transfer-code">${esc(transfer.code)}</span>` : ''}<button type="button" id="new-transfer">${transfer ? 'New code' : 'Generate 4-char code'}</button><button type="button" class="primary" id="confirm-transfer"${transfer?.claimed ? '' : ' hidden'}>Confirm transfer</button>`;
+  return `${transfer ? `<span class="transfer-code">${esc(transfer.code)}</span>` : ''}<button type="button" id="new-transfer">${transfer ? 'New code' : 'Generate code'}</button><button type="button" class="primary" id="confirm-transfer"${transfer?.claimed ? '' : ' hidden'}>Confirm transfer</button>`;
 }
 function bindTransfer() {
   $('#new-transfer').onclick = async () => {
@@ -155,7 +155,7 @@ function renderSettings() {
       <section class="panel"><h2 class="panel-head">Account &amp; device sync</h2><div class="panel-body">
         <form id="name-form" class="field"><label for="name-input">Display name (unique)</label><div class="row"><input id="name-input" name="name" class="grow" value="${esc(current?.name ?? '')}" required maxlength="24" autocomplete="nickname"><button class="primary" type="submit">Set name</button></div><div class="form-error" role="alert"></div></form>
         <div class="field divided"><span class="label">Copy this account to another device</span><div class="row" id="transfer-owner"></div><p class="muted">Enter the code on the other device, then confirm here.</p></div>
-        <form id="claim-transfer" class="field divided"><label for="claim-input">Import account from another device</label><div class="row"><input id="claim-input" name="code" class="code-input" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" placeholder="4-char code" autocomplete="one-time-code"><button class="primary" type="submit">Request link</button></div><div class="form-error" role="alert"></div></form>
+        <form id="claim-transfer" class="field divided"><label for="claim-input">Import account from another device</label><div class="row"><input id="claim-input" name="code" class="code-input" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" placeholder="code" autocomplete="one-time-code"><button class="primary" type="submit">Request link</button></div><div class="form-error" role="alert"></div></form>
       </div></section>
       <section class="panel"><h2 class="panel-head">Preview</h2><div class="preview-host" id="preview-host"></div></section>
     </div>
