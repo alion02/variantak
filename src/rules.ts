@@ -46,6 +46,8 @@ export type State = {
   duck?: Pos;
   result?: { winner: Color | null; reason: string };
   last: Pos[];
+  /** Kung-fu only: players who still owe their swapped opening placement. */
+  swap?: Color[];
 };
 export type ApplyOptions = {
   ignoreTurn?: boolean;
@@ -69,6 +71,11 @@ function fromKey(k: string): Pos {
 
 function onBoard(p: Pos, size: number): boolean {
   return p.x >= 0 && p.x < size && p.y >= 0 && p.y < size;
+}
+
+/** The void is one square deep: a spread may leave the board, but not travel away from it. */
+export function inVoidRing(p: Pos, size: number): boolean {
+  return p.x >= -1 && p.x <= size && p.y >= -1 && p.y <= size;
 }
 
 function wrap(p: Pos, size: number): Pos {
@@ -163,7 +170,9 @@ export function normalizeSettings(input: unknown): Settings {
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
   settings.opening = choice(raw.opening, turnless ? 'none' : settings.opening,
     ['swap', 'none', 'double', 'danish', 'noedge', 'pie'], 'opening');
-  if (turnless && settings.opening !== 'none') throw new Error('This turn order requires no special opening');
+  if (turnless && settings.opening !== 'none' && settings.opening !== 'swap') {
+    throw new Error('This turn order allows only the swap opening or none');
+  }
 
   if (raw.holes !== undefined) {
     if (!Array.isArray(raw.holes)) throw new Error('Invalid holes');
@@ -268,8 +277,33 @@ export function parseTPS(tps: string, settings: Settings): State {
 }
 
 export function initialState(settings: Settings): State {
-  return settings.tps.trim() ? parseTPS(settings.tps, settings) : emptyState(settings);
+  return withOpeningDebt(settings.tps.trim() ? parseTPS(settings.tps, settings) : emptyState(settings), settings);
 }
+
+/** Kung-fu has no turns, so each player's swapped first placement is tracked by name. */
+export function withOpeningDebt(state: State, settings: Settings): State {
+  const { swap: _, ...rest } = state;
+  if (settings.order !== 'kung-fu' || settings.opening !== 'swap' || state.ply > 1) return rest;
+  return { ...rest, swap: state.ply ? ['B'] : ['W', 'B'] };
+}
+
+export function settleSwap(state: State, actor: Color): State {
+  if (!state.swap?.includes(actor)) return state;
+  const { swap, ...rest } = state;
+  const owed = swap.filter(color => color !== actor);
+  return owed.length ? { ...rest, swap: owed } : rest;
+}
+
+/** Whether this player's next placement is the opening flat of the opponent's color. */
+export function swapPending(state: State, settings: Settings, actor: Color): boolean {
+  const { opening, order } = settings;
+  if (opening !== 'swap' && opening !== 'double' && opening !== 'noedge') return false;
+  // Without stones to hand over, a real-time player simply starts with their own.
+  if (order === 'kung-fu') return !!state.swap?.includes(actor) && state.reserves[opposite(actor)].stones > 0;
+  if (order === 'simultak') return state.ply === 0 || (state.ply === 1 && actor === 'B');
+  return state.ply < 2;
+}
+
 
 function orderedColor(ply: number, order: Settings['order']): Color {
   if (order === 'doubled') return ply % 4 === 1 || ply % 4 === 2 ? 'B' : 'W';
@@ -288,16 +322,13 @@ function nextTurn(state: State, settings: Settings, actor: Color, options: Apply
   return orderedColor(state.ply, order) === orderedColor(state.ply + 1, order) ? actor : opposite(actor);
 }
 
-function swaps(state: State, settings: Settings): boolean {
-  return state.ply < 2 && (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge');
-}
-
 function sandwich(state: State, settings: Settings, actor: Color): boolean {
   return state.ply === 0 && actor === 'W' && settings.opening === 'danish';
 }
 
-function forcedPlacement(state: State, settings: Settings, actor: Color): boolean {
-  return swaps(state, settings) || sandwich(state, settings, actor);
+/** Whether this player's next action has to be the placement of a flat. */
+export function forcedPlacement(state: State, settings: Settings, actor: Color): boolean {
+  return swapPending(state, settings, actor) || sandwich(state, settings, actor);
 }
 
 function canPie(state: State, settings: Settings, actor: Color): boolean {
@@ -331,7 +362,7 @@ function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kin
       (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)) {
     throw new Error('Opening placement cannot be on an edge');
   }
-  const color = swaps(state, settings) ? opposite(actor) : actor;
+  const color = swapPending(state, settings, actor) ? opposite(actor) : actor;
   const piece = { color, kind };
   const pieces: Piece[] = sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
     : state.ply === 0 && settings.opening === 'double' ? [piece, piece] : [piece];
@@ -393,7 +424,8 @@ function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor
   const remaining = cursor.remaining.slice(count);
   let { board, lost } = cursor;
   if (!playable(p, settings)) {
-    if (side.void === 'off' || (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))) return;
+    if (side.void === 'off' || !inVoidRing(p, settings.size) ||
+        (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))) return;
     if (side.void === 'return') lost = [...lost, ...dropped];
   } else {
     const stack = board[k] ?? [];
@@ -454,7 +486,7 @@ export function applyAction(
   }
   if (!action || typeof action !== 'object') throw new Error('Invalid action');
   const turn = nextTurn(state, settings, actor, options);
-  const next: State = { ...state, ply: state.ply + 1, turn, last: [] };
+  const next: State = { ...(action.type === 'place' ? settleSwap(state, actor) : state), ply: state.ply + 1, turn, last: [] };
   if (action.type === 'pie') {
     if (!canPie(state, settings, actor) || action.duck !== undefined) throw new Error('Cannot invoke pie now');
     // The caller swaps seats. Consuming the offer does not consume Black's board move.
@@ -636,7 +668,7 @@ export function visibleSquares(state: State, settings: Settings, color: Color): 
           if (target?.kind === 'C' || (target?.kind === 'S' && head.kind !== 'C')) continue;
           seen.add(k);
           if (target?.kind === 'S') continue; // A crush must be the last drop.
-        } else if (side.void === 'off') continue;
+        } else if (side.void === 'off' || !inVoidRing(q, settings.size)) continue;
         visited.add(k);
         if (n + 1 < limit) queue.push({ p: q, n: n + 1, dir: d });
       }

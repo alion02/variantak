@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   actionId, applyAction, defaultSettings, finish, flatCount, hasLegalAction, hasRoad, impacted, initialState,
-  legalSpreadSteps, normalizeSettings, visibleSquares,
+  inVoidRing, legalSpreadSteps, normalizeSettings, swapPending, visibleSquares,
 } from '../rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from '../rules.js';
 
@@ -289,4 +289,41 @@ test('exhaustion considers spreads when no placements are possible', () => {
   const only = spread(p(0, 0), [1, 0, 1]);
   assert.equal(hasLegalAction(state, s, 'W'), true);
   assert.equal(hasLegalAction(state, s, 'W', [only]), false);
+});
+
+test('a void spread never goes further than one square off the board', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { snak: 'full', void: 'return' } } });
+  const start = active(s, { '0,0': [piece('W'), piece('W'), piece('W')] });
+  assert.equal(inVoidRing(p(-1, 5), 5), true);
+  assert.equal(inVoidRing(p(-2, 0), 5), false);
+  assert.equal(inVoidRing(p(0, 6), 5), false);
+  assert.throws(() => applyAction(start, s, spread(p(0, 0), [-1, 0, 1], [-2, 0, 2])), /drop/);
+  const steps = legalSpreadSteps(start, s, p(0, 0), 3, [{ at: p(-1, 0), count: 1 }]);
+  assert.equal(steps.some(step => step.at.x < -1), false);
+  assert.equal(steps.some(step => step.at.x === -1 && step.at.y === 1), true);
+  const along = applyAction(start, s, spread(p(0, 0), [-1, 0, 1], [-1, 1, 1], [0, 1, 1]));
+  assert.deepEqual(along.board, { '0,1': [piece('W')] });
+  assert.equal(along.reserves.W.stones, start.reserves.W.stones + 2);
+});
+
+test('turnless orders keep the swap opening and reject the other openings', () => {
+  for (const order of ['simultak', 'kung-fu']) {
+    assert.throws(() => normalizeSettings({ order, opening: 'double' }), /swap opening or none/);
+    assert.throws(() => normalizeSettings({ order, opening: 'pie' }), /swap opening or none/);
+    assert.equal(normalizeSettings({ order, opening: 'swap' }).opening, 'swap');
+    assert.equal(normalizeSettings({ order, opening: 'none' }).opening, 'none');
+  }
+  const s = normalizeSettings({ order: 'simultak', opening: 'swap' });
+  const start = initialState(s);
+  assert.equal(swapPending(start, s, 'W') && swapPending(start, s, 'B'), true);
+  assert.throws(() => applyAction(start, s, place(0, 0, 'S'), 'W'), /flat/);
+  const first = applyAction(start, s, place(0, 0), 'W');
+  assert.deepEqual(first.board['0,0'], [piece('B')]);
+  assert.equal(swapPending(first, s, 'W'), false);
+  assert.throws(() => applyAction(first, s, spread(p(0, 0), [1, 0, 1]), 'B'), /placement/);
+  const second = applyAction(first, s, place(1, 0), 'B');
+  assert.deepEqual(second.board['1,0'], [piece('W')]);
+  assert.deepEqual([second.reserves.W.stones, second.reserves.B.stones], [start.reserves.W.stones - 1, start.reserves.B.stones - 1]);
+  assert.equal(swapPending(second, s, 'W') || swapPending(second, s, 'B'), false);
+  assert.deepEqual(applyAction(second, s, place(2, 0, 'S'), 'W').board['2,0'], [piece('W', 'S')]);
 });

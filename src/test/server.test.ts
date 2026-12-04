@@ -155,3 +155,33 @@ test('serves all browser modules and resolves clocks without a client move', asy
   assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
   assert.equal(ended.status, 'finished');
 });
+
+test('remembers the last setup per account and marks a player\'s own and invited games', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), c = f.browser();
+  await a('/api/account', 'PATCH', { name: 'Alice' });
+  await b('/api/account', 'PATCH', { name: 'Bob' });
+  type Setup = { settings: Settings; color: string; spectators: boolean; local: boolean };
+  type Lists = { account: { setup?: Setup }; open: { id: string; mine: boolean; invited: boolean }[]; active: { id: string; mine: boolean }[] };
+  assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
+  await a('/api/games', 'POST', { settings: { ...settings(), order: 'kung-fu', opening: 'double' } }, 400);
+  assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
+  const chosen = settings({ size: 6, komi: 2, order: 'kung-fu', opening: 'swap', tps: 'x6/x6/x6/x6/x6/x6 1 1' });
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: chosen, opponent: 'Bob', color: 'B', spectators: false }, 201);
+  await f.restart();
+  const mine = await a<Lists>('/api/bootstrap');
+  assert.deepEqual(mine.account.setup, { settings: (await a<View>(`/api/games/${id}`)).settings, color: 'B', spectators: false, local: false });
+  assert.equal(mine.account.setup?.settings.size, 6);
+  assert.equal(mine.account.setup?.settings.tps, chosen.tps);
+  assert.deepEqual(mine.open.map(g => [g.id, g.mine, g.invited]), [[id, true, false]]);
+  assert.deepEqual((await b<Lists>('/api/bootstrap')).open.map(g => [g.id, g.mine, g.invited]), [[id, false, true]]);
+  assert.equal((await b<Lists>('/api/bootstrap')).account.setup, undefined);
+  await b(`/api/games/${id}/join`, 'POST', {});
+  assert.deepEqual((await b<Lists>('/api/bootstrap')).active.map(g => [g.id, g.mine]), [[id, true]]);
+  assert.deepEqual((await c<Lists>('/api/bootstrap')).active, []);
+  assert.deepEqual((await b<View>(`/api/games/${id}`)).state.swap, ['W', 'B']);
+  // The next game replaces the remembered choices.
+  await a('/api/games', 'POST', { settings: settings(), local: true }, 201);
+  const next = (await a<Lists>('/api/bootstrap')).account.setup;
+  assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.spectators], [5, 'random', true, false]);
+});

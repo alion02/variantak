@@ -1,4 +1,4 @@
-import { applyAction, finish, key, visibleSquares } from './rules.js';
+import { applyAction, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
 import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
@@ -61,6 +61,7 @@ export function submitKungFu(run: KungFu, state: State, settings: Settings, inpu
     action = { ...input, at: normalize(input.at, settings), duck: input.duck && normalize(input.duck, settings) };
     if (!playable(action.at, settings)) throw new Error('Cannot place on this square');
     if (action.kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
+    if (action.kind !== 'F' && forcedPlacement(state, settings, actor)) throw new Error('The opening requires a flat');
     if (action.duck && (!settings.sides[actor].duck || !playable(action.duck, settings) || key(action.at) === key(action.duck))) {
       throw new Error('The duck needs a new empty square');
     }
@@ -127,7 +128,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
       // Validate public information first, even on an unsuccessful blind probe.
       const apparent = applyAction({ ...state, board }, s, action, actor, options);
       try { next = applyAction(state, s, action, actor, options); }
-      catch { next = { ...state, ply: apparent.ply, last: [] }; }
+      catch { next = { ...settleSwap(state, actor), ply: apparent.ply, last: [] }; }
     } else next = applyAction(state, s, action, actor, options);
     const hit = key(action.at);
     if (next.board !== state.board) {

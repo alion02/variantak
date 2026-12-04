@@ -111,3 +111,37 @@ test('fog spends the placement cooldown if the new duck target was secretly occu
   assert.deepEqual(attempt.state.last, []);
   assert.equal(run.placements.W, 4350);
 });
+
+test('swap opening makes each player place an opposing flat before anything else', () => {
+  const s = settings();
+  s.opening = 'swap';
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  assert.deepEqual(state.swap, ['W', 'B']);
+  assert.throws(() => submitKungFu(run, state, s, flatAt(0, 'S'), 'W', 4000), /flat/);
+  submitKungFu(run, state, s, flatAt(0), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  assert.deepEqual(state.board['0,0'], [{ color: 'B', kind: 'F' }]);
+  assert.deepEqual(state.swap, ['B']);
+  // Black still owes the opening, so the black flat cannot be moved yet.
+  assert.throws(() => submitKungFu(run, state, s, spread(0, 1), 'B', 4100), /placement/);
+  submitKungFu(run, state, s, flatAt(2), 'B', 4100);
+  state = runKungFu(run, state, s, 4100)[0].state;
+  assert.deepEqual(state.board['2,0'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(state.swap, undefined);
+  assert.deepEqual([state.reserves.W.stones, state.reserves.B.stones], [20, 20]);
+  submitKungFu(run, state, s, flatAt(4, 'S'), 'W', 4400);
+  state = runKungFu(run, state, s, 4400)[0].state;
+  assert.deepEqual(state.board['4,0'], [{ color: 'W', kind: 'S' }]);
+});
+
+test('a swap position read from TPS after the first move leaves only Black owing', () => {
+  const s = settings('x5/x5/x5/x5/2,x4 2 1');
+  s.opening = 'swap';
+  assert.deepEqual(initialState(s).swap, ['B']);
+  s.tps = 'x5/x5/x5/x5/2,1,x3 1 2';
+  assert.equal(initialState(s).swap, undefined);
+  s.tps = '';
+  s.opening = 'none';
+  assert.equal(initialState(s).swap, undefined);
+});

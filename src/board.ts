@@ -1,12 +1,33 @@
-import { actionId, applyAction, coord, flatCount, key, legalSpreadSteps, opposite, visibleSquares } from './rules.js';
+import {
+  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, swapPending, visibleSquares,
+} from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
+import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
+import type { BoardStyle, BoardTheme } from './themes.js';
+
+export interface BoardPrefs {
+  theme?: string;
+  /** Board style override; empty keeps the theme's own. */
+  style?: string;
+  rounded?: boolean;
+  coords?: boolean;
+  lastMove?: boolean;
+  reserves?: boolean;
+  flatDiff?: boolean;
+  flip?: boolean;
+  turn?: boolean;
+  counts?: boolean;
+  roads?: boolean;
+  moveNumber?: boolean;
+}
 
 export interface BoardOptions {
   state: State;
   settings: Settings;
   actor?: Color;
   interactive: boolean;
-  prefs?: { coords?: boolean; lastMove?: boolean; reserves?: boolean; flatDiff?: boolean; flip?: boolean; theme?: string };
+  prefs?: BoardPrefs;
+  names?: Partial<Record<Color, string>>;
   visible?: string[];
   runtime?: {
     startAt: number;
@@ -21,10 +42,19 @@ type SpreadAction = Extract<Action, { type: 'spread' }>;
 type DropCount = number | 'friendly' | 'all';
 type Draft = { from: Pos; held: Piece[]; drops: SpreadAction['drops']; direction?: Pos };
 type Flight = NonNullable<BoardOptions['runtime']>['flights'][number];
+type PieceLook = { small?: boolean; raised?: boolean; ghost?: boolean; text?: string };
 const DIRS: Pos[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
 const KINDS: Record<Kind, string> = { F: 'Flat', S: 'Wall', C: 'Capstone' };
 const COLORS: Record<Color, string> = { W: 'White', B: 'Black' };
-const DUCK = '<svg class="tak-duck" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 18 2 13l9 3 3-2V9a5 5 0 0 1 10-1l6 3-6 2v3c0 6-4 10-11 10-5 0-8-3-9-8Z" fill="#efc36b" stroke="#37291c" stroke-width="1.5" stroke-linejoin="round"/><path d="m24 8 6 3-6 2Z" fill="#ef7859" stroke="#37291c" stroke-width="1.2"/><circle cx="21" cy="8" r="1" fill="#37291c"/><path d="M9 19c3 2 6 2 9 0" fill="none" stroke="#90622d" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const PLAYER: Record<Color, 1 | 2> = { W: 1, B: 2 };
+// Stack geometry in percent of a square, as in PTN Ninja.
+const SPACING = 7;
+const LIFT = 3 * SPACING;
+// Reserve geometry in squares.
+const STONE = 0.5;
+const RAISE = LIFT / 100;
+const MAX_FLATS = 35;
+const MAX_CAPS = 8;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
   const node = document.createElement(tag);
@@ -44,11 +74,18 @@ function signature(value: unknown): string {
     return Object.fromEntries(Object.keys(obj).sort().map(k => [k, obj[k]]));
   });
 }
+function komiText(komi: number): string {
+  const abs = Math.abs(komi);
+  return Number.isInteger(abs) ? String(abs) : abs < 1 ? '1/2' : `${Math.floor(abs)}.5`;
+}
 
 export class Board {
   private options?: BoardOptions;
   private view = element('div', 'tak-board');
   private grid?: HTMLElement;
+  private pieces?: HTMLElement;
+  private theme: BoardTheme = resolveTheme();
+  private vertical = false;
   private draft?: Draft;
   private pendingDuck?: { action: Action; state: State; targets: Set<string> };
   private kind: Kind = 'F';
@@ -68,6 +105,7 @@ export class Board {
   private restoreFocus = false;
   private countdown?: HTMLElement;
   private reserveCards = new Map<Color, HTMLElement>();
+  private observer: ResizeObserver;
 
   constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void) {
     root.replaceChildren(this.view);
@@ -76,6 +114,9 @@ export class Board {
     document.addEventListener('keydown', this.handleKey, true);
     document.addEventListener('click', this.outsideClick);
     document.addEventListener('contextmenu', this.outsideClick);
+    // The board is sized in pixels from its host, so every part can be laid out in squares.
+    this.observer = new ResizeObserver(() => { if (this.options && this.fit()) this.render(); });
+    this.observer.observe(root);
   }
 
   get selectedKind(): Kind { return this.kind; }
@@ -98,7 +139,7 @@ export class Board {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    const layoutKey = signature([options.settings, options.prefs, options.visible, options.banned, options.interactive, actor]);
+    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, actor]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
@@ -119,6 +160,7 @@ export class Board {
       this.allowedVisibility = visible && new Set(visible);
       if (this.draft && this.isFog(this.draft.from)) this.clearDraft();
       if ((this.kind !== 'F' || this.pickedReserve) && !this.canPlaceKind(this.kind)) this.clearDraft();
+      this.fit();
       this.render();
     } else if (runtimeChanged) {
       if (options.runtime) {
@@ -130,6 +172,7 @@ export class Board {
   }
 
   destroy(): void {
+    this.observer.disconnect();
     document.removeEventListener('keydown', this.handleKey, true);
     document.removeEventListener('click', this.outsideClick);
     document.removeEventListener('contextmenu', this.outsideClick);
@@ -150,6 +193,7 @@ export class Board {
 
   private get actor(): Color { return this.options!.actor ?? this.options!.state.turn; }
   private get settings(): Settings { return this.options!.settings; }
+  private get prefs(): BoardPrefs { return this.options!.prefs ?? {}; }
 
   private canPlay(): boolean {
     if (!this.options?.interactive || this.options.state.result) return false;
@@ -184,11 +228,9 @@ export class Board {
   private isFog(p: Pos): boolean { return !this.isVoid(p) && !!this.allowedVisibility && !this.allowedVisibility.has(key(p)); }
   private get side() { return this.settings.sides[this.actor]; }
   private get carry(): number { return this.side.carry; }
-  private get openingSwap(): boolean {
-    return this.options!.state.ply < 2 && ['swap', 'double', 'noedge'].includes(this.settings.opening);
-  }
+  private get openingSwap(): boolean { return swapPending(this.options!.state, this.settings, this.actor); }
   private get reserveColor(): Color { return this.openingSwap ? opposite(this.actor) : this.actor; }
-  private get forcedFlat(): boolean { return this.openingSwap || (this.actor === 'W' && this.options!.state.ply === 0 && this.settings.opening === 'danish'); }
+  private get forcedFlat(): boolean { return forcedPlacement(this.options!.state, this.settings, this.actor); }
 
   private canPlaceKind(kind: Kind) {
     if (!this.options || this.forcedFlat && kind !== 'F') return false;
@@ -239,7 +281,7 @@ export class Board {
       if (this.side.snak === 'stutterstep' && draft.direction && (vector.x === 0) !== (draft.direction.x === 0)) return [];
       if (this.side.snak === 'snake' && previous && same(at, previous)) return [];
       if (this.side.snak === 'unique' && used.some(p => same(at, p))) return [];
-      if (this.isVoid(at) && this.side.void === 'off') return [];
+      if (this.isVoid(at) && (this.side.void === 'off' || !inVoidRing(at, this.settings.size))) return [];
       if (sameOptional(this.options!.state.duck, at)) return [];
       return [{ at, vector }];
     });
@@ -525,62 +567,226 @@ export class Board {
     this.advance(at, false, how);
   };
 
+  /** Visual column and row (counted from the top) of a board square. */
   private point(p: Pos): Pos {
     const edge = this.settings.size - 1;
-    return this.options!.prefs?.flip ? { x: edge - p.x, y: p.y } : { x: p.x, y: edge - p.y };
+    return this.prefs.flip ? { x: edge - p.x, y: p.y } : { x: p.x, y: edge - p.y };
   }
 
-  private piece(piece: Piece, small = false): HTMLElement {
-    const stone = element('span', `tak-piece tak-piece-${piece.color.toLowerCase()} tak-piece-${piece.kind.toLowerCase()}${small ? ' is-small' : ''}`);
-    stone.setAttribute('aria-hidden', 'true');
-    return stone;
-  }
-
-  private stack(pieces: Piece[], lifted = false): HTMLElement {
-    const stack = element('span', `tak-stack${lifted ? ' is-lifted' : ''}`);
-    stack.setAttribute('aria-hidden', 'true');
-    const limit = this.settings.sides[top(pieces)?.color ?? this.actor].carry;
-    const normal = lifted ? pieces.length : Math.min(pieces.length, limit);
-    const small = pieces.length - normal;
-    const spacing = Math.min(7, 44 / Math.max(1, normal - 1));
-    const smallSpacing = Math.min(4, 16 / Math.max(1, small - 1));
-    for (let i = 0; i < pieces.length; i++) {
-      const stone = this.piece(pieces[i], i < small);
-      stone.style.setProperty('--tak-level', `${i < small ? i * smallSpacing : (i - small) * spacing}%`);
-      stack.append(stone);
+  /** Size the board to its host. Returns whether the reserves moved to another side. */
+  private fit(): boolean {
+    const { size, sides, torus } = this.settings;
+    const prefs = this.prefs;
+    const box = getComputedStyle(this.root);
+    const inner = (length: number, ...pads: string[]) => Math.max(160, length - pads.reduce((sum, pad) => sum + (parseFloat(pad) || 0), 0));
+    const width = inner(this.root.clientWidth, box.paddingLeft, box.paddingRight), height = inner(this.root.clientHeight, box.paddingTop, box.paddingBottom);
+    const reserves = prefs.reserves !== false, coords = prefs.coords !== false;
+    const vertical = reserves && width < height * 0.85;
+    const chrome = (board: number) => {
+      const square = board / size, label = 1.4 * Math.min(26, board * 0.04375);
+      return {
+        square,
+        left: coords ? label : 0,
+        right: reserves && !vertical ? 1.75 * square : 0,
+        top: prefs.turn !== false ? label * 2.2 / 1.4 : 0,
+        bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
+      };
+    };
+    let board = Math.min(width, height);
+    for (let i = 0; i < 4; i++) {
+      const c = chrome(board);
+      board *= Math.min(1, width / (c.left + board + c.right), height / (c.top + board + c.bottom));
     }
-    return stack;
+    // A void spread steps one square off the board, so that ring has to fit on every side.
+    if (!torus && (sides.W.void !== 'off' || sides.B.void !== 'off')) {
+      for (let i = 0; i < 40; i++) {
+        const c = chrome(board);
+        const x = (width - c.left - board - c.right) / 2, y = (height - c.top - board - c.bottom) / 2;
+        if (Math.min(x + c.left, x + c.right, y + c.top, y + c.bottom) >= c.square) break;
+        board *= 0.98;
+      }
+    }
+    const px = Math.max(96, Math.floor(board));
+    this.view.style.setProperty('--tak-board', `${px}px`);
+    this.view.style.setProperty('--tak-sq', `${px / size}px`);
+    this.view.style.setProperty('--tak-font', `${Math.min(26, px * 0.04375)}px`);
+    const changed = vertical !== this.vertical;
+    this.vertical = vertical;
+    return changed;
   }
 
-  private square(at: Pos, external: boolean, last: Set<string>, primary?: Pos): HTMLButtonElement {
+  private piece(piece: Piece | 'duck', look: PieceLook = {}): HTMLElement {
+    const box = element('span', `tak-piece${look.ghost ? ' is-ghost' : ''}`);
+    box.setAttribute('aria-hidden', 'true');
+    if (piece === 'duck') {
+      box.append(element('span', 'tak-stone duck'));
+      return box;
+    }
+    const n = PLAYER[piece.color];
+    box.append(element('span', `tak-stone p${n}${piece.kind === 'F' ? '' : ` ${piece.kind}`}${look.small ? ' is-small' : ''}${look.raised ? ' is-raised' : ''}`));
+    if (look.text) {
+      const dark = this.theme[`player${n}${piece.kind === 'F' ? 'Flat' : 'Special'}Dark`];
+      const count = element('span', 'tak-piece-count', look.text);
+      count.style.color = dark ? this.theme.colors.textLight : this.theme.colors.textDark;
+      box.append(count);
+    }
+    return box;
+  }
+
+  /** Put a piece on a visual square, raised by a percentage of the square. */
+  private put(layer: HTMLElement, node: HTMLElement, at: Pos, rise: number, z: number) {
+    const unit = 100 / this.settings.size;
+    node.style.left = `${at.x * unit}%`;
+    node.style.top = `${at.y * unit}%`;
+    node.style.transform = `translateY(${-rise}%)`;
+    node.style.zIndex = String(z);
+    layer.append(node);
+  }
+
+  private stackAt(p: Pos): Piece[] {
+    return this.isVoid(p) || this.isFog(p) ? [] : this.shown?.[key(p)] ?? [];
+  }
+
+  /** A stack as PTN Ninja draws it: the carryable top at full size, the rest as a small pile beside it. */
+  private renderStack(layer: HTMLElement, at: Pos, pieces: Piece[], held: Piece[] = []) {
+    const owner = top(held) ?? top(pieces);
+    if (!owner) return;
+    const where = this.point(at);
+    const carry = Math.max(1, this.settings.sides[owner.color].carry);
+    const total = pieces.length + held.length;
+    const overflow = Math.max(0, total - 10 - carry);
+    const rise = (piece: Piece, z: number) => {
+      let y = SPACING * z;
+      if (total > carry && z >= total - carry) y -= SPACING * (total - carry);
+      if (piece.kind === 'S' && total > 1) y -= SPACING;
+      return y;
+    };
+    pieces.forEach((piece, z) => {
+      if (z < overflow) return;
+      const small = total - z > carry;
+      this.put(layer, this.piece(piece, { small }), where, rise(piece, z) - (small ? SPACING * overflow : 0), z + 1);
+    });
+    held.forEach((piece, i) => this.put(layer, this.piece(piece, { raised: i === 0 }), where, rise(piece, pieces.length + i) + LIFT, 30 + i));
+  }
+
+  /** Road links of each visible square in screen directions, and the squares of a winning road. */
+  private roads() {
+    const { size, torus } = this.settings;
+    const result = this.options!.state.result;
+    const colorAt = (p: Pos): Color | undefined => {
+      const piece = top(this.stackAt(p));
+      return piece && piece.kind !== 'S' ? piece.color : undefined;
+    };
+    const flip = this.prefs.flip ? -1 : 1;
+    const screen = { n: { x: 0, y: flip }, e: { x: flip, y: 0 }, s: { x: 0, y: -flip }, w: { x: -flip, y: 0 } };
+    const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: boolean }>();
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const p = { x, y }, color = colorAt(p);
+      if (!color) continue;
+      const link = (vector: Pos) => {
+        const q = plus(p, vector);
+        return this.inside(q) ? colorAt(q) === color : !torus || colorAt(this.neighbor(p, vector)) === color;
+      };
+      out.set(key(p), { color, n: link(screen.n), e: link(screen.e), s: link(screen.s), w: link(screen.w), win: false });
+    }
+    if (result?.reason === 'road' && result.winner && !torus) {
+      const seen = new Set<string>();
+      for (const [start, info] of out) {
+        if (seen.has(start) || info.color !== result.winner) continue;
+        const group = [position(start)];
+        seen.add(start);
+        for (const p of group) for (const vector of DIRS) {
+          const q = plus(p, vector), id = key(q);
+          if (!seen.has(id) && out.get(id)?.color === result.winner) { seen.add(id); group.push(q); }
+        }
+        const touches = (edge: (p: Pos) => boolean) => group.some(edge);
+        if (touches(p => p.x === 0) && touches(p => p.x === size - 1) || touches(p => p.y === 0) && touches(p => p.y === size - 1)) {
+          for (const p of group) out.get(key(p))!.win = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  private ringOf(p: Pos): number {
+    const { size } = this.settings;
+    const theme = this.theme;
+    if (!theme.rings) return 0;
+    const offset = (size - 1) / 2;
+    const depth = (v: number) => 1 + Math.round(offset - Math.abs(v - offset));
+    let ring = Math.min(depth(p.x), depth(p.y));
+    if (theme.fromCenter) ring = Math.round(size / 2) - ring + 1;
+    return ring > theme.rings || ring < 1 ? 0 : ring;
+  }
+
+  /** Text colour that reads on a square, given everything painted on it. */
+  private inkOn(p: Pos, ring: number, last: boolean, primary: boolean): string {
+    const { colors, boardStyle, boardChecker, vars } = this.theme;
+    if (this.isVoid(p) || this.isFog(p)) return colors.textLight;
+    const checkerDark = boardChecker && (p.x + p.y) % 2 === 0;
+    const diamonds = boardStyle === 'diamonds3';
+    let base = colors[checkerDark !== diamonds ? 'board2' : 'board1'];
+    if (!diamonds) {
+      if (ring) base = compositeColors(base, colors[`ring${ring}` as 'ring1'], vars['rings-opacity']);
+      if (last) base = compositeColors(base, colors.primary, primary ? 0.72 : 0.4);
+    }
+    return isDarkColor(base) ? colors.textLight : colors.textDark;
+  }
+
+  private square(at: Pos, external: boolean, last: Set<string>, primary: Pos | undefined, roads: ReturnType<Board['roads']>): HTMLButtonElement {
     const id = key(at);
+    const { size } = this.settings;
+    const where = this.point(at);
     const isHole = !external && this.holes.has(id);
     const fog = this.isFog(at);
-    const pieces = this.shown?.[id] ?? [];
+    const pieces = this.stackAt(at);
+    const draft = this.draft;
+    const current = !!draft && same(this.current(draft), at);
+    const isLast = !external && !fog && last.has(id);
+    const isMain = isLast && sameOptional(primary, at);
     const button = element('button', `tak-square ${(at.x + at.y) % 2 === 0 ? 'is-dark' : 'is-light'}`);
     button.type = 'button';
     button.dataset.key = id;
     button.dataset.coord = external ? `void(${at.x},${at.y})` : coord(at);
     button.tabIndex = -1;
+    button.style.left = `${where.x * 100 / size}%`;
+    button.style.top = `${where.y * 100 / size}%`;
     button.classList.toggle('is-hole', isHole);
     button.classList.toggle('is-void', external);
     button.classList.toggle('is-fog', fog);
-    button.classList.toggle('is-last', last.has(id) && !fog);
-    button.classList.toggle('is-last-main', !fog && last.has(id) && sameOptional(primary, at));
-    button.classList.toggle('is-origin', sameOptional(this.draft?.from, at));
-    button.classList.toggle('is-path', !!this.draft?.drops.some(drop => same(drop.at, at)));
+    button.classList.toggle('is-last', isLast);
+    button.classList.toggle('is-last-main', isMain);
+    button.classList.toggle('is-current', current);
+    button.classList.toggle('is-selected', current || sameOptional(draft?.from, at) || !!draft?.drops.some(drop => same(drop.at, at)));
+    const ring = external || isHole ? 0 : this.ringOf(at);
+    if (ring) button.append(element('span', `tak-hl tak-ring ring${ring}`));
+    button.append(element('span', 'tak-hl tak-hl-last'), element('span', 'tak-hl tak-hl-pick'));
+    const road = roads.get(id);
+    if (road && (this.prefs.roads !== false || road.win)) {
+      button.classList.add(`p${PLAYER[road.color]}`);
+      const layer = element('span', 'tak-road');
+      const lit = road.win ? 'win' : 'conn';
+      for (const side of ['s', 'w', 'n', 'e'] as const) {
+        if (!road[side]) continue;
+        const edge = side === 'n' && where.y === 0 || side === 'e' && where.x === size - 1;
+        layer.append(element('span', `${side} ${lit}${edge ? ' edge' : ''}`));
+      }
+      if (layer.childElementCount) layer.append(element('span', `center ${lit}`));
+      button.append(layer);
+    }
+    if (fog) button.append(element('span', 'tak-fog'));
+    if (!external && !isHole) button.append(element('span', 'tak-cd'));
     const duck = this.pendingDuck ? undefined : this.options!.state.duck;
     const hasDuck = sameOptional(duck, at);
-    const description = hasDuck ? 'duck' : fog ? 'hidden' : external || isHole ? 'void' : pieces.length ?
+    const number = current && draft ? String(draft.held.length) : this.prefs.counts !== false && pieces.length > 1 ? String(pieces.length) : '';
+    if (number) {
+      const label = element('span', 'tak-count', number);
+      label.style.color = this.inkOn(at, ring, isLast, isMain);
+      button.append(label);
+    }
+    const description = hasDuck ? 'duck' : fog ? 'hidden' : external ? (current ? 'current square' : 'drop into void') : isHole ? 'void' : pieces.length ?
       `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
     button.setAttribute('aria-label', `${button.dataset.coord}, ${description}`);
-    if (!fog && pieces.length) {
-      button.append(this.stack(pieces));
-      if (pieces.length > 1) button.append(element('span', 'tak-height', String(pieces.length)));
-    }
-    if (fog) button.append(element('span', 'tak-fog-mark', '?'));
-    if (hasDuck) button.insertAdjacentHTML('beforeend', DUCK);
-    if (external) button.append(element('span', 'tak-void-label', 'VOID'));
     button.addEventListener('click', () => this.activate(at, false));
     button.addEventListener('contextmenu', event => {
       event.preventDefault();
@@ -605,98 +811,77 @@ export class Board {
   }
 
   private renderHover() {
-    if (!this.grid || !this.options) return;
+    if (!this.pieces || !this.options) return;
+    for (const previous of this.pieces.querySelectorAll('.is-ghost')) previous.remove();
     const hovered = this.hover ?? (this.view.contains(document.activeElement) ? this.focus : undefined);
     const cell = hovered && this.cells.get(key(hovered));
-    for (const previous of this.grid.querySelectorAll('.tak-placement-ghost, .tak-duck-ghost')) previous.remove();
     if (!cell || !hovered || !this.canPlay() || !cell.classList.contains('is-legal')) return;
-    if (this.pendingDuck) {
-      const ghost = element('span', 'tak-duck-ghost');
-      ghost.innerHTML = DUCK;
-      cell.append(ghost);
-    } else if (!this.draft && this.canPlaceAt(hovered)) {
+    if (this.pendingDuck) this.put(this.pieces, this.piece('duck', { ghost: true }), this.point(hovered), 0, 40);
+    else if (!this.draft && this.canPlaceAt(hovered)) {
       const kind = this.placementKind(false);
-      if (!kind) return;
-      const ghost = this.piece({ color: this.reserveColor, kind });
-      cell.append(ghost);
-      ghost.classList.add('tak-placement-ghost');
+      if (kind) this.put(this.pieces, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), 0, 40);
     }
   }
 
   private render() {
     if (!this.options) return;
-    const { prefs, state, settings } = this.options;
+    const { state, settings } = this.options;
+    const prefs = this.prefs;
     const { size } = settings;
     const playing = this.canPlay();
     const focused = document.activeElement instanceof HTMLButtonElement && this.view.contains(document.activeElement) ? document.activeElement : undefined;
     const focusedReserve = focused?.closest<HTMLElement>('.tak-reserve')?.dataset.color;
     const focusedKind = focused?.dataset.kind;
     this.restoreFocus = !!focused?.dataset.key;
-    const last = new Set(prefs?.lastMove !== false ? state.last.map(key) : []);
+    const last = new Set(prefs.lastMove !== false ? state.last.map(key) : []);
     const projected = this.draft ? this.projection(this.draft) : undefined;
     this.shown = this.pendingDuck?.state.board ?? projected ?? state.board;
     this.cells.clear();
     this.reserveCards.clear();
-    this.countdown = undefined;
-    this.view.dataset.theme = prefs?.theme ?? 'mint';
-    this.view.dataset.turn = state.turn;
-    this.view.dataset.actor = this.actor;
-    this.view.dataset.kind = this.kind;
-    this.view.dataset.phase = this.pendingDuck ? 'duck' : this.draft ? 'spread' : 'place';
-    this.view.dataset.interactive = String(playing);
-    this.view.style.setProperty('--tak-size', String(size));
-    const frame = element('div', 'tak-frame');
+    const style = BOARD_STYLES.find(candidate => candidate === prefs.style) as BoardStyle | undefined;
+    const theme = this.theme = resolveTheme(prefs.theme, style && { boardStyle: style });
+    const showReserves = prefs.reserves !== false;
+    const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
+    const view = this.view;
+    view.className = ['tak-board', theme.boardStyle, theme.boardChecker ? 'checker' : '', this.vertical ? 'vertical' : 'horizontal',
+      showReserves ? 'has-reserves' : '', prefs.rounded ? 'is-rounded' : '', settings.torus ? 'is-torus' : '',
+      state.result ? 'is-over' : turnless ? 'turn-both' : `turn-${PLAYER[state.turn]}`].filter(Boolean).join(' ');
+    view.dataset.phase = this.pendingDuck ? 'duck' : this.draft ? 'spread' : 'place';
+    view.dataset.interactive = String(playing);
+    view.style.setProperty('--tak-size', String(size));
+    for (const [name, value] of Object.entries(theme.colors)) view.style.setProperty(`--q-color-${name}`, value);
+    view.style.setProperty('--piece-border-width', String(theme.vars['piece-border-width']));
+    view.style.setProperty('--rings-opacity', String(theme.vars['rings-opacity']));
+    view.style.setProperty('--p1-text', theme.player1Dark ? theme.colors.textLight : theme.colors.textDark);
+    view.style.setProperty('--p2-text', theme.player2Dark ? theme.colors.textLight : theme.colors.textDark);
+    view.style.setProperty('--axis-text', theme.secondaryDark ? theme.colors.textLight : theme.colors.textDark);
+    // The table around the board takes the theme's backdrop.
+    this.root.style.setProperty('--tak-backdrop', theme.colors.secondary);
+
     const grid = this.grid = element('div', 'tak-grid');
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', `${size} by ${size} Tak board${settings.order === 'kung-fu' ? ', real time' : settings.order === 'simultak' ? ', simultaneous turns' : `, ${COLORS[state.turn]} to move`}`);
+    const roads = this.roads();
     const rows = element('div', 'tak-ranks');
     const cols = element('div', 'tak-files');
     rows.setAttribute('aria-hidden', 'true');
     cols.setAttribute('aria-hidden', 'true');
     for (let row = 0; row < size; row++) {
-      const y = prefs?.flip ? row : size - 1 - row;
+      const y = prefs.flip ? row : size - 1 - row;
       rows.append(element('span', '', String(y + 1)));
       for (let col = 0; col < size; col++) {
-        const x = prefs?.flip ? size - 1 - col : col;
+        const x = prefs.flip ? size - 1 - col : col;
         if (!row) cols.append(element('span', '', coord({ x, y: 0 })[0]));
-        grid.append(this.square({ x, y }, false, last, top(state.last)));
+        grid.append(this.square({ x, y }, false, last, top(state.last), roads));
       }
     }
-    if (prefs?.coords !== false) frame.append(rows, cols);
-    frame.append(grid);
+    // The void is a ring of squares around the board, shown only where the hand can go.
     const moves = this.draft ? this.candidates(this.draft, projected) : [];
     const current = this.draft && this.current(this.draft);
-    const inOuterVoid = !!current && !this.inside(current);
-    const tray = inOuterVoid ? element('div', 'tak-void-tray') : undefined;
-    if (tray) {
-      frame.classList.add('has-void-tray');
-      grid.append(tray);
-      const here = this.square(current!, true, last);
-      here.dataset.edge = 'tray';
-      here.classList.add('is-current');
-      here.setAttribute('aria-label', `${here.dataset.coord}, current square; drop one stone here`);
-      here.querySelector('.tak-void-label')!.textContent = 'HOLD';
-      tray.append(here);
-    }
-    for (const { at, vector } of moves) {
-      if (this.inside(at)) continue;
-      const button = this.square(at, true, last, top(state.last));
-      if (tray) {
-        button.dataset.edge = 'tray';
-        const direction = vector.x ? (vector.x > 0 ? 'E' : 'W') : (vector.y > 0 ? 'N' : 'S');
-        button.querySelector('.tak-void-label')!.textContent = direction;
-        button.setAttribute('aria-label', `${direction}: ${button.dataset.coord}, drop into void`);
-        tray.append(button);
-        continue;
-      }
-      const p = this.point(at);
-      const side = p.x < 0 ? 'left' : p.x >= size ? 'right' : p.y < 0 ? 'top' : 'bottom';
-      button.dataset.edge = side;
-      const line = side === 'left' || side === 'right' ? p.y : p.x;
-      button.style.setProperty('--tak-void-offset', `${(line + 0.5) * 100 / size}%`);
-      button.setAttribute('aria-label', `${button.dataset.coord}, drop into void`);
-      grid.append(button);
-    }
+    const outside = new Map<string, Pos>();
+    if (current && !this.inside(current)) outside.set(key(current), current);
+    for (const { at } of moves) if (!this.inside(at)) outside.set(key(at), at);
+    for (const at of outside.values()) grid.append(this.square(at, true, last, undefined, roads));
     for (const [id, cell] of this.cells) {
       const at = position(id);
       const legal = playing && (this.pendingDuck ? this.pendingDuck.targets.has(id) : this.draft ?
@@ -704,30 +889,29 @@ export class Board {
         !this.pickedReserve && this.canPick(at) || this.canPlaceAt(at) && !!this.placementKind(false));
       cell.classList.toggle('is-legal', legal);
     }
-    if (this.draft) {
-      const at = this.current(this.draft);
-      const hand = this.stack(this.draft.held, true);
-      const cell = this.cells.get(key(at));
-      if (!inOuterVoid && cell) cell.append(hand);
-      else {
-        // When the hand is in the outer void, keep its pile visible at the nearest edge.
-        const p = this.point(at);
-        hand.classList.add('is-outside');
-        hand.style.left = `${Math.min(size - .65, Math.max(-.35, p.x)) * 100 / size}%`;
-        hand.style.top = `${Math.min(size - .65, Math.max(-.35, p.y)) * 100 / size}%`;
-        grid.append(hand);
-      }
-      const count = element('span', 'tak-held-count', String(this.draft.held.length));
-      hand.append(count);
+
+    const pieces = this.pieces = element('div', 'tak-pieces');
+    pieces.setAttribute('aria-hidden', 'true');
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const at = { x, y };
+      if (!current || !same(current, at)) this.renderStack(pieces, at, this.stackAt(at));
     }
+    if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
+    const duck = this.pendingDuck ? undefined : state.duck;
+    if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
     this.flightLayer = element('div', 'tak-flights');
     this.flightLayer.setAttribute('aria-hidden', 'true');
     this.countdown = element('div', 'tak-countdown');
     this.countdown.hidden = true;
-    grid.append(this.flightLayer, this.countdown);
-    this.view.replaceChildren(frame);
-    if (prefs?.reserves !== false) this.view.append(this.renderReserves());
-    if (prefs?.flatDiff !== false) this.view.append(this.renderFlatDiff());
+    grid.append(pieces, this.flightLayer, this.countdown);
+
+    const parts: HTMLElement[] = [];
+    if (prefs.turn !== false) parts.push(this.renderTurn());
+    if (prefs.moveNumber !== false && showReserves && !this.vertical) parts.push(element('div', 'tak-move-number', `${Math.floor(state.ply / 2) + 1}.`));
+    if (prefs.coords !== false) parts.push(rows, cols);
+    parts.push(grid);
+    if (showReserves) parts.push(this.renderReserves());
+    view.replaceChildren(...parts);
     const tab = (this.focus && this.cells.get(key(this.focus))) || [...this.cells.values()].find(cell => cell.classList.contains('is-legal')) || this.cells.values().next().value;
     if (tab) tab.tabIndex = 0;
     if (this.restoreFocus && tab) tab.focus({ preventScroll: true });
@@ -737,79 +921,111 @@ export class Board {
     this.startTimers();
   }
 
+  /** Player names over a bar that is split by the flat count, with the side to move underlined. */
+  private renderTurn(): HTMLElement {
+    const { settings, state, names } = this.options!;
+    const board = this.allowedVisibility ? Object.fromEntries(Object.entries(state.board).filter(([id]) => this.allowedVisibility!.has(id))) : state.board;
+    const score = flatCount({ ...state, board }, settings);
+    const { komi } = settings;
+    const flats = { W: score.W, B: score.B - komi };
+    const bonus = { W: Math.max(0, -komi), B: Math.max(0, komi) };
+    const showFlats = this.prefs.flatDiff !== false;
+    const sum = score.W + bonus.W + flats.B + bonus.B;
+    const least = 100 / settings.size;
+    const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
+    const section = element('section', 'tak-turn');
+    section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}, Black ${flats.B}${komi ? `, komi ${komi}` : ''}`);
+    const bars = element('div', 'tak-turn-names');
+    for (const color of ['W', 'B'] as const) {
+      const n = PLAYER[color];
+      const bar = element('div', `tak-bar p${n}`);
+      bar.style.width = `${(color === 'W' ? share : 100 - share).toFixed(2)}%`;
+      const total = flats[color] + bonus[color];
+      if (showFlats && bonus[color] && total > 0) {
+        const strip = element('span', `tak-komi${this.theme[`player${n}Dark`] ? ' dark' : ''}`);
+        strip.style.width = `${100 * bonus[color] / total}%`;
+        bar.append(strip);
+      }
+      const extra = bonus[color] ? komiText(bonus[color]) : '';
+      const count = !showFlats ? (extra && `+${extra}`) : !extra ? String(flats[color]) : color === 'W' ? `${extra}+${flats.W}` : `${flats.B}+${extra}`;
+      const inner = element('div', 'tak-bar-inner');
+      const name = element('span', 'tak-bar-name', names?.[color] || COLORS[color]);
+      const number = element('span', 'tak-bar-flats', count);
+      inner.append(...(color === 'W' ? [name, number] : [number, name]));
+      bar.append(inner);
+      bars.append(bar);
+    }
+    const track = element('div', 'tak-turn-track');
+    // The underline follows the bars, so it always sits under the name of the side to move.
+    for (const color of ['W', 'B'] as const) {
+      const mark = element('span', `p${PLAYER[color]}`);
+      mark.style.width = `${(color === 'W' ? share : 100 - share).toFixed(2)}%`;
+      track.append(mark);
+    }
+    section.append(bars, track);
+    return section;
+  }
+
+  /**
+   * Each player's reserve is one strip: a pile of flats and, at its far end, the capstones.
+   * The two never share space, and each is a single target as large as its part of the strip.
+   */
   private renderReserves(): HTMLElement {
     const section = element('section', 'tak-reserves');
     section.setAttribute('aria-label', 'Piece reserves');
     const state = this.pendingDuck?.state ?? this.options!.state;
-    const colors: Color[] = this.options!.prefs?.flip ? ['B', 'W'] : ['W', 'B'];
-    for (const color of colors) {
+    const vertical = this.vertical;
+    const length = vertical ? this.settings.size / 2 : this.settings.size;
+    for (const color of ['W', 'B'] as const) {
       const { stones, caps } = state.reserves[color];
+      const start = this.settings.sides[color];
+      const mine = color === this.reserveColor;
       const card = element('div', 'tak-reserve');
       card.dataset.color = color;
-      card.classList.toggle('is-turn', !state.result && this.settings.order !== 'simultak' && this.settings.order !== 'kung-fu' && this.options!.state.turn === color);
       this.reserveCards.set(color, card);
-      const header = element('div', 'tak-reserve-header');
-      header.append(element('span', 'tak-reserve-title', COLORS[color]), element('span', 'tak-reserve-caption', 'Reserve'));
-      const bank = element('div', 'tak-reserve-bank');
-      for (const [kind, count] of [['F', stones], ['C', caps]] as const) {
+      // Slots follow the starting reserve, so pieces keep their place as the reserve empties.
+      const capSlots = Math.min(MAX_CAPS, Math.max(caps, start.caps));
+      const capStep = capSlots > 1 ? Math.min(0.32, 1 / (capSlots - 1)) : 0;
+      const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + (vertical ? 0.15 : RAISE + 0.09) : 0;
+      const flatSlots = Math.min(MAX_FLATS, Math.max(stones, start.stones));
+      const room = length - capZone - STONE - (vertical ? 0.2 : 0.12 + RAISE + 0.14);
+      const flatStep = flatSlots > 1 ? Math.min(vertical ? 0.2 : 0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
+      const zones: [Kind, number, number, number, number][] = [['C', caps, Math.min(caps, MAX_CAPS), capStep, 0.1], ['F', stones, Math.min(stones, MAX_FLATS), flatStep, vertical ? 0.1 : 0.12]];
+      for (const [kind, count, shown, step, base] of zones) {
+        if (kind === 'C' && !capSlots) continue;
         const button = element('button', `tak-reserve-pick tak-reserve-${kind.toLowerCase()}`);
         button.type = 'button';
         button.dataset.kind = kind;
-        button.disabled = !this.canPlay() || color !== this.reserveColor || !this.canPlaceKind(kind);
-        const selected = color === this.reserveColor && this.pickedReserve && (kind === this.kind || kind === 'F' && this.kind === 'S');
+        button.style.setProperty('--tak-zone', String(capZone));
+        button.disabled = !this.canPlay() || !mine || !this.canPlaceKind(kind);
+        const selected = mine && this.pickedReserve && (kind === this.kind || kind === 'F' && this.kind === 'S');
         button.setAttribute('aria-pressed', String(selected));
         button.setAttribute('aria-label', `${COLORS[color]}: ${count} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
         button.title = kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
-        const chips = element('span', 'tak-reserve-pieces');
-        const shown = Math.min(count, kind === 'F' ? 10 : 4);
-        chips.style.setProperty('--tak-bank-count', String(Math.max(1, shown)));
         for (let i = 0; i < shown; i++) {
-          const chip = this.piece({ color, kind: i === shown - 1 && selected && this.kind === 'S' ? 'S' : kind });
-          chip.style.setProperty('--tak-bank-i', String(i));
-          chips.append(chip);
+          const head = i === shown - 1;
+          const stone = this.piece({ color, kind: head && selected && this.kind === 'S' ? 'S' : kind },
+            { raised: head && selected, text: head && kind === 'C' && count > 3 ? String(count) : '' });
+          stone.style.setProperty('--tak-at', String(base + i * step));
+          stone.style.setProperty('--tak-raise', head && selected ? '1' : '0');
+          stone.style.zIndex = String(i + 1);
+          button.append(stone);
         }
-        if (!count) chips.classList.add('is-empty');
-        button.append(chips, element('span', 'tak-reserve-count', String(count)));
         button.addEventListener('click', () => this.selectReserve(kind, false));
         button.addEventListener('contextmenu', event => {
           event.preventDefault();
           if (!button.disabled) this.selectReserve(kind, true);
         });
-        bank.append(button);
+        card.append(button);
       }
-      const meter = element('span', 'tak-placement-cooldown');
+      const meter = element('span', 'tak-cd');
       meter.setAttribute('aria-hidden', 'true');
-      card.append(header, bank, meter);
+      const label = element('span', 'tak-reserve-count', String(stones));
+      label.setAttribute('aria-hidden', 'true');
+      card.append(meter, label);
       section.append(card);
     }
     return section;
-  }
-
-  private renderFlatDiff(): HTMLElement {
-    const { settings, state } = this.options!;
-    const board = this.allowedVisibility ? Object.fromEntries(Object.entries(state.board).filter(([id]) => this.allowedVisibility!.has(id))) : state.board;
-    const score = flatCount({ ...state, board }, settings);
-    const [w, b] = Array.isArray(score) ? score : [score.W, score.B];
-    const diff = (w ?? 0) - (b ?? 0);
-    const caption = `${this.allowedVisibility ? 'Visible flat' : 'Flat'} diff.`;
-    const bar = element('section', 'tak-flat-diff');
-    bar.setAttribute('aria-label', `${caption} White ${w}, Black ${b}${settings.komi ? ' including komi' : ''}`);
-    const lead = diff ? `${COLORS[diff > 0 ? 'W' : 'B']} +${Math.abs(diff)}` : 'Even';
-    const counts = element('span', 'tak-flat-counts');
-    const colors: Color[] = this.options!.prefs?.flip ? ['B', 'W'] : ['W', 'B'];
-    for (const color of colors) {
-      const stat = element('span', `tak-flat-count is-${color.toLowerCase()}`);
-      stat.append(this.piece({ color, kind: 'F' }), element('span', '', String(color === 'W' ? w : b)));
-      counts.append(stat);
-    }
-    const balance = element('span', 'tak-flat-balance');
-    const first = colors[0] === 'W' ? w : b;
-    const pct = w + b > 0 ? 100 * first / (w + b) : w === b ? 50 : first === Math.max(w, b) ? 100 : 0;
-    balance.style.setProperty('--tak-balance', `${Math.max(0, Math.min(100, pct))}%`);
-    balance.dataset.first = colors[0];
-    balance.setAttribute('aria-hidden', 'true');
-    bar.append(element('span', 'tak-flat-label', caption), counts, balance, element('span', 'tak-flat-lead', lead));
-    return bar;
   }
 
   private renderFlights() {
@@ -825,8 +1041,13 @@ export class Board {
       const wrap = { x: raw.x - from.x - delta.x, y: raw.y - from.y - delta.y };
       const offsets = wrap.x || wrap.y ? [{ x: 0, y: 0 }, wrap] : [{ x: 0, y: 0 }];
       for (const offset of offsets) {
-        const node = this.stack(flight.pieces, true);
-        node.classList.add('tak-flight');
+        const node = element('span', 'tak-flight');
+        flight.pieces.forEach((piece, i) => {
+          const stone = this.piece(piece, { raised: i === 0 });
+          stone.style.transform = `translateY(${-(SPACING * i + LIFT)}%)`;
+          stone.style.zIndex = String(i + 1);
+          node.append(stone);
+        });
         node.dataset.index = String(index);
         node.dataset.x = String(offset.x);
         node.dataset.y = String(offset.y);

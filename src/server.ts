@@ -6,7 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
-  normalizeSettings, opposite, visibleSquares,
+  normalizeSettings, opposite, visibleSquares, withOpeningDebt,
 } from './rules.js';
 import type { Action, Color, Pos, Settings, State } from './rules.js';
 import { createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
@@ -19,7 +19,8 @@ const maxBody = 128 * 1024;
 const transferLife = 5 * 60_000;
 type Input = Record<string, unknown>;
 type Preset = { name: string; settings: Settings };
-type Account = { id: string; name: string; prefs: Input; presets: Preset[] };
+type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
+type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
 type History = { action?: Action; state: State; actor?: Color; label?: string };
 type Game = {
@@ -304,7 +305,7 @@ function initialFrom(game: Game, settings: Settings, index: number): State {
     reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
     if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
   }
-  return { board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] };
+  return withOpeningDebt({ board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] }, settings);
 }
 
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -315,7 +316,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   const fileRoot = resolve(root, built ? 'dist' : 'public');
   const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
   if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|rules|ui|create|timeline)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|rules|ui|create|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
   const ext = extname(path);
   let content: Buffer;
   let type = mime[ext];
@@ -397,17 +398,18 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   }
   function accountView(account: Account, token: string) {
     const transfer = Object.entries(data.transfers).find(([, t]) => t.starter === token && t.expires > Date.now());
-    return { name: account.name, prefs: account.prefs, presets: account.presets,
+    return { name: account.name, prefs: account.prefs, presets: account.presets, setup: account.setup,
       transfer: transfer ? { code: transfer[0], claimed: !!transfer[1].claimant } : undefined };
   }
-  function summary(game: Game) {
+  function summary(game: Game, account?: Account) {
     const players: Partial<Record<Color, string>> = {};
     for (const c of colors) {
       const seat = game.seats[c];
       if (seat && data.accounts[seat]) players[c] = data.accounts[seat].name;
     }
     const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
-    return { id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local };
+    return { id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
+      mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id };
   }
   function view(game: Game, account: Account) {
     const role = gameRole(game, account);
@@ -424,7 +426,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       return { state: maskState(state, game.settings, seen, seat), action: known ? action : undefined, actor: moved, label };
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];
-    return { ...summary(game), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
+    return { ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
       runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators };
@@ -434,7 +436,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
     return game;
   }
-  function create(input: Input, account: Account, now: number): Game {
+  function create(input: Input, account: Account, now: number): { game: Game; setup: Setup } {
     const settings = normalizeSettings(input.settings);
     const local = yesNo(input.local, false, 'local play');
     const spectators = !local && yesNo(input.spectators, true, 'spectators');
@@ -460,7 +462,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const game: Game = { id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
       settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now };
     if (local) startGame(game, now);
-    return game;
+    return { game, setup: { settings, color: isColor(input.color) ? input.color : 'random', spectators, local } };
   }
   function useActor(game: Game, account: Account, input: Input): Color {
     const role = gameRole(game, account);
@@ -533,8 +535,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       }
       if (method === 'GET' && path === '/api/bootstrap') {
         const games = Object.values(data.games).filter(g => canView(g, account)).sort((a, b) => b.created - a.created);
-        json(res, { account: accountView(account, token), open: games.filter(g => g.status === 'open').map(summary),
-          active: games.filter(g => g.status === 'live').map(summary), finished: games.filter(g => g.status === 'finished').map(summary) });
+        const list = (status: Game['status']) => games.filter(g => g.status === status).map(g => summary(g, account));
+        json(res, { account: accountView(account, token), open: list('open'), active: list('live'), finished: list('finished') });
         return;
       }
       if (method === 'PATCH' && path === '/api/account') {
@@ -561,8 +563,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const transferPath = /^\/api\/transfer\/(start|claim|confirm)$/.exec(path);
       if (method === 'POST' && transferPath) { json(res, transfer(transferPath[1], input, token, account, req, now)); return; }
       if (method === 'POST' && path === '/api/games') {
-        const game = create(input, account, now);
+        const { game, setup } = create(input, account, now);
         data.games[game.id] = game;
+        // Remembered per account, so the next setup starts from the last one on every device.
+        account.setup = setup;
         save(); notify(gameAudience(game));
         json(res, { id: game.id }, 201);
         return;

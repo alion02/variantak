@@ -1,6 +1,6 @@
 # Variantak
 
-Variantak is a small, framework-free Tak server and browser client. The front page is an interactive, in-browser practice table. Use **New game** for a public room, a private challenge by exact display name, or a saved local game (choose **Play both sides**). The **Archive** lists finished games. In a finished game, scrub to a position and make a move to create an analysis branch; **Main line** returns to the recorded game.
+Variantak is a small, framework-free Tak server and browser client. The top bar holds every page: **Lobby** (open and live games), **New** (the game setup), **History** (finished games), **Sandbox** (an in-browser practice table) and **Settings** (account, device sync and board visuals), followed by a tab for each of your running games. **New** creates a public room, a private challenge by exact display name, or a saved local game (choose **Play both sides here**), and starts from the setup of the last game you created on any device; **Reset defaults** clears it. In a finished game, scrub to a position and make a move to create an analysis branch; **Main line** returns to the recorded game.
 
 ## Run
 
@@ -16,15 +16,16 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 
 ## Play
 
-- Left-click an empty square for a flat. Right-click for an available capstone, otherwise a wall. Use **Next piece** or click the graphical reserves to change placement type.
+- Left-click an empty square for a flat. Right-click for an available capstone, otherwise a wall. Use **Next piece** or the reserves beside the board to change placement type: click the pile of flats for a flat and again for a wall, or the capstones for a capstone.
 - Click your stack to lift it, then left-click to drop one piece or right-click to drop the remainder. Hover a square and use `1`-`9` for a specific count, or backtick for a pickup or drop that leaves a friendly stone on top. `Esc` cancels a pickup. The history controls also support Left/Right and Home/End.
-- In the variant workshop, open **Side rules and clocks** for asymmetric rules and **Starting position and timing** for TPS or kung-fu timing. `D` is the duck in TPS. For simultaneous or real-time games, use **No swap**.
-- Board appearance, toggles, and saved game presets follow the account. Sandbox analysis branches are temporary browser state.
+- On the **New** page, tick **Configure per color** for asymmetric rules; the start TPS sits with the board and the kung-fu timing appears with that turn order. `D` is the duck in TPS. Simultak and kung-fu allow the **Swap** opening or **No swap**: with swap, each player's first placement is a flat of the opposing color.
+- A void spread may leave the board by one square only. The ring of void squares appears around the board while a stack is in hand.
+- Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
 
 ## Structure
 
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.
 - `src/server.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
-- `src/client.ts`, `src/board.ts` and `src/timeline.ts`: browser table, input, and review.
+- `src/client.ts`, `src/create.ts`, `src/board.ts`, `src/themes.ts` and `src/timeline.ts`: pages, game setup, board rendering and input, board themes, and review.
 
-The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. Fonts are bundled with their respective licenses in `public/fonts/`.
+The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. The board themes follow its color model; the interface uses the system monospace font.

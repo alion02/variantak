@@ -1,38 +1,45 @@
-import { Board, type BoardOptions } from './board.js';
-import { applyAction, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
-import { createRoom, type GameSource, type Preset } from './create.js';
+import { Board, type BoardOptions, type BoardPrefs } from './board.js';
+import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
+import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
+import { BOARD_STYLES, THEMES, resolveTheme } from './themes.js';
 import { notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
 
-type Prefs = NonNullable<BoardOptions['prefs']>;
-type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean};
+type Prefs = BoardPrefs;
+type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
 type GameView = GameSummary & {state:State; role:Color|'spectator'|'local'; actor?:Color; history:Entry[]; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean};
-type Account = {name:string; prefs?:Prefs; presets?:Preset[]; transfer?:{code:string;claimed:boolean}};
+type Account = {name:string; prefs?:Prefs; presets?:Preset[]; setup?:Setup; transfer?:{code:string;claimed:boolean}};
 type Bootstrap = {account:Account; open:GameSummary[]; active:GameSummary[]; finished:GameSummary[]};
-type Page = 'play'|'lobby'|'archive'|'game';
+type Page = 'lobby'|'new'|'history'|'sandbox'|'settings'|'game';
 const roles: Record<Color,string> = {W:'White',B:'Black'};
 const orderLabels: Record<Settings['order'],string> = {alternating:'Alternating',doubled:'Doubled','thue-morse':'Thue-Morse',simultak:'Simultak','kung-fu':'Kung-fu'};
 const openingLabels: Record<Settings['opening'],string> = {swap:'Swap opening',none:'No swap',double:'Double black stack',danish:'Danish sandwich',noedge:'No edge',pie:'Pie rule'};
-const defaultPrefs: Prefs = {theme:'mint',coords:true,lastMove:true,reserves:true,flatDiff:true,flip:false};
-const hero = (kicker:string, title:string, desc:string, actions = '') => `<section class="hero"><div><div class="eyebrow hero-kicker">${kicker}</div><h1>${title}<span class="period">.</span></h1><p>${desc}</p></div>${actions ? `<div class="hero-actions">${actions}</div>` : ''}</section>`;
-const newButton = (text='New game') => `<button type="button" class="button primary" data-create>${icon('plus',17)}${text}</button>`;
-const tool = (id:string, name:string, svg:string) => `<button type="button" class="button square" id="${id}" aria-label="${name}" title="${name}">${icon(svg,16)}</button>`;
-const link = (href:string,text:string) => `<a class="button secondary" href="${href}" data-link>${text}${icon('arrow',16)}</a>`;
+const openingTags: Record<Settings['opening'],string> = {swap:'swap',none:'no-swap',double:'double',danish:'danish',noedge:'no-edge',pie:'pie'};
+const defaultPrefs: Prefs = {theme:'aaron',style:'',rounded:false,coords:true,lastMove:true,reserves:true,flatDiff:true,flip:false,turn:true,counts:true,roads:true,moveNumber:true};
+const toggles: [keyof Prefs,string][] = [['turn','Turn indicator'],['flatDiff','Flat counts'],['reserves','Piece reserves'],['coords','Coordinates'],['counts','Stack counts'],['roads','Road connections'],['lastMove','Last move highlight'],['moveNumber','Move number'],['rounded','Rounded corners'],['flip','Flip board']];
+const tool = (id:string, name:string, svg:string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
+const empty = (text:string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
+const demo = openingDemo();
 let bootstrap: Bootstrap | undefined;
 let prefs: Prefs = {...defaultPrefs};
-let page: Page = 'play';
+let page: Page = 'lobby';
 let gameId = '';
 let game: GameView | undefined;
 let board: Board | undefined;
+let preview: Board | undefined;
 let timeline: Timeline;
 let sandbox = new Timeline(openingDemo());
+let seed: {source?:GameSource; settings?:Settings} | undefined;
 let pending = false;
+let online = false;
 let localKungColor: Color = 'W';
 let analysisColor: Color | undefined;
 let statusText = '';
 let focusHistory = '';
 let replayHTML = '';
+let historyQuery = '';
+let historyMine = false;
 let clockJob: ReturnType<typeof setTimeout> | undefined;
 let wakeLock: WakeLockSentinel | undefined;
 let wakePending = false;
@@ -42,9 +49,9 @@ let refreshJob: ReturnType<typeof setTimeout> | undefined;
 let lastListKey = '';
 let accountReady: Promise<void> = Promise.resolve();
 
-function boardSettings(): Settings { return page === 'play' ? sandboxSettings : game!.settings; }
+function boardSettings(): Settings { return page === 'sandbox' ? sandboxSettings : game!.settings; }
 function actor(): Color | undefined {
-  if (page === 'play') return timeline.current.state.turn;
+  if (page === 'sandbox') return timeline.current.state.turn;
   if (game?.status === 'finished') return analysisColor ?? timeline.current.state.turn;
   if (!game) return undefined;
   if (game.role === 'local') return game.settings.order === 'kung-fu' ? localKungColor : (game.actor ?? game.state.turn);
@@ -53,41 +60,136 @@ function actor(): Color | undefined {
 }
 function interactive(): boolean {
   if (pending || timeline.current.state.result) return false;
-  if (page === 'play' || game?.status === 'finished') return true;
+  if (page === 'sandbox' || game?.status === 'finished') return true;
   if (!game || !timeline.atLive || game.status !== 'live' || !actor() || game.submitted || game.ready === false) return false;
   return ['simultak','kung-fu'].includes(game.settings.order) || actor() === game.state.turn;
 }
-function bindCreate(root: ParentNode) { root.querySelectorAll<HTMLButtonElement>('[data-create]').forEach(b => b.onclick = () => openCreate()); }
 function openCreate(source?: GameSource, settings?: Settings) {
-  if (!bootstrap) { void accountReady.then(() => { if (bootstrap) openCreate(source,settings); else notify('Could not connect. Try again.'); }); return; }
-  createRoom([...(bootstrap.account.presets ?? [])], id=>navigate(`/game/${encodeURIComponent(id)}`), async preset=>{
-    const next = [...(bootstrap?.account.presets ?? []).filter(p=>p.name!==preset.name),preset];
-    await api('account','PATCH',{presets:next});
-    if (bootstrap) bootstrap.account.presets = next;
-    void fetchBootstrap();
-  }, source, settings);
+  seed = {source, settings};
+  navigate('/new', true);
 }
-function tags(settings: Settings) {
-  return [`${settings.size} x ${settings.size}`, settings.order === 'alternating' ? openingLabels[settings.opening] : orderLabels[settings.order], ...(settings.torus ? ['Torus'] : []), ...(settings.holes.length ? ['Holes'] : []), ...(['snak','duck','void','fog'] as const).filter(k => [settings.sides.W[k],settings.sides.B[k]].some(v=>v && v!=='off')).map(s=>s[0].toUpperCase()+s.slice(1))].map(s=>`<span class="tag">${esc(s)}</span>`).join('');
+function tagList(s: Settings): string[] {
+  const {W,B} = s.sides;
+  const turnless = s.order === 'simultak' || s.order === 'kung-fu';
+  const either = <K extends 'snak'|'void'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
+  const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
+  return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
+    ...(s.order !== 'alternating' ? [s.order] : []), ...((turnless ? s.opening === 'swap' : s.opening !== 'swap') ? [openingTags[s.opening]] : []),
+    ...(s.torus ? ['torus'] : []), ...(JSON.stringify(W) !== JSON.stringify(B) ? ['asym'] : []),
+    ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
+    ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
+    W.base === B.base && W.increment === B.increment ? clock(W.base,W.increment) : `${clock(W.base,W.increment)} / ${clock(B.base,B.increment)}`];
 }
+const tags = (settings: Settings) => `<div class="tags">${tagList(settings).map(s=>`<span class="tag">${esc(s)}</span>`).join('')}</div>`;
 function gameTitle(g: GameSummary) {
   if (g.local) return 'Local game';
   if (g.players.W && g.players.B) return `${g.players.W} vs ${g.players.B}`;
   return `${g.players.W || g.players.B || 'Open'}'s room`;
 }
-function roomSection(label: string, games: GameSummary[], empty: string) {
-  return `<section class="card list-section"><div class="panel-head"><h2>${label}</h2><span class="tag">${games.length} ${games.length === 1 ? 'game' : 'games'}</span></div>${games.length ? games.map(g=>`<div class="room-row"><div><h3>${esc(gameTitle(g))}</h3>${g.result ? `<span class="muted">${esc(resultText(g.result,g.players))}</span>` : ''}</div><div class="tags">${tags(g.settings)}</div><a class="button row-action" data-link href="/game/${encodeURIComponent(g.id)}">${g.status==='finished' ? 'Review' : 'Open'}${icon('arrow',15)}</a></div>`).join('') : `<div class="list-empty">${empty}</div>`}</section>`;
-}
-function renderList(force = false) {
-  const isArchive = page === 'archive';
-  const dataKey = isArchive ? JSON.stringify(bootstrap?.finished) : JSON.stringify([bootstrap?.active,bootstrap?.open]);
-  const nextKey = page + dataKey;
+const gameLink = (g: GameSummary, text: string, primary = false) => `<a class="button sm${primary ? ' primary' : ''}" data-link href="/game/${encodeURIComponent(g.id)}">${text}</a>`;
+function renderLobby(force = false) {
+  const open = bootstrap?.open ?? [], active = bootstrap?.active ?? [];
+  const nextKey = page + JSON.stringify([!!bootstrap,active,open]);
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
-  main.innerHTML = isArchive
-    ? hero('THE GAME LIBRARY','Archive','Replay finished games or branch off from any position.',link('/','Back to table')) + roomSection('Finished games',bootstrap?.finished ?? [],bootstrap ? 'No finished games yet.' : 'Loading games...')
-    : hero('OPEN TABLES','Lobby','Open a public table, accept a challenge, or watch a game.',newButton()) + roomSection('In progress',bootstrap?.active ?? [],bootstrap ? 'No games in progress.' : 'Loading games...') + roomSection('Open rooms',bootstrap?.open ?? [],bootstrap ? 'No open rooms. Start one to play.' : 'Loading rooms...');
-  bindCreate(main);
+  const waiting = bootstrap ? '' : 'Loading...';
+  const openRows = open.map(g=>`<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? gameLink(g,'Open') : `${gameLink(g,'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const liveRows = active.map(g=>`<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,g.mine ? 'Open' : 'Watch',!!g.mine)}</td></tr>`).join('');
+  main.innerHTML = `<div class="page-wrap">
+    <div class="row-between"><span class="tag">${bootstrap ? `Open: ${open.length} / Live: ${active.length}` : 'Connecting'}</span><a class="button primary" href="/new" data-link>+ New game</a></div>
+    <div class="grid-2">
+      <section class="panel"><h2 class="panel-head">Open games (${open.length})</h2>${open.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Player</th><th>Color</th><th>Variants</th><th></th></tr></thead><tbody>${openRows}</tbody></table></div>` : empty(waiting || 'No open games. Create one to play.')}</section>
+      <section class="panel"><h2 class="panel-head">Live games (${active.length})</h2>${active.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Players</th><th>Variants</th><th></th></tr></thead><tbody>${liveRows}</tbody></table></div>` : empty(waiting || 'No active games.')}</section>
+    </div></div>`;
+  main.querySelectorAll<HTMLButtonElement>('[data-join]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const id = b.dataset.join!; await api(`games/${encodeURIComponent(id)}/join`,'POST',{}); void fetchBootstrap(); navigate(`/game/${encodeURIComponent(id)}`); }
+    catch (err) { anError(err); b.disabled = false; }
+  });
+}
+function renderHistory(force = false) {
+  const games = bootstrap?.finished ?? [];
+  const nextKey = page + JSON.stringify([!!bootstrap,games]);
+  if (!force && lastListKey === nextKey) return;
+  lastListKey = nextKey;
+  if (!main.querySelector('#history-list')) {
+    main.innerHTML = `<div class="page-wrap"><div class="row"><input id="history-filter" type="text" placeholder="Filter player..." aria-label="Filter by player" value="${esc(historyQuery)}"><label class="check"><input type="checkbox" id="history-mine"${historyMine ? ' checked' : ''}>My games only</label></div><section class="panel"><h2 class="panel-head" id="history-head"></h2><div id="history-list"></div></section></div>`;
+    $<HTMLInputElement>('#history-filter').oninput = event => { historyQuery = (event.currentTarget as HTMLInputElement).value; renderHistory(true); };
+    $<HTMLInputElement>('#history-mine').onchange = event => { historyMine = (event.currentTarget as HTMLInputElement).checked; renderHistory(true); };
+  }
+  const query = historyQuery.trim().toLowerCase();
+  const shown = games.filter(g => (!historyMine || g.mine) && (!query || Object.values(g.players).some(name => name.toLowerCase().includes(query))));
+  $('#history-head').textContent = `Finished games (${shown.length})`;
+  $('#history-list').innerHTML = shown.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>White</th><th>Black</th><th>Result</th><th>Variants</th><th></th></tr></thead><tbody>${shown.map(g=>`<tr><td class="nowrap">${new Date(g.created).toISOString().slice(0,10)}</td><td>${esc(g.local ? 'Local' : g.players.W ?? '-')}</td><td>${esc(g.local ? 'Local' : g.players.B ?? '-')}</td><td>${esc(resultText(g.result, g.local ? undefined : g.players))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,'Review')}</td></tr>`).join('')}</tbody></table></div>` : empty(!bootstrap ? 'Loading...' : games.length ? 'No games match.' : 'No finished games yet.');
+}
+function transferHTML(transfer: Account['transfer']) {
+  return `${transfer ? `<span class="transfer-code">${esc(transfer.code)}</span>` : ''}<button type="button" id="new-transfer">${transfer ? 'New code' : 'Generate 4-char code'}</button><button type="button" class="primary" id="confirm-transfer"${transfer?.claimed ? '' : ' hidden'}>Confirm transfer</button>`;
+}
+function bindTransfer() {
+  $('#new-transfer').onclick = async () => {
+    try {
+      const {code} = await api<{code:string}>('transfer/start','POST',{});
+      if (bootstrap) bootstrap.account.transfer = {code,claimed:false};
+      showTransfer();
+    } catch (err) { anError(err); }
+  };
+  $('#confirm-transfer').onclick = async () => {
+    const code = bootstrap?.account.transfer?.code;
+    if (!code) return;
+    try { await api('transfer/confirm','POST',{code}); if (bootstrap) delete bootstrap.account.transfer; showTransfer(); notify('Account copied.'); }
+    catch (err) { anError(err); }
+  };
+}
+function showTransfer() {
+  const box = main.querySelector<HTMLElement>('#transfer-owner');
+  const content = transferHTML(bootstrap?.account.transfer);
+  if (!box || box.dataset.content === content) return;
+  box.dataset.content = content; box.innerHTML = content;
+  bindTransfer();
+}
+function renderSettings() {
+  const current = bootstrap?.account;
+  const theme = resolveTheme(prefs.theme).id;
+  main.innerHTML = `<div class="page-wrap"><div class="grid-2">
+    <div class="stack">
+      <section class="panel"><h2 class="panel-head">Account &amp; device sync</h2><div class="panel-body">
+        <form id="name-form" class="field"><label for="name-input">Display name (unique)</label><div class="row"><input id="name-input" name="name" class="grow" value="${esc(current?.name ?? '')}" required maxlength="24" autocomplete="nickname"><button class="primary" type="submit">Set name</button></div><div class="form-error" role="alert"></div></form>
+        <div class="field divided"><span class="label">Copy this account to another device</span><div class="row" id="transfer-owner"></div><p class="muted">Enter the code on the other device, then confirm here.</p></div>
+        <form id="claim-transfer" class="field divided"><label for="claim-input">Import account from another device</label><div class="row"><input id="claim-input" name="code" class="code-input" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" placeholder="4-char code" autocomplete="one-time-code"><button class="primary" type="submit">Request link</button></div><div class="form-error" role="alert"></div></form>
+      </div></section>
+      <section class="panel"><h2 class="panel-head">Preview</h2><div class="preview-host" id="preview-host"></div></section>
+    </div>
+    <section class="panel"><h2 class="panel-head">Board visuals &amp; theme</h2><div class="panel-body" id="visuals">
+      <div class="field-inline"><label for="theme-select">Theme</label><select id="theme-select">${THEMES.map(t=>`<option value="${t.id}"${t.id===theme ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+      <div class="field-inline"><label for="style-select">Board style</label><select id="style-select"><option value="">Theme default</option>${BOARD_STYLES.map(s=>`<option value="${s}"${s===prefs.style ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div class="toggle-grid divided">${toggles.map(([key,label])=>`<label class="check"><input type="checkbox" data-pref="${key}"${prefs[key] ? ' checked' : ''}>${label}</label>`).join('')}</div>
+    </div></section>
+  </div></div>`;
+  showTransfer();
+  bindForm($<HTMLFormElement>('#name-form'),async data=>{
+    await api('account','PATCH',{name:String(data.get('name')).trim()}); await fetchBootstrap(); notify('Name saved.');
+  });
+  bindForm($<HTMLFormElement>('#claim-transfer'),async data=>{
+    await api('transfer/claim','POST',{code:String(data.get('code')).toUpperCase()});
+    notify('Request sent. Confirm on the original device.');
+  });
+  $<HTMLSelectElement>('#theme-select').onchange = event => setPrefs({...prefs,theme:(event.currentTarget as HTMLSelectElement).value});
+  $<HTMLSelectElement>('#style-select').onchange = event => setPrefs({...prefs,style:(event.currentTarget as HTMLSelectElement).value});
+  main.querySelectorAll<HTMLInputElement>('[data-pref]').forEach(input => input.onchange = () => setPrefs({...prefs,[input.dataset.pref!]:input.checked}));
+  preview = new Board($('#preview-host'), () => {});
+  showPreview();
+}
+function showPreview() {
+  preview?.update({state:demo.at(-1)!.state,settings:sandboxSettings,interactive:false,prefs});
+}
+function renderCreate() {
+  const account = bootstrap?.account;
+  if (!account) { main.innerHTML = `<div class="page-wrap"><div class="panel">${empty('Could not connect. Try again.')}</div></div>`; return; }
+  mountCreate(main, {
+    presets: account.presets ?? [], setup: account.setup, source: seed?.source, settings: seed?.settings,
+    onCreated: (id, setup) => { if (bootstrap) bootstrap.account.setup = setup; seed = undefined; void fetchBootstrap(); navigate(`/game/${encodeURIComponent(id)}`); },
+    savePresets: async presets => { await api('account','PATCH',{presets}); if (bootstrap) bootstrap.account.presets = presets; void fetchBootstrap(); },
+  });
 }
 function setStatus(text: string) {
   statusText = text;
@@ -105,30 +207,28 @@ function defaultStatus() {
   return 'Click to place / Right-click for capstone or wall';
 }
 function shell() {
-  const isPlay = page === 'play';
+  const isSandbox = page === 'sandbox';
   statusText = ''; replayHTML = ''; focusHistory = '';
-  main.innerHTML = (isPlay
-    ? hero('THE TAK VARIANT CLUB','A different kind of Tak','Classic stacks. Uncommon rules. Your table.',`${link('/lobby','Browse lobby')}${newButton()}`)
-    : hero(game?.status === 'finished' ? 'GAME ARCHIVE' : 'THE GAME ROOM',esc(gameTitle(game!)),game?.status === 'finished' ? 'Replay the main line or try a different move.' : `${game!.settings.size} x ${game!.settings.size} / ${orderLabels[game!.settings.order]} rules`,`${link('/lobby','Lobby')}${newButton()}`)) + `
-    <div class="table-layout">
-      <section class="card board-card" aria-label="Tak table"><div class="board-bar">
-        <div class="board-heading"><span class="mark">${icon('board',21)}</span><div><h2>${isPlay ? 'The sandbox' : 'Game board'}</h2><div class="eyebrow" id="board-kicker">${isPlay ? 'LOCAL PLAY / STANDARD TAK' : 'VARIANTAK / GAME TABLE'}</div></div></div>
-        <div class="board-tools"><span class="tag" id="board-size">${boardSettings().size} x ${boardSettings().size}</span>${tool('flip-board','Flip board','flip')}${isPlay ? tool('reset-board','Reset sandbox','reset') : tool('copy-room','Copy room link','copy')}</div>
-      </div><div class="board-host" id="board-host"></div><div class="board-footer"><span><span class="hint-icon" aria-hidden="true">+</span><span id="board-note" aria-live="polite"></span></span><button type="button" id="table-help">How to play</button></div></section>
-      <aside class="sidebar" aria-label="Table information"><section class="card" aria-label="Game record">
-        <div class="panel-head"><div><div class="eyebrow" id="record-kicker">01 / GAME RECORD</div><h2>Move log</h2></div>${icon('history',22)}</div>
-        <div class="live-turn" id="turn-state"></div><div class="live-clocks" id="clocks" hidden></div>
-        <div class="move-table" id="move-table"></div>
-        <div class="replay"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first','First position','first')}${tool('prev','Previous position','prev')}${tool('next','Next position','next')}${tool('last','Latest position','last')}</div><div class="branch-manager" id="branch-manager" hidden></div></div>
-        <div class="piece-panel" id="piece-panel"><span class="eyebrow">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F','Flat','flat'],['S','Wall','wall'],['C','Cap','cap']].map(([k,l,i])=>`<button type="button" data-kind="${k}" aria-pressed="${k==='F'}">${icon(i,14)}${l}</button>`).join('')}</div></div>
-      </section>
-      ${isPlay ? `<section class="promo"><div class="eyebrow">02 / VARIANT WORKSHOP</div><h2>Make it yours.</h2><p>New board. New rules. Same good game.</p><button class="button" type="button" data-create>Configure a game ${icon('northeast',14)}</button></section>` : `<section class="card" id="room-meta"></section>`}
-      </aside>
-    </div>`;
+  main.innerHTML = `<div class="game-layout">
+    <section class="board-stage" aria-label="Tak table"><div class="board-host" id="board-host"></div>
+      <div class="board-tools"><button type="button" class="sm" id="flip-board" title="Flip board">Flip</button><button type="button" class="sm" id="toggle-coords" title="Coordinates">XY</button><button type="button" class="sm" id="toggle-roads" title="Road connections">Rd</button>${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : '<button type="button" class="sm" id="copy-room" title="Copy room link">Link</button>'}</div>
+    </section>
+    <aside class="sidebar" aria-label="Table information">
+      <div class="sidebar-section turn-state" id="turn-state"></div>
+      <div class="sidebar-section room-meta" id="room-meta"></div>
+      <div class="sidebar-section clock-box" id="clocks" hidden></div>
+      <div class="move-table" id="move-table"></div>
+      <div class="sidebar-section replay"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first','First position','first')}${tool('prev','Previous position','prev')}${tool('next','Next position','next')}${tool('last','Latest position','last')}</div><div class="branch-manager" id="branch-manager" hidden></div></div>
+      <div class="sidebar-section piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F','Flat','flat'],['S','Wall','wall'],['C','Cap','cap']].map(([k,l,i])=>`<button type="button" data-kind="${k}" aria-pressed="${k==='F'}">${icon(i)}${l}</button>`).join('')}</div></div>
+      <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div>
+    </aside>
+  </div>`;
   board = new Board($('#board-host'), action => void submit(action),setStatus);
   $('#table-help').onclick = help;
-  $('#flip-board').onclick = () => { setPrefs({...prefs,flip:!prefs.flip}); };
-  if (isPlay) $('#reset-board').onclick = resetSandbox;
+  $('#flip-board').onclick = () => setPrefs({...prefs,flip:!prefs.flip});
+  $('#toggle-coords').onclick = () => setPrefs({...prefs,coords:prefs.coords === false});
+  $('#toggle-roads').onclick = () => setPrefs({...prefs,roads:prefs.roads === false});
+  if (isSandbox) $('#reset-board').onclick = resetSandbox;
   else $('#copy-room').onclick = () => void copyLocation();
   const range = $<HTMLInputElement>('#scrubber');
   range.oninput = () => selectPosition(range.valueAsNumber);
@@ -138,7 +238,6 @@ function shell() {
     board!.setKind(kind);
     syncPieces();
   });
-  bindCreate(main);
   renderTable();
 }
 function resetSandbox() {
@@ -148,13 +247,13 @@ function resetSandbox() {
 }
 function syncPieces() {
   const panel = main.querySelector<HTMLElement>('#piece-panel'); if (!panel || !timeline || !board) return;
-  const display = page === 'play' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
+  const display = page === 'sandbox' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
   panel.hidden = !display;
   const who = actor(); const can = interactive();
   const state = timeline.current.state;
   const setting = boardSettings();
   const actualKind = board.selectedKind;
-  const opening = state.ply < 2 && ['swap','double','noedge'].includes(setting.opening) || state.ply === 0 && setting.opening === 'danish';
+  const opening = !!who && forcedPlacement(state, setting, who);
   panel.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => {
     const k = b.dataset.kind as Kind;
     b.setAttribute('aria-pressed',String(k===actualKind));
@@ -178,7 +277,7 @@ function renderMoves(entries: Entry[]) {
   }
   if (row.W || row.B) rows.push(row);
   const cell = (i?: number) => i === undefined ? '<td>-</td>' : `<td><button type="button" data-step="${i}"${timeline.cursor === i ? ' aria-current="step"' : ''}>${esc(entries[i].label ?? (entries[i].action ? notation(entries[i].action,boardSettings()) : 'Hidden move'))}</button></td>`;
-  const contents = `<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.length ? rows.map((r,i)=>`<tr><td>${String(i+1).padStart(2,'0')}</td>${cell(r.W)}${cell(r.B)}</tr>`).join('') : '<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>'}</tbody></table>`;
+  const contents = `<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.length ? rows.map((r,i)=>`<tr><td>${i+1}.</td>${cell(r.W)}${cell(r.B)}</tr>`).join('') : '<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>'}</tbody></table>`;
   const table = $('#move-table');
   if (contents !== replayHTML) {
     const oldScroll = table.scrollTop;
@@ -194,14 +293,14 @@ function renderMoves(entries: Entry[]) {
     const current = table.querySelector<HTMLElement>('[aria-current]');
     if (current) {
       const diff = current.getBoundingClientRect().top - table.getBoundingClientRect().top;
-      if (diff < 28) table.scrollTop += diff - 28;
+      if (diff < 26) table.scrollTop += diff - 26;
       else if (diff + current.offsetHeight > table.clientHeight) table.scrollTop += diff + current.offsetHeight - table.clientHeight;
     } else if (timeline.cursor === 0) table.scrollTop = 0;
   }
 }
 function renderTable() {
-  if (!board || (page !== 'play' && !game)) return;
-  const isDemo = page === 'play';
+  if (!board || (page !== 'sandbox' && !game)) return;
+  const isDemo = page === 'sandbox';
   const { state } = timeline.current;
   const who = actor();
   const entries = timeline.entries;
@@ -216,8 +315,8 @@ function renderTable() {
     : settings.order === 'kung-fu' && game?.status === 'live' ? (prestart ? 'Starting shortly' : 'Both players active')
     : settings.order === 'simultak' && game?.status === 'live' ? (game.submitted ? 'Waiting for opponent' : game.local && who ? `${roles[who]} chooses a move` : 'Both players choose a move')
     : `${roles[turn]} to move`;
-  const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Local play' : game?.role === 'spectator' ? 'Spectating' : who && !['simultak','kung-fu'].includes(settings.order) && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
-  const turnHtml = `<div class="turn-name"><span class="turn-stone ${turn==='B' ? 'black' : ''}"></span>${esc(name)}</div><span class="pill turn">${badge}</span>`;
+  const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Sandbox' : game?.role === 'spectator' ? 'Spectating' : who && !['simultak','kung-fu'].includes(settings.order) && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
+  const turnHtml = `<div class="turn-name"><span class="turn-stone${turn==='B' ? ' black' : ''}"></span>${esc(name)}</div><span class="tag${badge === 'Your move' ? ' accent' : ''}">${badge}</span>`;
   const turnState = $('#turn-state'); if (turnState.innerHTML !== turnHtml) turnState.innerHTML = turnHtml;
   renderMoves(entries);
   const range = $<HTMLInputElement>('#scrubber'); range.max = String(entries.length-1); range.value = String(timeline.cursor); range.disabled = entries.length < 2;
@@ -226,7 +325,7 @@ function renderTable() {
   for (const id of ['next','last']) $<HTMLButtonElement>(`#${id}`).disabled = timeline.cursor >= entries.length-1;
   const branch = $('#branch-manager'); branch.hidden = timeline.branches.length === 0;
   if (!branch.hidden) {
-    const inner = `<select id="branch-list" aria-label="Analysis branch"><option value="0">Main line</option>${timeline.branches.map(b=>`<option value="${b.id}">${esc(b.head)}</option>`).join('')}</select><button type="button" id="main-line" class="button"${timeline.selected ? '' : ' disabled'}>Main line</button>`;
+    const inner = `<select id="branch-list" aria-label="Analysis branch"><option value="0">Main line</option>${timeline.branches.map(b=>`<option value="${b.id}">${esc(b.head)}</option>`).join('')}</select><button type="button" id="main-line"${timeline.selected ? '' : ' disabled'}>Main line</button>`;
     if (branch.dataset.content !== inner) {
       branch.innerHTML = inner; branch.dataset.content = inner;
       $('#main-line').onclick = () => pickBranch(0);
@@ -235,10 +334,13 @@ function renderTable() {
     $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
   }
   const viewLive = !isDemo && game!.status !== 'finished';
-  board.update({state,settings,actor:who,interactive:interactive(),prefs,visible:viewLive ? game?.visible : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined});
+  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? game?.visible : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined});
+  $('#toggle-coords').setAttribute('aria-pressed',String(prefs.coords !== false));
+  $('#toggle-roads').setAttribute('aria-pressed',String(prefs.roads !== false));
+  $('#flip-board').setAttribute('aria-pressed',String(!!prefs.flip));
   $('#board-note').textContent = statusText || defaultStatus();
   syncPieces();
-  if (game) renderMeta();
+  renderMeta();
   updateClocks();
 }
 function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText=''; renderTable(); }
@@ -246,38 +348,45 @@ function updateClocks() {
   clearTimeout(clockJob);
   const element = main.querySelector<HTMLElement>('#clocks');
   if (!element) return;
-  const countdown = game?.status === 'live' && game.runtime?.startAt;
-  const remaining = Number(countdown || 0) - Date.now();
-  element.hidden = !game?.clocks && remaining <= 0;
-  if (element.hidden) return;
-  const g = game!;
-  if (remaining > 0) element.textContent = `Starting in ${Math.ceil(remaining/1000)}...`;
-  else if (g.clocks) {
-    const active = g.status === 'live' ? (g.running ?? (['simultak','kung-fu'].includes(g.settings.order) ? ['W','B'] : [g.state.turn])) : [];
-    element.innerHTML = (['W','B'] as const).map(c=>{
-      const clock = g.clocks![c];
+  const g = game;
+  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > Date.now();
+  // The countdown ends between server updates, so the turn line has to follow the clock.
+  if (element.dataset.starting === 'true' && !starting) { element.dataset.starting = 'false'; renderTable(); return; }
+  element.dataset.starting = String(starting);
+  element.hidden = !g?.clocks;
+  if (g?.clocks) {
+    const active = g.status === 'live' && !starting ? (g.running ?? (['simultak','kung-fu'].includes(g.settings.order) ? ['W','B'] : [g.state.turn])) : [];
+    const content = (['W','B'] as const).map(c=>{
       const timed = g.settings.sides[c].base > 0;
-      const secs = Math.max(0,Math.ceil((clock-(timed && active.includes(c) && g.clockAt ? Math.max(0,Date.now()-g.clockAt) : 0))/1000));
-      return `<span${timed && active.includes(c) ? ' class="counting"' : ''}>${c==='W' ? 'W' : 'B'} ${esc(timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--')}</span>`;
+      const counting = timed && active.includes(c);
+      const secs = Math.max(0,Math.ceil((g.clocks![c]-(counting && g.clockAt ? Math.max(0,Date.now()-g.clockAt) : 0))/1000));
+      return `<div class="clock-card${counting ? ' active-clock' : ''}"><div class="clock-name">[${c}] ${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--'}</div></div>`;
     }).join('');
+    if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
   }
-  if (g.status==='live') clockJob = setTimeout(updateClocks,250);
+  if (g?.status==='live' && (g.clocks || starting)) clockJob = setTimeout(updateClocks,250);
 }
 function renderMeta() {
-  const g = game!;
   const box = $('#room-meta');
+  if (!game) {
+    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules on one device. Nothing is saved.</p>`;
+    if (box.dataset.content !== content) { box.dataset.content = content; box.innerHTML = content; }
+    return;
+  }
+  const g = game;
   const joinable = g.status === 'open' && g.role === 'spectator';
   const player = ['W','B','local'].includes(g.role);
   const freeOrder = ['simultak','kung-fu'].includes(g.settings.order);
   const switchRole = g.status==='finished' && freeOrder ? actor() : g.status==='live' && g.role==='local' && g.settings.order==='kung-fu' ? localKungColor : undefined;
-  const controls = `${joinable ? '<button type="button" class="button primary" id="join-room">Join game</button>' : ''}
-    ${g.status==='open' && player ? '<button type="button" class="button" id="share-room">Share invitation</button>' : ''}
-    ${g.status==='live' && player ? `<button type="button" class="button" id="resign">${icon('flag',14)} Resign</button>` : ''}
-    ${g.status==='live' && g.settings.opening==='pie' && g.state.ply===1 && interactive() && actor()==='B' ? '<button type="button" class="button" id="swap">Swap colors</button>' : ''}
-    ${switchRole ? `<button type="button" class="button" id="switch-local">Play as ${switchRole==='W' ? 'Black' : 'White'}</button>`:''}
-    ${g.status==='finished' && !timeline.selected ? '<button type="button" class="button" id="reuse-position">Use this position</button>' : ''}
-    <button type="button" class="button" id="room-rules">Rules</button>`;
-  const content = `<div class="panel-head"><div><div class="eyebrow">02 / GAME SETTINGS</div><h2>Room details</h2></div>${icon('sliders',20)}</div><div class="room-meta"><div class="tags">${tags(g.settings)}</div><p class="muted">${g.status==='finished' ? 'Play a different move to create an analysis branch.' : esc(g.local ? 'Both sides are played on this device.' : g.status==='open' ? 'Invite another player to start the game.' : `White: ${g.players.W ?? '-'} / Black: ${g.players.B ?? '-'}`)}</p>${controls}</div>`;
+  const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
+    ${g.status==='open' && player ? '<button type="button" id="share-room">Copy invitation</button>' : ''}
+    ${g.status==='live' && g.settings.opening==='pie' && g.state.ply===1 && interactive() && actor()==='B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
+    ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole==='W' ? 'Black' : 'White'}</button>`:''}
+    ${g.status==='finished' && !timeline.selected ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
+    <button type="button" id="room-rules">Rules</button>
+    ${g.status==='live' && player ? '<button type="button" class="danger" id="resign">Resign</button>' : ''}`;
+  const you = g.role === 'W' || g.role === 'B' ? `You: ${roles[g.role]}` : g.role === 'local' ? 'Local' : 'Spectator';
+  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${g.status==='finished' ? 'Play a different move to start an analysis branch.' : esc(g.local ? 'Both sides are played on this device.' : g.status==='open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`)}</p><div class="row controls">${controls}</div>`;
   if (box.dataset.content === content) return;
   box.dataset.content = content; box.innerHTML = content;
   box.querySelector<HTMLButtonElement>('#join-room')?.addEventListener('click', async event=>{
@@ -294,7 +403,7 @@ function renderMeta() {
   box.querySelector('#reuse-position')?.addEventListener('click',()=>openCreate({id:g.id,index:timeline.cursor},g.settings));
   box.querySelector('#room-rules')?.addEventListener('click',()=>showRules(g.settings));
   box.querySelector('#resign')?.addEventListener('click',()=>{
-    showDialog('Resign this game?', 'GAME ROOM', `<form id="resign-form" class="dialog-body"><p>This ends the game immediately.</p><div class="form-bottom"><p class="form-error" role="alert"></p><button type="button" class="button" id="cancel-resign">Cancel</button><button type="submit" class="button primary">Resign</button></div></form>`);
+    showDialog('Resign this game?', `<form id="resign-form" class="dialog-body"><p>This ends the game immediately.</p><div class="row-between form-bottom"><p class="form-error" role="alert"></p><div class="row"><button type="button" id="cancel-resign">Cancel</button><button type="submit" class="danger">Resign</button></div></div></form>`);
     $('#cancel-resign').onclick = () => dialog.close();
     bindForm($<HTMLFormElement>('#resign-form'), async ()=> { await api(`games/${encodeURIComponent(g.id)}/resign`,'POST',{actor:actor()}); dialog.close(); await fetchGame(true); void fetchBootstrap(); });
   });
@@ -303,10 +412,10 @@ async function submit(action: Action) {
   if (!interactive()) return;
   const c = actor()!;
   const settings = boardSettings();
-  if (page==='play' || game?.status==='finished') {
+  if (page==='sandbox' || game?.status==='finished') {
     try {
       const state = applyAction(timeline.current.state, settings, action, c, {ignoreTurn:true});
-      timeline.append({state,action,actor:c},notation(action,settings),page==='play'); statusText=''; renderTable();
+      timeline.append({state,action,actor:c},notation(action,settings),page==='sandbox'); statusText=''; renderTable();
     } catch (err) { anError(err); }
     return;
   }
@@ -319,83 +428,60 @@ async function submit(action: Action) {
 }
 async function copyLocation() {
   try { await navigator.clipboard.writeText(location.href); notify('Room link copied.'); }
-  catch { showDialog('Room link','SHARE INVITATION',`<div class="dialog-body"><input aria-label="Room URL" readonly value="${esc(location.href)}"></div>`); $<HTMLInputElement>('[aria-label="Room URL"]').select(); }
+  catch { showDialog('Room link',`<div class="dialog-body"><input type="text" class="grow" aria-label="Room URL" readonly value="${esc(location.href)}"></div>`); $<HTMLInputElement>('[aria-label="Room URL"]').select(); }
 }
 
 function updateHeader() {
-  const name = bootstrap?.account.name ?? 'Guest';
-  const accountBtn = $('#account-button');
-  const content = `${icon('user',16)}<span>${esc(name)}</span>`;
-  if (accountBtn.innerHTML !== content) accountBtn.innerHTML = content;
-  const active = page === 'game' ? (game?.status === 'finished' ? 'archive':'lobby') : page;
+  const account = bootstrap?.account;
+  const pill = $('#account-button');
+  const name = account?.name ?? 'Guest';
+  if (pill.textContent !== name) pill.textContent = name;
+  const dot = $('#link-dot');
+  dot.classList.toggle('online', online);
+  dot.title = online ? 'Connected' : 'Reconnecting';
+  const mine = [...(bootstrap?.active ?? []), ...(bootstrap?.open ?? [])].filter(g => g.mine).slice(0,4);
+  const label = (g: GameSummary) => g.local ? 'Local' : g.status === 'open' ? 'Waiting' : `vs ${(g.players.W === account?.name ? g.players.B : g.players.W) ?? '-'}`;
+  const tabs = mine.map(g=>`<a class="nav-btn" href="/game/${encodeURIComponent(g.id)}" data-link data-game="${esc(g.id)}">${esc(label(g))}</a>`).join('');
+  const box = $('#game-tabs');
+  if (box.dataset.content !== tabs) { box.dataset.content = tabs; box.innerHTML = tabs; }
+  const tabbed = page === 'game' && mine.some(g => g.id === gameId);
+  const active = page !== 'game' ? page : tabbed ? '' : game?.status === 'finished' ? 'history' : 'lobby';
   document.querySelectorAll<HTMLElement>('[data-nav]').forEach(a=>a.dataset.nav === active ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
+  box.querySelectorAll<HTMLElement>('[data-game]').forEach(a=>tabbed && a.dataset.game === gameId ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
+  document.title = `${page === 'game' && game ? gameTitle(game) : {lobby:'Lobby',new:'New game',history:'History',sandbox:'Sandbox',settings:'Settings',game:'Game'}[page]} - Variantak`;
 }
 function setPrefs(next: Prefs, sync = true) {
   const changed = JSON.stringify(prefs) !== JSON.stringify(next);
-  prefs = {...next}; document.documentElement.dataset.theme = prefs.theme ?? 'mint';
-  if (changed) renderTable();
-  if (sync) void api('account','PATCH',{prefs}).then(()=>fetchBootstrap()).catch(anError);
+  prefs = {...next};
+  if (changed) { renderTable(); showPreview(); }
+  if (sync) {
+    if (bootstrap) bootstrap.account.prefs = prefs;
+    void api('account','PATCH',{prefs}).then(()=>fetchBootstrap()).catch(anError);
+  }
 }
 function showRules(s: Settings) {
-  const rows = ['Stones','Capstones','Carry','Clock','Walls','Roads','Board fill','Flat out','Snak','Duck','Void','Fog'];
+  const rows = ['Stones','Capstones','Carry','Clock','Walls','Roads','Board fill','Flat out','Snak','Duck','Void','Void caps','Fog'];
   const columns = (c: Color) => {
     const v = s.sides[c];
-    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',v.walls,v.road,v.fill,v.flatOut,v.snak,v.duck,v.void,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x));
+    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',v.walls,v.road,v.fill,v.flatOut,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));
   };
   const w=columns('W'), b=columns('B');
-  const mainRules = `${s.size} x ${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}${s.torus ? ' / Torus' : ''}`;
-  showDialog('Game rules','ROOM DETAILS',`<div class="dialog-body"><p class="form-note">${esc(mainRules)}</p><table class="rule-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table>${s.order==='kung-fu' ? `<p class="form-note">Placement ${s.placementMs} ms / Square ${s.movementMs} ms / Travel ${s.travelMs} ms</p>` : ''}</div>`);
-}
-function appearance() {
-  const controls: [keyof Prefs,string][] = [['coords','Board coordinates'],['lastMove','Last move highlight'],['reserves','Piece reserves'],['flatDiff','Flat difference'],['flip','Flip board']];
-  showDialog('Appearance','YOUR TABLE',`<form class="dialog-body" id="appearance-form"><label class="field" for="theme-select">Theme</label><select id="theme-select" name="theme">${[['mint','Club mint'],['clay','Warm clay'],['night','Night table']].map(([v,l])=>`<option value="${v}"${prefs.theme===v ? ' selected' : ''}>${l}</option>`).join('')}</select>${controls.map(([key,label])=>`<label class="check"><input type="checkbox" name="${key}" ${prefs[key] ? 'checked' : ''}>${label}</label>`).join('')}<div class="form-bottom"><p class="form-error" role="alert"></p><button class="button primary" type="submit">Apply</button></div></form>`);
-  bindForm($<HTMLFormElement>('#appearance-form'),async data=>{
-    const next: Prefs = {theme:String(data.get('theme')), coords:data.has('coords'),lastMove:data.has('lastMove'),reserves:data.has('reserves'),flatDiff:data.has('flatDiff'),flip:data.has('flip')};
-    await api('account','PATCH',{prefs:next}); setPrefs(next,false); if (bootstrap) bootstrap.account.prefs=next; void fetchBootstrap(); dialog.close();
-  });
+  const mainRules = `${s.size}x${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}${s.torus ? ' / Torus' : ''}`;
+  showDialog('Game rules',`<div class="dialog-body"><p class="muted">${esc(mainRules)}</p><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table>${s.order==='kung-fu' ? `<p class="muted">Placement ${s.placementMs} ms / Square ${s.movementMs} ms / Travel ${s.travelMs} ms</p>` : ''}</div>`);
 }
 function help() {
-  showDialog('At the table','QUICK REFERENCE',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><h3>Controls</h3><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
-}
-function account() {
-  const current = bootstrap?.account;
-  const transfer = current?.transfer;
-  showDialog('Your account','CLUB MEMBERSHIP',`<div class="dialog-body">
-    <form id="name-form"><label class="field">Display name<input name="name" value="${esc(current?.name ?? '')}" required maxlength="24" autocomplete="nickname"></label><div class="form-bottom"><div class="form-error" role="alert"></div><button class="button" type="submit">Save name</button></div></form>
-    <details class="fold"${transfer ? ' open' : ''}><summary>Copy account to another device</summary><div class="fold-body"><p class="form-note">Enter this code on the other device, then confirm here.</p><div id="transfer-owner">${transfer ? `<div class="transfer-code">${esc(transfer.code)}</div>` : ''}<div class="form-bottom"><button class="button" type="button" id="new-transfer">${transfer ? 'New code':'Get code'}</button><button class="button primary" type="button" id="confirm-transfer" ${transfer?.claimed ? '' : 'hidden'}>Confirm transfer</button></div></div></div></details>
-    <details class="fold"><summary>Receive an account</summary><form class="fold-body" id="claim-transfer"><label class="field">Transfer code<input name="code" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" autocomplete="one-time-code"></label><div class="form-bottom"><div class="form-error" role="alert"></div><button class="button" type="submit">Request account</button></div></form></details></div>`);
-  bindForm($<HTMLFormElement>('#name-form'),async data=>{
-    await api('account','PATCH',{name:String(data.get('name')).trim()}); await fetchBootstrap(); notify('Name saved.');
-  });
-  $('#new-transfer').onclick = async () => {
-    try {
-      const {code} = await api<{code:string}>('transfer/start','POST',{});
-      if (bootstrap) bootstrap.account.transfer = {code,claimed:false};
-      account();
-    } catch (err) { anError(err); }
-  };
-  $('#confirm-transfer').onclick = async () => {
-    const code = bootstrap?.account.transfer?.code;
-    if (!code) return;
-    try { await api('transfer/confirm','POST',{code}); if (bootstrap) delete bootstrap.account.transfer; account(); notify('Account copied.'); }
-    catch (err) { anError(err); }
-  };
-  bindForm($<HTMLFormElement>('#claim-transfer'),async data=>{
-    await api('transfer/claim','POST',{code:String(data.get('code')).toUpperCase()});
-    notify('Request sent. Confirm on the original device.');
-  });
+  showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
 }
 async function fetchBootstrap() {
   const seq = ++bootstrapSeq;
   try {
     const next = await api<Bootstrap>('bootstrap'); if (seq !== bootstrapSeq) return;
-    const prevTransfer = bootstrap?.account.transfer;
     bootstrap = next;
     setPrefs({...defaultPrefs,...(next.account.prefs ?? {})},false);
     updateHeader();
-    if (page==='lobby' || page==='archive') renderList();
-    const confirm = dialog.querySelector<HTMLElement>('#confirm-transfer');
-    if (confirm && dialog.open && prevTransfer?.code === next.account.transfer?.code) confirm.hidden = !next.account.transfer?.claimed;
+    if (page==='lobby') renderLobby();
+    if (page==='history') renderHistory();
+    if (page==='settings') showTransfer();
   } catch { /* SSE or the safety poll will retry. */ }
 }
 async function fetchGame(report = false) {
@@ -412,17 +498,14 @@ async function fetchGame(report = false) {
     else history[history.length - 1] = {...history.at(-1)!,state:next.state};
     if (!previous || !board) { timeline = new Timeline(history); shell(); }
     else {
-      if (previous.status==='live' && next.status==='finished') { const heading = main.querySelector('.hero .eyebrow'); if (heading) heading.textContent = 'GAME ARCHIVE'; }
       if (previous.role === 'spectator' && next.role !== previous.role) timeline.index = -1;
       timeline.main = history; renderTable();
-      const h = main.querySelector('.hero h1'); const title=gameTitle(next);
-      if (h && h.textContent !== `${title}.`) h.innerHTML=`${esc(title)}<span class="period">.</span>`;
     }
     updateHeader(); void adjustWake();
   } catch (err) {
     if (page!=='game'||id!==gameId||request!==requested) return;
     if (!game) {
-      main.innerHTML = hero('THE GAME ROOM','Room unavailable','This room may be private or no longer exist.',link('/lobby','Back to lobby'))+`<div class="card loading" role="alert">${esc(err instanceof Error ? err.message : err)}</div>`;
+      main.innerHTML = `<div class="page-wrap"><section class="panel"><h2 class="panel-head">Room unavailable</h2><div class="panel-body" role="alert"><p>${esc(err instanceof Error ? err.message : err)}. This room may be private or no longer exist.</p><a class="button" href="/" data-link>Back to lobby</a></div></section></div>`;
     } else if (report) anError(err);
   }
 }
@@ -442,25 +525,29 @@ async function adjustWake() {
   finally { wakePending = false; }
 }
 function route() {
-  board?.destroy(); board = undefined; game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++requested; clearTimeout(clockJob);
-  const match = location.pathname.match(/^\/(?:game|games)\/([a-z\d_-]+)\/?$/i);
-  if (match) { page='game'; gameId=match[1]; main.innerHTML='<div class="loading" role="status">Opening table...</div>'; void accountReady.then(() => fetchGame(true)); }
-  else if (/^\/(lobby|archive)\/?$/.test(location.pathname)) { page=location.pathname.split('/')[1] as Page; renderList(true); }
-  else { page='play'; timeline=sandbox; shell(); }
+  board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
+  game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++requested; clearTimeout(clockJob);
+  const path = location.pathname.replace(/\/+$/,'') || '/';
+  const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
+  const loading = (text: string) => { main.innerHTML = `<div class="page-wrap muted" role="status">${text}</div>`; };
+  if (match) { page='game'; gameId=match[1]; loading('Opening table...'); void accountReady.then(() => fetchGame(true)); }
+  else if (path === '/sandbox') { page='sandbox'; timeline=sandbox; shell(); }
+  else if (path === '/new') { page='new'; loading('Loading...'); void accountReady.then(() => { if (page === 'new') renderCreate(); }); }
+  else if (path === '/settings') { page='settings'; loading('Loading...'); void accountReady.then(() => { if (page === 'settings') renderSettings(); }); }
+  else if (path === '/history' || path === '/archive') { page='history'; main.innerHTML=''; renderHistory(true); }
+  else { page='lobby'; renderLobby(true); }
+  if (page !== 'new') seed = undefined;
   updateHeader(); void adjustWake();
 }
-function navigate(to: string) {
+function navigate(to: string, force = false) {
   if (location.pathname !== to) history.pushState(null,'',to);
-  route(); window.scrollTo({top:0});
+  else if (!force && page !== 'game') return;
+  route(); main.scrollTo({top:0});
 }
-$('#appearance-button').innerHTML = icon('sliders',17);
-$('#appearance-button').onclick = appearance;
-$('#account-button').onclick = account;
-$('#shortcut-button').onclick = help;
 document.addEventListener('click',event=>{
-  const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('[data-link], [data-nav], .brand') : null;
+  const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-link], a[data-nav], a.brand') : null;
   if (!target || event.defaultPrevented || event.button!==0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || target.origin!==location.origin) return;
-  event.preventDefault(); navigate(target.pathname);
+  event.preventDefault(); navigate(target.pathname, target.pathname === '/new');
 });
 window.addEventListener('popstate',route);
 document.addEventListener('visibilitychange',()=>{ void adjustWake(); if (!document.hidden) refresh(); });
@@ -473,6 +560,8 @@ const initialAccount = fetchBootstrap();
 accountReady = initialAccount;
 route();
 void initialAccount.then(() => {
-  const events = new EventSource('/api/events'); events.addEventListener('update',refresh); events.onopen=refresh; events.onerror=refresh;
+  const events = new EventSource('/api/events');
+  const link = (state: boolean) => () => { online = state; updateHeader(); refresh(); };
+  events.addEventListener('update',refresh); events.onopen=link(true); events.onerror=link(false);
   setInterval(refresh,2000);
 });
