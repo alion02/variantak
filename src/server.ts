@@ -358,10 +358,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     writeFileSync(pending, JSON.stringify(data), { mode: 0o600 });
     renameSync(pending, dataFile);
   }
-  function notify(recipients?: Set<string>): void {
+  /** Tell browsers to refresh. Naming the changed games lets a table fetch its room right away. */
+  function notify(recipients?: Set<string>, games?: string[]): void {
+    const message = `event: update\ndata: ${JSON.stringify(games ? { games } : {})}\n\n`;
     for (const [res, token] of listeners) {
       if (recipients && !recipients.has(data.sessions[token])) continue;
-      if (!res.writableEnded && res.writableLength < 8192) res.write('event: update\ndata: {}\n\n');
+      if (!res.writableEnded && res.writableLength < 8192) res.write(message);
     }
   }
   function gameAudience(game: Game): Set<string> | undefined {
@@ -389,7 +391,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (!dirty.length) return;
     save();
     const audiences = dirty.map(gameAudience);
-    notify(audiences.some(audience => !audience) ? undefined : new Set(audiences.flatMap(audience => [...audience!])));
+    notify(audiences.some(audience => !audience) ? undefined : new Set(audiences.flatMap(audience => [...audience!])), dirty.map(game => game.id));
   }
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -445,7 +447,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators
+      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators,
+      // Real time animations run on the server clock; the browser estimates its offset from this.
+      now: Date.now()
     };
   }
   function gameFor(gameId: string, account: Account): Game {
@@ -602,7 +606,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           if (game.status !== 'open') throw new RequestError('Only open rooms can be removed', 409);
           const audience = gameAudience(game);
           delete data.games[game.id];
-          save(); notify(audience);
+          save(); notify(audience, [game.id]);
           json(res, { ok: true });
           return;
         }
@@ -614,7 +618,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             if (!seat) throw new RequestError('Room is full', 409);
             game.seats[seat] = account.id;
             startGame(game, now);
-            save(); notify(game.invite ? gameAudience(game) : undefined);
+            save(); notify(game.invite ? gameAudience(game) : undefined, [game.id]);
             json(res, { id: game.id });
             return;
           }
@@ -622,7 +626,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           // At a clock deadline, the clock is authoritative even before the timer callback.
           if (clockExpiry(game) <= now) {
             gameTick(game, now, true);
-            save(); notify(gameAudience(game));
+            save(); notify(gameAudience(game), [game.id]);
             throw new RequestError('Time has expired', 409);
           }
           const actor = useActor(game, account, input);
@@ -656,7 +660,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               record(game, { action, actor });
             }
           }
-          save(); notify(audience);
+          save(); notify(audience, [game.id]);
           json(res, { id: game.id });
           return;
         }

@@ -36,6 +36,8 @@ export interface BoardOptions {
     flights: { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[] }[];
   };
   banned?: Action[];
+  /** The server's clock, which real time timestamps refer to. */
+  now?: () => number;
 }
 
 type SpreadAction = Extract<Action, { type: 'spread' }>;
@@ -1140,7 +1142,7 @@ export class Board {
   private tick = () => {
     const runtime = this.options?.runtime;
     if (!runtime) return;
-    const now = Date.now();
+    const now = this.options?.now?.() ?? Date.now();
     let animate = runtime.startAt > now;
     if (this.countdown) {
       this.countdown.hidden = runtime.startAt <= now;
@@ -1163,7 +1165,7 @@ export class Board {
       const flight = runtime.flights[Number(node.dataset.index)];
       if (!flight) continue;
       animate ||= now < flight.arrive;
-      node.hidden = now >= flight.arrive;
+      // A landed hand stays over its square until the update with the drop replaces it.
       const time = Math.max(0, Math.min(1, (now - flight.depart) / Math.max(1, flight.arrive - flight.depart)));
       const from = this.point(flight.from), d = this.flightDelta(flight);
       const unit = 100 / this.settings.size;

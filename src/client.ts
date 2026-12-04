@@ -7,7 +7,7 @@ import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDia
 
 type Prefs = BoardPrefs;
 type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
-type GameView = GameSummary & {state:State; role:Color|'spectator'|'local'; actor?:Color; history:Entry[]; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean};
+type GameView = GameSummary & {state:State; role:Color|'spectator'|'local'; actor?:Color; history:Entry[]; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean; now?:number};
 type Account = {name:string; prefs?:Prefs; presets?:Preset[]; setup?:Setup; transfer?:{code:string;claimed:boolean}};
 type Bootstrap = {account:Account; open:GameSummary[]; active:GameSummary[]; finished:GameSummary[]};
 type Page = 'lobby'|'new'|'history'|'sandbox'|'settings'|'game';
@@ -47,6 +47,18 @@ let wakePending = false;
 let requested = 0;
 let bootstrapSeq = 0;
 let refreshJob: ReturnType<typeof setTimeout> | undefined;
+let applied = 0;
+let gameJob: Promise<void> | undefined;
+let gameAgain = false;
+// Server clock estimate: the offset seen by the fastest recent room request.
+let clockSamples: {offset:number; rtt:number}[] = [];
+let clockOffset = 0;
+const serverNow = () => Date.now() + clockOffset;
+function sampleClock(server: number | undefined, sent: number, received: number) {
+  if (server === undefined) return;
+  clockSamples = [...clockSamples.slice(-11), {offset: server - (sent + received) / 2, rtt: received - sent}];
+  clockOffset = clockSamples.reduce((best, s) => s.rtt < best.rtt ? s : best).offset;
+}
 let lastListKey = '';
 let accountReady: Promise<void> = Promise.resolve();
 
@@ -321,7 +333,7 @@ function renderTable() {
   const reviewing = !timeline.atLive;
   const currentResult = state.result ?? (!reviewing ? game?.result : undefined);
   const turn = state.turn;
-  const prestart = game?.runtime && game.runtime.startAt > Date.now() && !reviewing && game.status === 'live';
+  const prestart = game?.runtime && game.runtime.startAt > serverNow() && !reviewing && game.status === 'live';
   const name = currentResult ? resultText(currentResult, !game?.local ? game?.players : undefined)
     : game?.status === 'open' ? 'Waiting for opponent'
     : reviewing && !isDemo && game?.status === 'live' ? `Reviewing position ${timeline.cursor}`
@@ -347,7 +359,7 @@ function renderTable() {
     $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
   }
   const viewLive = !isDemo && game!.status !== 'finished';
-  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? game?.visible : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined});
+  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? game?.visible : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined,now:serverNow});
   $('#toggle-coords').setAttribute('aria-pressed',String(prefs.coords !== false));
   $('#toggle-roads').setAttribute('aria-pressed',String(prefs.roads !== false));
   $('#flip-board').setAttribute('aria-pressed',String(!!prefs.flip));
@@ -362,7 +374,7 @@ function updateClocks() {
   const element = main.querySelector<HTMLElement>('#clocks');
   if (!element) return;
   const g = game;
-  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > Date.now();
+  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > serverNow();
   // The countdown ends between server updates, so the turn line has to follow the clock.
   if (element.dataset.starting === 'true' && !starting) { element.dataset.starting = 'false'; renderTable(); return; }
   element.dataset.starting = String(starting);
@@ -372,7 +384,7 @@ function updateClocks() {
     const content = (['W','B'] as const).map(c=>{
       const timed = g.settings.sides[c].base > 0;
       const counting = timed && active.includes(c);
-      const secs = Math.max(0,Math.ceil((g.clocks![c]-(counting && g.clockAt ? Math.max(0,Date.now()-g.clockAt) : 0))/1000));
+      const secs = Math.max(0,Math.ceil((g.clocks![c]-(counting && g.clockAt ? Math.max(0,serverNow()-g.clockAt) : 0))/1000));
       return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--'}</div></div>`;
     }).join('');
     if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
@@ -515,8 +527,12 @@ async function fetchGame(report = false) {
   const id = gameId;
   const request = ++requested;
   try {
+    const sent = Date.now();
     const next = await api<GameView>(`games/${encodeURIComponent(id)}`);
-    if (page !== 'game' || id !== gameId || request !== requested) return;
+    sampleClock(next.now, sent, Date.now());
+    // Overlapping requests: show any answer newer than the one on screen.
+    if (page !== 'game' || id !== gameId || request < applied) return;
+    applied = request;
     const previous = game;
     game = next;
     const history = [...next.history];
@@ -542,6 +558,20 @@ async function fetchGame(report = false) {
 function refresh() {
   if (refreshJob) return;
   refreshJob = setTimeout(()=>{ refreshJob=undefined; void fetchBootstrap(); if (page==='game') void fetchGame(); },100);
+}
+/** Fetch the open room now, one request at a time, repeating once if it changed meanwhile. */
+function fetchGameNow() {
+  if (gameJob) { gameAgain = true; return; }
+  gameJob = fetchGame().finally(() => { gameJob = undefined; if (gameAgain) { gameAgain = false; fetchGameNow(); } });
+}
+function onUpdate(event: MessageEvent) {
+  let games: string[] | undefined;
+  try { games = JSON.parse(event.data || '{}').games; } catch { /* An older server sends no details. */ }
+  if (page === 'game' && games?.includes(gameId)) {
+    fetchGameNow();
+    // The room is current; the lists only need the slower refresh.
+    if (!refreshJob) refreshJob = setTimeout(()=>{ refreshJob=undefined; void fetchBootstrap(); },100);
+  } else refresh();
 }
 async function adjustWake() {
   const keep = game?.status==='live' && page==='game' && !document.hidden;
@@ -592,6 +622,6 @@ route();
 void initialAccount.then(() => {
   const events = new EventSource('/api/events');
   const link = (state: boolean) => () => { online = state; updateHeader(); refresh(); };
-  events.addEventListener('update',refresh); events.onopen=link(true); events.onerror=link(false);
+  events.addEventListener('update',onUpdate); events.onopen=link(true); events.onerror=link(false);
   setInterval(refresh,2000);
 });
