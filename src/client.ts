@@ -32,6 +32,7 @@ let timeline: Timeline;
 let sandbox = new Timeline(openingDemo());
 let seed: {source?:GameSource; settings?:Settings} | undefined;
 let pending = false;
+let sending: Promise<void> = Promise.resolve();
 let online = false;
 let localKungColor: Color = 'W';
 let analysisColor: Color | undefined;
@@ -436,6 +437,14 @@ async function submit(action: Action) {
     return;
   }
   const id = game!.id;
+  if (game!.settings.order === 'kung-fu') {
+    // Real time play does not wait for the server: later input stays live and is sent in order.
+    sending = sending.then(async () => {
+      try { await api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c}); if (page==='game' && gameId===id) void fetchGame(true); }
+      catch (err) { anError(err); }
+    });
+    return;
+  }
   pending = true;
   syncPieces();
   try { await api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c}); if (page==='game' && gameId===id) await fetchGame(true); }

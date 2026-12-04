@@ -109,8 +109,10 @@ export class Board {
 
   constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void) {
     root.replaceChildren(this.view);
-    this.view.addEventListener('click', this.cancelFromFrame);
-    this.view.addEventListener('contextmenu', this.cancelFromFrame);
+    this.view.addEventListener('pointerdown', this.pointerDown);
+    this.view.addEventListener('contextmenu', this.contextMenu);
+    document.addEventListener('pointerup', this.pointerUp);
+    document.addEventListener('pointercancel', this.pointerCancel);
     document.addEventListener('keydown', this.handleKey, true);
     document.addEventListener('click', this.outsideClick);
     document.addEventListener('contextmenu', this.outsideClick);
@@ -147,9 +149,10 @@ export class Board {
     const keepStatus = !!(this.draft || this.pendingDuck || this.pickedReserve);
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
       signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
-    if (changedGame || stateChanged && (options.settings.order !== 'kung-fu' || !this.draft || !this.draftSurvives(prev!.state, options.state))) {
-      this.clearDraft();
-    }
+    // Real time play keeps going while the board changes: keep the selected piece, and keep
+    // a spread in hand unless the squares it uses changed under it.
+    if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearDraft();
+    else if (stateChanged && this.draft && !this.draftSurvives(prev!.state, options.state)) this.draft = undefined;
     this.options = options;
     this.previousStateKey = stateKey;
     this.layoutKey = layoutKey;
@@ -158,8 +161,12 @@ export class Board {
       this.holes = new Set(options.settings.holes);
       const visible = options.visible ?? (options.settings.sides[actor].fog && options.actor ? [...visibleSquares(options.state, options.settings, actor)] : undefined);
       this.allowedVisibility = visible && new Set(visible);
-      if (this.draft && this.isFog(this.draft.from)) this.clearDraft();
-      if ((this.kind !== 'F' || this.pickedReserve) && !this.canPlaceKind(this.kind)) this.clearDraft();
+      if (this.draft && this.isFog(this.draft.from)) this.draft = undefined;
+      if ((this.kind !== 'F' || this.pickedReserve) && !this.canPlaceKind(this.kind)) {
+        this.kind = 'F';
+        this.pickedReserve = false;
+      }
+      if (stateChanged && this.pendingDuck) this.refreshDuck();
       this.fit();
       this.render();
     } else if (runtimeChanged) {
@@ -176,8 +183,10 @@ export class Board {
     document.removeEventListener('keydown', this.handleKey, true);
     document.removeEventListener('click', this.outsideClick);
     document.removeEventListener('contextmenu', this.outsideClick);
-    this.view.removeEventListener('click', this.cancelFromFrame);
-    this.view.removeEventListener('contextmenu', this.cancelFromFrame);
+    document.removeEventListener('pointerup', this.pointerUp);
+    document.removeEventListener('pointercancel', this.pointerCancel);
+    this.view.removeEventListener('pointerdown', this.pointerDown);
+    this.view.removeEventListener('contextmenu', this.contextMenu);
     cancelAnimationFrame(this.frame);
     this.view.remove();
   }
@@ -453,21 +462,40 @@ export class Board {
     return this.options!.banned?.some(a => actionId(a, this.settings) === id) ?? false;
   }
 
+  private needsDuck(action: Action): boolean {
+    return this.side.duck && (action.type === 'place' || action.type === 'spread' && this.settings.order !== 'kung-fu');
+  }
+
+  /** Legal duck squares after an action, or an error if the action itself is illegal. */
+  private duckChoices(action: Action): { state?: State; targets: Set<string>; error?: string } {
+    const trial = this.preview(action, true);
+    const targets = new Set<string>();
+    if (!trial.state) return { targets, error: trial.error };
+    for (let y = 0; y < this.settings.size; y++) for (let x = 0; x < this.settings.size; x++) {
+      const at = { x, y };
+      if (this.isVoid(at) || trial.state.board[key(at)]?.length) continue;
+      const withDuck = { ...action, duck: at };
+      if (!this.isBanned(withDuck) && this.preview(withDuck, false).state) targets.add(key(at));
+    }
+    return { state: trial.state, targets };
+  }
+
+  /** After a real time update, keep the duck stage if its action is still possible. */
+  private refreshDuck() {
+    const { action } = this.pendingDuck!;
+    const choices = this.duckChoices(action);
+    if (choices.state && choices.targets.size) this.pendingDuck = { action, state: choices.state, targets: choices.targets };
+    else this.pendingDuck = undefined;
+  }
+
   private propose(action: Action): boolean {
-    const needsDuck = this.side.duck && (action.type === 'place' || action.type === 'spread' && this.settings.order !== 'kung-fu');
+    const needsDuck = this.needsDuck(action);
     if (!needsDuck && this.isBanned(action)) { this.status('That move is unavailable this round.'); return false; }
-    const trial = this.preview(action, needsDuck);
-    if (!trial.state) { this.status(trial.error ?? 'Illegal move.'); return false; }
     if (needsDuck) {
-      const targets = new Set<string>();
-      for (let y = 0; y < this.settings.size; y++) for (let x = 0; x < this.settings.size; x++) {
-        const at = { x, y };
-        if (this.isVoid(at) || trial.state.board[key(at)]?.length) continue;
-        const withDuck = { ...action, duck: at };
-        if (!this.isBanned(withDuck) && this.preview(withDuck, false).state) targets.add(key(at));
-      }
+      const { state, targets, error } = this.duckChoices(action);
+      if (!state) { this.status(error ?? 'Illegal move.'); return false; }
       if (targets.size) {
-        this.pendingDuck = { action, state: trial.state, targets };
+        this.pendingDuck = { action, state, targets };
         this.draft = undefined;
         this.render();
         this.status('Choose an empty square for the duck.');
@@ -478,6 +506,9 @@ export class Board {
         this.status(final.error ?? 'That move is unavailable this round.');
         return false;
       }
+    } else {
+      const trial = this.preview(action, false);
+      if (!trial.state) { this.status(trial.error ?? 'Illegal move.'); return false; }
     }
     this.submit(action);
     return true;
@@ -516,12 +547,57 @@ export class Board {
     this.render();
   }
 
-  private cancelFromFrame = (event: MouseEvent) => {
-    if (!(this.draft || this.pendingDuck || this.pickedReserve) || !(event.target instanceof Element) ||
-        event.target.closest('.tak-square, .tak-reserve-pick:not(:disabled)')) return;
-    event.preventDefault();
-    this.cancel();
+  /**
+   * What a pointer is on: a square, an enabled reserve pile, or the frame around them.
+   * Squares and piles are redrawn on every update, so a press is matched by identity, not by element.
+   */
+  private targetOf(target: EventTarget | null): string | undefined {
+    const node = target instanceof Element ? target.closest<HTMLElement>('.tak-square, .tak-reserve-pick') : null;
+    if (!node || !this.view.contains(node)) return target instanceof Node && this.view.contains(target) ? 'frame' : undefined;
+    if (node.dataset.key !== undefined) return `square:${node.dataset.key}`;
+    if ((node as HTMLButtonElement).disabled) return 'frame';
+    return `reserve:${node.closest<HTMLElement>('.tak-reserve')?.dataset.color}:${node.dataset.kind}`;
+  }
+
+  private press?: { target: string; button: number; pointer: number };
+  private pressTime = -Infinity;
+
+  private pointerDown = (event: PointerEvent) => {
+    this.pressTime = performance.now();
+    const target = event.button === 0 || event.button === 2 ? this.targetOf(event.target) : undefined;
+    this.press = target ? { target, button: event.button, pointer: event.pointerId } : undefined;
   };
+
+  private pointerCancel = () => { this.press = undefined; };
+
+  /** A press and release on the same square or pile activates it, even if it was redrawn in between. */
+  private pointerUp = (event: PointerEvent) => {
+    const press = this.press;
+    this.press = undefined;
+    if (!press || press.pointer !== event.pointerId || press.button !== event.button) return;
+    this.pressTime = performance.now();
+    if (this.targetOf(document.elementFromPoint(event.clientX, event.clientY)) !== press.target) return;
+    this.trigger(press.target, press.button === 2);
+  };
+
+  private trigger(target: string, alt: boolean) {
+    const [type, a, b] = target.split(':');
+    if (type === 'square') this.activate(position(a), alt);
+    else if (type === 'reserve') this.selectReserve(b as Kind, alt);
+    else if (this.draft || this.pendingDuck || this.pickedReserve) this.cancel();
+  }
+
+  /** Mouse presses are handled by pointer events; a context menu key still drops or places the alternative. */
+  private contextMenu = (event: MouseEvent) => {
+    const target = this.targetOf(event.target);
+    if (target !== 'frame' || this.draft || this.pendingDuck || this.pickedReserve) event.preventDefault();
+    if (!this.press && performance.now() - this.pressTime > 1000 && target) this.trigger(target, true);
+  };
+
+  /** Keyboard activation; a pointer click has already been handled on release. */
+  private keyClick(event: MouseEvent, target: string) {
+    if (event.detail === 0) this.trigger(target, false);
+  }
 
   private outsideClick = (event: MouseEvent) => {
     if ((this.draft || this.pendingDuck || this.pickedReserve) && !event.composedPath().includes(this.view) &&
@@ -787,11 +863,7 @@ export class Board {
     const description = hasDuck ? 'duck' : fog ? 'hidden' : external ? (current ? 'current square' : 'drop into void') : isHole ? 'void' : pieces.length ?
       `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
     button.setAttribute('aria-label', `${button.dataset.coord}, ${description}`);
-    button.addEventListener('click', () => this.activate(at, false));
-    button.addEventListener('contextmenu', event => {
-      event.preventDefault();
-      this.activate(at, true);
-    });
+    button.addEventListener('click', event => this.keyClick(event, `square:${id}`));
     button.addEventListener('pointerenter', () => { this.hover = at; this.renderHover(); });
     button.addEventListener('pointerleave', () => {
       if (sameOptional(this.hover, at)) this.hover = undefined;
@@ -1011,11 +1083,7 @@ export class Board {
           stone.style.zIndex = String(i + 1);
           button.append(stone);
         }
-        button.addEventListener('click', () => this.selectReserve(kind, false));
-        button.addEventListener('contextmenu', event => {
-          event.preventDefault();
-          if (!button.disabled) this.selectReserve(kind, true);
-        });
+        button.addEventListener('click', event => this.keyClick(event, `reserve:${color}:${kind}`));
         card.append(button);
       }
       const meter = element('span', 'tak-cd');
