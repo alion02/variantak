@@ -1,0 +1,20 @@
+- kung-fu
+    - empty squares shouldn't have cooldown
+    - premoves should be visualized
+        - ghostly piece for placement
+            - reactive to hover + selected piece type, i.e. previews what happens on click,
+        - small ghostly arrow for spread
+    - placement premoves can be canceled by clicking on the same square with the same piece again
+    - spread premoves can be canceled by clicking on the origin square
+    - reproduce and fix mysterious input eating and/or mangling bug (presumably caused by board updates while spreading)
+        - do not try to fix without a repro
+    - comprehend kung-fu netcode
+        - there is something really funky going on, even on great connections (local) the pickup, travel, and drops are not synchronized very well
+- hide the duck in the fog
+    - probably needs netcode/engine changes
+    - don't worry about back-compat
+- find out how to remove own open games, or add a way if there isn't one
+- disable "Capstones may be voided" when "Void spreads" is "Off"
+- update timers to indicate color by background and make them together fill the entire row instead of being separate boxes in the row
+- game rules window: "Placement 8000 ms / Square 12000 ms / Travel 1000 ms" should be moved to the top, right below shared rules line
+- save new game settings state after every settings change, not after post or whenever it is now
