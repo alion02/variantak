@@ -360,7 +360,7 @@ function updateClocks() {
       const timed = g.settings.sides[c].base > 0;
       const counting = timed && active.includes(c);
       const secs = Math.max(0,Math.ceil((g.clocks![c]-(counting && g.clockAt ? Math.max(0,Date.now()-g.clockAt) : 0))/1000));
-      return `<div class="clock-card${counting ? ' active-clock' : ''}"><div class="clock-name">[${c}] ${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--'}</div></div>`;
+      return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--'}</div></div>`;
     }).join('');
     if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
   }
