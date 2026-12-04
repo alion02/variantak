@@ -8,6 +8,7 @@
   --tak-hatch: repeating-linear-gradient(-45deg, #0c0c0c 0 calc(var(--tak-sq) * 0.07), #1c1c1c calc(var(--tak-sq) * 0.07) calc(var(--tak-sq) * 0.14));
   --piece-border-width: 1;
   --rings-opacity: 0.25;
+  --tak-inset: 0%;
   position: relative;
   display: grid;
   grid-template-columns: auto var(--tak-board) auto;
@@ -78,6 +79,9 @@
 .tak-board.grid1 .tak-square::before, .tak-board.grid1 .tak-hl { margin: 1%; }
 .tak-board.grid2 .tak-square::before, .tak-board.grid2 .tak-hl { margin: 3%; }
 .tak-board.grid3 .tak-square::before, .tak-board.grid3 .tak-hl { margin: 6%; }
+.tak-board.grid1 { --tak-inset: 1%; }
+.tak-board.grid2 { --tak-inset: 3%; }
+.tak-board.grid3 { --tak-inset: 6%; }
 /* Sharp by default: the diamond styles cut their corners instead of rounding them. */
 .tak-board.diamonds1 .tak-square::before, .tak-board.diamonds1 .tak-hl { clip-path: polygon(10% 0, 90% 0, 100% 10%, 100% 90%, 90% 100%, 10% 100%, 0 90%, 0 10%); }
 .tak-board.diamonds2 .tak-square::before, .tak-board.diamonds2 .tak-hl { clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
@@ -128,7 +132,7 @@
 .tak-fog { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: repeating-linear-gradient(45deg, rgba(12, 14, 18, 0.88) 0 calc(var(--tak-sq) * 0.08), rgba(26, 30, 38, 0.88) calc(var(--tak-sq) * 0.08) calc(var(--tak-sq) * 0.16)); }
 .tak-cd { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; height: calc(var(--tak-cooldown, 0) * 100%); background: rgba(0, 0, 0, 0.45); border-top: 1px solid var(--q-color-primary); pointer-events: none; }
 .is-cooling > .tak-cd { display: block; }
-.tak-count { position: absolute; right: 0.3em; bottom: 0.25em; z-index: 5; font-size: min(0.16em, 14px); font-weight: 700; line-height: 1; pointer-events: none; }
+.tak-count { position: absolute; right: calc(var(--tak-inset) + 0.3em); bottom: calc(var(--tak-inset) + 0.25em); z-index: 5; font-size: min(0.16em, 14px); font-weight: 700; line-height: 1; pointer-events: none; }
 .tak-countdown { position: absolute; inset: 0; z-index: 40; width: 2.4em; height: 2.4em; margin: auto; display: grid; place-items: center; background: #111; border: 1px solid var(--q-color-primary); color: #eaeaea; font-size: calc(var(--tak-sq) * 0.5); font-weight: 700; pointer-events: none; }
 
 /* Pieces */
