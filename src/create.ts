@@ -120,6 +120,10 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       for (const option of opening.options) option.disabled = turnless(order) && option.value !== 'none' && option.value !== 'swap';
       if (opening.selectedOptions[0]?.disabled) opening.value = 'none';
       $('#kung-fields', form).hidden = order !== 'kung-fu';
+      // Capstones can only be voided by a void spread.
+      for (const c of ['W', 'B'] as const) {
+        if (elem(`${c}-void`)) elem(`${c}-voidCaps`).disabled = elem(`${c}-void`).value === 'off';
+      }
       if (source) {
         elem('tps').disabled = elem('source').checked;
         elem('size').disabled = elem('source').checked;
@@ -143,7 +147,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
     bindSteppers(form);
     displayConditional();
-    for (const name of ['order', 'local', ...(source ? ['source'] : [])]) elem(name).onchange = displayConditional;
+    for (const name of ['order', 'local', 'W-void', 'B-void', ...(source ? ['source'] : [])]) if (elem(name)) elem(name).onchange = displayConditional;
     elem('separate').onchange = () => { capture(); render(); $<HTMLInputElement>('[name=separate]', host).focus(); };
     elem<HTMLSelectElement>('size').onchange = () => {
       const previous = settings.size;

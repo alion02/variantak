@@ -105,6 +105,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .divided { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-border); }
 .field-inline { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 2px 0; }
 .field-inline label { color: var(--ui-muted); font-size: 12px; }
+.field-inline:has(input:disabled, select:disabled) > label { opacity: 0.4; }
 .field-inline :where(input:not([type=checkbox]), select) { flex: 0 1 170px; width: 170px; min-width: 0; }
 .form-error { color: #ff9c9c; font-size: 12px; }
 .form-error:empty { display: none; }
