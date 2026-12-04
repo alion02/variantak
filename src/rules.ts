@@ -44,6 +44,8 @@ export type State = {
   ply: number;
   turn: Color;
   duck?: Pos;
+  /** Who moved the duck last; in fog they still know where it is. */
+  duckBy?: Color;
   result?: { winner: Color | null; reason: string };
   last: Pos[];
   /** Kung-fu only: players who still owe their swapped opening placement. */
@@ -343,6 +345,11 @@ function duckAt(state: State, p: Pos): boolean {
   return state.duck !== undefined && key(state.duck) === key(p);
 }
 
+/** Whether a player knows where the duck is: in fog only if they see its square or put it there. */
+export function duckKnown(state: State, settings: Settings, color: Color, visible = visibleSquares(state, settings, color)): boolean {
+  return !!state.duck && (visible.has(key(state.duck)) || state.duckBy === color);
+}
+
 function needsDuck(settings: Settings, actor: Color, type: Action['type']): boolean {
   return settings.sides[actor].duck && (type === 'place' || (type === 'spread' && settings.order !== 'kung-fu'));
 }
@@ -498,6 +505,9 @@ export function applyAction(
   } else if (action.type === 'place') {
     const p = at(action.at, settings);
     const k = key(p);
+    if (duckAt(state, p) && !options.strictFog && settings.sides[actor].fog && !duckKnown(state, settings, actor)) {
+      return next; // A blind probe into the hidden duck, like one into a hidden stack.
+    }
     const pieces = placePieces(state, settings, actor, p, action.kind);
     if (state.board[k]?.length) {
       if (!options.strictFog && settings.sides[actor].fog && !visibleSquares(state, settings, actor).has(k)) {
@@ -541,6 +551,7 @@ export function applyAction(
           throw new Error('The duck needs a new empty square');
         }
         next.duck = p;
+        next.duckBy = actor;
       }
     } else if (action.duck !== undefined) {
       throw new Error('Cannot move the duck on this action');
@@ -662,7 +673,8 @@ export function visibleSquares(state: State, settings: Settings, color: Color): 
         if (!free && dir >= 0 && d !== dir) continue;
         const q = neighbor(p, d, settings);
         const k = key(q);
-        if (visited.has(k) || duckAt(state, q)) continue;
+        if (visited.has(k)) continue;
+        if (duckAt(state, q)) { seen.add(k); continue; } // The duck is seen but blocks the way.
         if (playable(q, settings)) {
           const target = top(state.board[k]);
           if (target?.kind === 'C' || (target?.kind === 'S' && head.kind !== 'C')) continue;

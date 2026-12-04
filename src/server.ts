@@ -9,7 +9,7 @@ import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, settleKung
 import type { Action, Color, Pos, Settings, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
-  normalizeSettings, opposite, visibleSquares, withOpeningDebt,
+  normalizeSettings, opposite, visibleSquares, withOpeningDebt, duckKnown,
 } from './rules.js';
 
 const colors = ['W', 'B'] as const;
@@ -162,11 +162,13 @@ function adjudicate(game: Game, winner: Color | null, reason: string, time: numb
   record(game, { label: reason === 'time' ? 'Time' : 'Resignation', actor: winner ? opposite(winner) : undefined });
 }
 
+/** Squares a player (or, without one, both players) can see, including the duck's square if they know it. */
 function publicSquares(state: State, settings: Settings, actor?: Color): Set<string> {
   const W = visibleSquares(state, settings, actor ?? 'W');
   const black = actor ? undefined : visibleSquares(state, settings, 'B');
-  const out = black ? new Set([...W].filter(k => black.has(k))) : W;
-  if (state.duck) out.add(key(state.duck));
+  const out = black ? new Set([...W].filter(k => black.has(k))) : new Set(W);
+  const known = actor ? duckKnown(state, settings, actor, W) : duckKnown(state, settings, 'W', W) && duckKnown(state, settings, 'B', black);
+  if (state.duck && known) out.add(key(state.duck));
   return out;
 }
 function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color): State {
@@ -177,9 +179,9 @@ function maskState(state: State, settings: Settings, visible: Set<string>, actor
   };
   for (const stack of Object.values(board)) for (const { color, kind } of stack) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
   if (actor) reserves[actor] = state.reserves[actor];
-  // The duck is a public neutral blocker, not a player piece hidden by fog.
-  // Publishing it lets every player reject a blocked lift, drop or placement locally.
-  return { ...state, board, reserves, last: state.last.filter(p => visible.has(key(p))) };
+  // Fog hides the duck too: placing onto it unseen is a blind probe.
+  const duck = state.duck && visible.has(key(state.duck)) ? state.duck : undefined;
+  return { ...state, board, reserves, duck, duckBy: duck && state.duckBy, last: state.last.filter(p => visible.has(key(p))) };
 }
 
 /** Do not turn hidden duck targets or hidden blockers into a server error oracle. */
@@ -188,7 +190,7 @@ function validateMove(state: State, settings: Settings, action: Action, actor: C
   if (!settings.sides[actor].fog || (action.type !== 'place' && action.type !== 'spread')) {
     return applyAction(state, settings, action, actor, options);
   }
-  const squares = visibleSquares(state, settings, actor);
+  const squares = publicSquares(state, settings, actor);
   const apparent = maskState(state, settings, squares, actor);
   apparent.reserves = state.reserves; // Openings may consume the opponent's reserves.
   const candidate = applyAction(apparent, settings, action, actor, options);
@@ -242,8 +244,8 @@ function resolveRound(game: Game): void {
     reserves[c][k] = white.reserves[c][k] + blackState.reserves[c][k] - snapshot.reserves[c][k];
   }
   const last = [...white.last, ...blackState.last];
-  const duck = white.duck !== snapshot.duck ? white.duck : blackState.duck;
-  game.state = { ...snapshot, board, reserves, duck, last, ply: snapshot.ply + 2 };
+  const moved = white.duck !== snapshot.duck ? white : blackState;
+  game.state = { ...snapshot, board, reserves, duck: moved.duck, duckBy: moved.duckBy, last, ply: snapshot.ply + 2 };
   const firstActor = W.type === 'pass' ? 'B' : 'W';
   const secondActor = opposite(firstActor);
   game.state = finish(finish(game.state, game.settings, firstActor), game.settings, secondActor);
@@ -439,8 +441,11 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
-      const known = action && (moved === seat || impacted(action, game.settings).every(k => seen.has(k) || before.has(k)));
-      return { state: maskState(state, game.settings, seen, seat), action: known ? action : undefined, actor: moved, label };
+      // Where an unseen duck went stays hidden even when the rest of the move was seen.
+      const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings)[0];
+      const shown = action && moved !== seat && duck && !seen.has(duck) ? { ...action, duck: undefined } : action;
+      const known = shown && (moved === seat || impacted(shown, game.settings).every(k => seen.has(k) || before.has(k)));
+      return { state: maskState(state, game.settings, seen, seat), action: known ? shown : undefined, actor: moved, label };
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];
     return {

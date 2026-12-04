@@ -108,6 +108,35 @@ test('fog strips the start TPS, hidden stack, history move, and spectator state'
   assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
 });
 
+test('fog hides the duck from players who neither see it nor moved it', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ tps: 'x5/x5/x5/x5/1,x3,D 1 1' });
+  for (const side of Object.values(s.sides)) side.fog = side.duck = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  assert.equal((await a<View>(game)).state.duck, undefined);
+  // White places blindly onto the duck: the turn is spent, as with a hidden stone.
+  await a(`${game}/action`, 'POST', { action: { ...flat(4), duck: { x: 3, y: 3 } } });
+  const probed = await a<View>(game);
+  assert.equal(probed.state.turn, 'B');
+  assert.deepEqual(Object.keys(probed.state.board), ['0,0']);
+  // Black's stone lands in White's sight; where Black put the duck does not.
+  await b(`${game}/action`, 'POST', { action: { ...flat(1), duck: { x: 3, y: 3 } } });
+  assert.deepEqual((await b<View>(game)).state.duck, { x: 3, y: 3 });
+  const white = await a<View>(game);
+  assert.equal(white.state.duck, undefined);
+  assert.deepEqual(white.history.at(-1)?.action, flat(1));
+  assert.equal((await observer<View>(game)).state.duck, undefined);
+  await a(`${game}/action`, 'POST', { action: { ...flat(0, 1), duck: { x: 4, y: 4 } } });
+  assert.deepEqual((await a<View>(game)).state.duck, { x: 4, y: 4 });
+  assert.equal((await b<View>(game)).state.duck, undefined);
+  assert.equal((await observer<View>(game)).state.duck, undefined);
+  await a(`${game}/resign`, 'POST', {});
+  assert.deepEqual((await observer<View>(game)).state.duck, { x: 4, y: 4 });
+});
+
 test('local simultak alternates secret submissions, then bans and clears collisions', async t => {
   const f = await fixture(t);
   const a = f.browser();

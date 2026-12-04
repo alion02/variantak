@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  actionId, applyAction, defaultSettings, finish, flatCount, hasLegalAction, hasRoad, impacted, initialState,
+  actionId, applyAction, defaultSettings, duckKnown, finish, flatCount, hasLegalAction, hasRoad, impacted, initialState,
   inVoidRing, legalSpreadSteps, normalizeSettings, swapPending, visibleSquares,
 } from '../rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from '../rules.js';
@@ -245,7 +245,8 @@ test('fog visibility follows reachable drops and failed hidden placements are fo
   const state = { ...active(s, {
     '0,0': [piece('B'), piece('W')], '0,1': [piece('B', 'S')], '1,0': [piece('B')], '4,4': [piece('B')],
   }), duck: p(2, 0) };
-  assert.deepEqual([...visibleSquares(state, s, 'W')].sort(), ['0,0', '1,0', '1,1']);
+  // The duck's square is seen, but the duck blocks the way beyond it.
+  assert.deepEqual([...visibleSquares(state, s, 'W')].sort(), ['0,0', '1,0', '1,1', '2,0']);
   assert.equal(visibleSquares(state, s, 'B').size, 25);
   const failed = applyAction(state, s, place(4, 4));
   assert.equal(failed.turn, 'B');
@@ -256,6 +257,26 @@ test('fog visibility follows reachable drops and failed hidden placements are fo
   assert.deepEqual(failed.last, []);
   assert.throws(() => applyAction(state, s, place(4, 4), 'W', { strictFog: true }), /occupied/);
   assert.throws(() => applyAction(state, s, place(1, 0)), /occupied/);
+});
+
+test('fog hides the duck unless its square is seen or the player moved it there', () => {
+  const s = normalizeSettings({ ...open, sides: { W: { fog: true, duck: true } } });
+  const state = { ...active(s, { '0,0': [piece('W')], '4,4': [piece('B')] }), duck: p(2, 2) };
+  assert.equal(duckKnown(state, s, 'W'), false);
+  assert.equal(duckKnown(state, s, 'B'), true);
+  // Placing onto the unseen duck is a blind probe: the turn is spent and nothing moves.
+  const probe = applyAction(state, s, { ...place(2, 2), duck: p(3, 3) });
+  assert.equal(probe.turn, 'B');
+  assert.deepEqual(probe.board, state.board);
+  assert.deepEqual(probe.duck, p(2, 2));
+  assert.throws(() => applyAction(state, s, place(2, 2), 'W', { strictFog: true }), /Cannot place/);
+  const moved = applyAction(state, s, { ...place(0, 4), duck: p(2, 3) });
+  assert.equal(moved.duckBy, 'W');
+  assert.equal(duckKnown(moved, s, 'W'), true);
+  assert.throws(() => applyAction({ ...moved, turn: 'W' }, s, { ...place(2, 3), duck: p(3, 3) }), /Cannot place/);
+  const near = { ...state, board: { ...state.board, '2,1': [piece('W')] } };
+  assert.equal(duckKnown(near, s, 'W'), true);
+  assert.throws(() => applyAction(near, s, { ...place(2, 2), duck: p(3, 3) }), /Cannot place/);
 });
 
 test('legal spread steps validate partial routes against the board after earlier drops', () => {

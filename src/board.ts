@@ -254,6 +254,11 @@ export class Board {
   private get openingSwap(): boolean { return swapPending(this.options!.state, this.settings, this.actor); }
   private get reserveColor(): Color { return this.openingSwap ? opposite(this.actor) : this.actor; }
   private get forcedFlat(): boolean { return forcedPlacement(this.options!.state, this.settings, this.actor); }
+  /** The duck as this player knows it: fog hides it unless its square is seen or they put it there. */
+  private get duck(): Pos | undefined {
+    const { duck, duckBy } = this.options!.state;
+    return duck && (!this.isFog(duck) || duckBy === this.actor) ? duck : undefined;
+  }
 
   private canPlaceKind(kind: Kind) {
     if (!this.options || this.forcedFlat && kind !== 'F') return false;
@@ -276,11 +281,11 @@ export class Board {
   }
 
   private canPick(p: Pos): boolean {
-    return this.carry > 0 && !this.isVoid(p) && !this.forcedFlat && !sameOptional(this.options!.state.duck, p) && top(this.boardStack(p))?.color === this.actor;
+    return this.carry > 0 && !this.isVoid(p) && !this.forcedFlat && !sameOptional(this.duck, p) && top(this.boardStack(p))?.color === this.actor;
   }
 
   private canPlaceAt(p: Pos): boolean {
-    if (this.isVoid(p) || this.boardStack(p).length || sameOptional(this.options!.state.duck, p)) return false;
+    if (this.isVoid(p) || this.boardStack(p).length || sameOptional(this.duck, p)) return false;
     const n = this.settings.size - 1;
     return !(this.settings.opening === 'noedge' && !this.settings.torus && this.options!.state.ply === 0 && (p.x === 0 || p.y === 0 || p.x === n || p.y === n));
   }
@@ -305,7 +310,7 @@ export class Board {
       if (this.side.snak === 'snake' && previous && same(at, previous)) return [];
       if (this.side.snak === 'unique' && used.some(p => same(at, p))) return [];
       if (this.isVoid(at) && (this.side.void === 'off' || !inVoidRing(at, this.settings.size))) return [];
-      if (sameOptional(this.options!.state.duck, at)) return [];
+      if (sameOptional(this.duck, at)) return [];
       return [{ at, vector }];
     });
   }
@@ -904,7 +909,7 @@ export class Board {
     }
     if (fog) button.append(element('span', 'tak-fog'));
     if (!external && !isHole) button.append(element('span', 'tak-cd'));
-    const duck = this.pendingDuck ? undefined : this.options!.state.duck;
+    const duck = this.pendingDuck ? undefined : this.duck;
     const hasDuck = sameOptional(duck, at);
     const number = current && draft ? String(draft.held.length) : this.prefs.counts !== false && pieces.length > 1 ? String(pieces.length) : '';
     if (number) {
@@ -1022,7 +1027,7 @@ export class Board {
       if (!current || !same(current, at)) this.renderStack(pieces, at, this.stackAt(at));
     }
     if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
-    const duck = this.pendingDuck ? undefined : state.duck;
+    const duck = this.pendingDuck ? undefined : this.duck;
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
     this.premoveLayer = element('div', 'tak-premoves');
     this.premoveLayer.setAttribute('aria-hidden', 'true');

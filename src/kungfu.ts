@@ -1,4 +1,4 @@
-import { actionId, applyAction, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
+import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
 import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
@@ -138,8 +138,9 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
     if (s.sides[actor].fog) {
       const visible = visibleSquares(state, s, actor);
       const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
+      const duck = duckKnown(state, s, actor, visible) ? state.duck : undefined;
       // Validate public information first, even on an unsuccessful blind probe.
-      const apparent = applyAction({ ...state, board }, s, action, actor, options);
+      const apparent = applyAction({ ...state, board, duck }, s, action, actor, options);
       try { next = applyAction(state, s, action, actor, options); }
       catch { next = { ...settleSwap(state, actor), ply: apparent.ply, last: [] }; }
     } else next = applyAction(state, s, action, actor, options);

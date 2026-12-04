@@ -129,6 +129,18 @@ test('fog spends the placement cooldown if the new duck target was secretly occu
   assert.equal(run.placements.W, 4350);
 });
 
+test('fog spends the placement cooldown on a placement onto the unseen duck', () => {
+  const s = settings('x5/x5/x5/x5/1,x3,D 1 2');
+  s.sides.W.duck = s.sides.W.fog = true;
+  const run = createKungFu(1000);
+  const state = initialState(s);
+  submitKungFu(run, state, s, { ...flatAt(4), duck: { x: 2, y: 2 } }, 'W', 4000);
+  const attempt = runKungFu(run, state, s, 4000)[0];
+  assert.equal(attempt.state.board, state.board);
+  assert.deepEqual(attempt.state.duck, { x: 4, y: 0 });
+  assert.equal(run.placements.W, 4350);
+});
+
 test('swap opening makes each player place an opposing flat before anything else', () => {
   const s = settings();
   s.opening = 'swap';
