@@ -34,6 +34,8 @@ export interface BoardOptions {
     placements: Partial<Record<Color, number>>;
     squares: Record<string, number>;
     flights: { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[] }[];
+    /** The viewer's own queued moves. */
+    pending?: { actor: Color; action: Action }[];
   };
   banned?: Action[];
   /** The server's clock, which real time timestamps refer to. */
@@ -44,6 +46,7 @@ type SpreadAction = Extract<Action, { type: 'spread' }>;
 type DropCount = number | 'friendly' | 'all';
 type Draft = { from: Pos; held: Piece[]; drops: SpreadAction['drops']; direction?: Pos };
 type Flight = NonNullable<BoardOptions['runtime']>['flights'][number];
+type Premove = NonNullable<NonNullable<BoardOptions['runtime']>['pending']>[number];
 type PieceLook = { small?: boolean; raised?: boolean; ghost?: boolean; text?: string };
 const DIRS: Pos[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
 const KINDS: Record<Kind, string> = { F: 'Flat', S: 'Wall', C: 'Capstone' };
@@ -99,6 +102,9 @@ export class Board {
   private allowedVisibility?: Set<string>;
   private holes = new Set<string>();
   private flightLayer?: HTMLElement;
+  private premoveLayer?: HTMLElement;
+  /** Premoves canceled here that the server has not dropped yet. */
+  private withdrawn = new Set<string>();
   private frame = 0;
   private layoutKey = '';
   private runtimeKey = '';
@@ -109,11 +115,13 @@ export class Board {
   private reserveCards = new Map<Color, HTMLElement>();
   private observer: ResizeObserver;
 
-  constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void) {
+  constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void,
+    private onCancel?: (action: Action) => void) {
     root.replaceChildren(this.view);
     this.view.addEventListener('pointerdown', this.pointerDown);
     this.view.addEventListener('contextmenu', this.contextMenu);
     document.addEventListener('pointerup', this.pointerUp);
+    document.addEventListener('pointermove', this.pointerMove);
     document.addEventListener('pointercancel', this.pointerCancel);
     document.addEventListener('keydown', this.handleKey, true);
     document.addEventListener('click', this.outsideClick);
@@ -148,6 +156,8 @@ export class Board {
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
     const runtimeChanged = runtimeKey !== this.runtimeKey;
+    const queued = new Set((options.runtime?.pending ?? []).map(p => actionId(p.action, options.settings)));
+    for (const id of this.withdrawn) if (!queued.has(id)) this.withdrawn.delete(id);
     const keepStatus = !!(this.draft || this.pendingDuck || this.pickedReserve);
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
       signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
@@ -174,6 +184,7 @@ export class Board {
     } else if (runtimeChanged) {
       if (options.runtime) {
         this.renderFlights();
+        this.renderHover();
         this.startTimers();
       } else this.render();
     }
@@ -186,6 +197,7 @@ export class Board {
     document.removeEventListener('click', this.outsideClick);
     document.removeEventListener('contextmenu', this.outsideClick);
     document.removeEventListener('pointerup', this.pointerUp);
+    document.removeEventListener('pointermove', this.pointerMove);
     document.removeEventListener('pointercancel', this.pointerCancel);
     this.view.removeEventListener('pointerdown', this.pointerDown);
     this.view.removeEventListener('contextmenu', this.contextMenu);
@@ -517,6 +529,7 @@ export class Board {
   }
 
   private submit(action: Action) {
+    this.withdrawn.delete(actionId(action, this.settings));
     this.clearDraft();
     this.render();
     this.status('', true);
@@ -532,11 +545,39 @@ export class Board {
       return;
     }
     if (this.draft) { this.advance(at, alt); return; }
+    const queued = this.premoveClick(at, alt);
+    if (queued.cancels) { this.withdraw(queued.cancels); return; }
     if (this.canPick(at) && !this.pickedReserve) { this.pickup(at, alt ? 1 : 'all'); return; }
     if (!this.canPlaceAt(at)) return;
     const kind = this.placementKind(alt);
     if (kind) this.propose({ type: 'place', at, kind });
     else this.status('No pieces available to place.');
+  }
+
+  /** This player's queued moves, as far as they are still shown. */
+  private get premoves(): Premove[] {
+    const pending = this.options?.runtime?.pending ?? [];
+    return pending.filter(p => p.actor === this.actor && !this.withdrawn.has(actionId(p.action, this.settings)));
+  }
+
+  /**
+   * What a click does to queued moves: on a queued spread's origin, or with the queued
+   * placement's piece on its square, it cancels that move; another placement replaces it.
+   */
+  private premoveClick(at: Pos, alt: boolean): { cancels?: Premove; replaces?: Premove } {
+    const spread = this.premoves.find(p => p.action.type === 'spread' && same(p.action.from, at));
+    if (spread) return { cancels: spread };
+    const placement = this.premoves.find(p => p.action.type === 'place');
+    const kind = placement && this.canPlaceAt(at) ? this.placementKind(alt) : undefined;
+    if (!placement || placement.action.type !== 'place' || !kind) return {};
+    return same(placement.action.at, at) && placement.action.kind === kind ? { cancels: placement } : { replaces: placement };
+  }
+
+  private withdraw(premove: Premove) {
+    this.withdrawn.add(actionId(premove.action, this.settings));
+    this.renderHover();
+    this.status(premove.action.type === 'spread' ? 'Queued spread canceled.' : 'Queued placement canceled.', true);
+    this.onCancel?.(premove.action);
   }
 
   private selectReserve(kind: Kind, alt: boolean) {
@@ -571,6 +612,15 @@ export class Board {
   };
 
   private pointerCancel = () => { this.press = undefined; };
+
+  /** Squares are redrawn under a resting pointer, so hover follows the pointer, not square elements. */
+  private pointerMove = (event: PointerEvent) => {
+    const target = this.targetOf(event.target);
+    const at = target?.startsWith('square:') ? position(target.slice(7)) : undefined;
+    if (sameOptional(at, this.hover)) return;
+    this.hover = at;
+    this.renderHover();
+  };
 
   /** A press and release on the same square or pile activates it, even if it was redrawn in between. */
   private pointerUp = (event: PointerEvent) => {
@@ -866,11 +916,6 @@ export class Board {
       `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
     button.setAttribute('aria-label', `${button.dataset.coord}, ${description}`);
     button.addEventListener('click', event => this.keyClick(event, `square:${id}`));
-    button.addEventListener('pointerenter', () => { this.hover = at; this.renderHover(); });
-    button.addEventListener('pointerleave', () => {
-      if (sameOptional(this.hover, at)) this.hover = undefined;
-      this.renderHover();
-    });
     button.addEventListener('focus', () => {
       this.focus = at;
       this.setTabStop(at);
@@ -884,14 +929,20 @@ export class Board {
     for (const [id, cell] of this.cells) cell.tabIndex = id === key(p) ? 0 : -1;
   }
 
+  /** Ghosts preview what a click on the hovered square does, including to queued moves. */
   private renderHover() {
     if (!this.pieces || !this.options) return;
     for (const previous of this.pieces.querySelectorAll('.is-ghost')) previous.remove();
-    const hovered = this.hover ?? (this.view.contains(document.activeElement) ? this.focus : undefined);
+    // Keyboard focus stands in for the pointer; a square merely focused by a click does not.
+    const keyboard = this.view.contains(document.activeElement) && document.activeElement!.matches(':focus-visible');
+    const hovered = this.hover ?? (keyboard ? this.focus : undefined);
     const cell = hovered && this.cells.get(key(hovered));
-    if (!cell || !hovered || !this.canPlay() || !cell.classList.contains('is-legal')) return;
+    const live = !!cell && !!hovered && this.canPlay();
+    const click = live && !this.draft && !this.pendingDuck ? this.premoveClick(hovered, false) : {};
+    this.renderPremoves(click.cancels ?? click.replaces);
+    if (!live || !cell.classList.contains('is-legal')) return;
     if (this.pendingDuck) this.put(this.pieces, this.piece('duck', { ghost: true }), this.point(hovered), 0, 40);
-    else if (!this.draft && this.canPlaceAt(hovered)) {
+    else if (!this.draft && !click.cancels && this.canPlaceAt(hovered)) {
       const kind = this.placementKind(false);
       if (kind) this.put(this.pieces, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), 0, 40);
     }
@@ -973,11 +1024,13 @@ export class Board {
     if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
     const duck = this.pendingDuck ? undefined : state.duck;
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
+    this.premoveLayer = element('div', 'tak-premoves');
+    this.premoveLayer.setAttribute('aria-hidden', 'true');
     this.flightLayer = element('div', 'tak-flights');
     this.flightLayer.setAttribute('aria-hidden', 'true');
     this.countdown = element('div', 'tak-countdown');
     this.countdown.hidden = true;
-    grid.append(pieces, this.flightLayer, this.countdown);
+    grid.append(pieces, this.premoveLayer, this.flightLayer, this.countdown);
 
     const parts: HTMLElement[] = [];
     if (prefs.turn !== false) parts.push(this.renderTurn());
@@ -1098,6 +1151,52 @@ export class Board {
     return section;
   }
 
+  /** Queued moves as ghosts: the piece to be placed, or a thin arrow along the spread. */
+  private renderPremoves(skip?: Premove) {
+    const layer = this.premoveLayer;
+    if (!layer) return;
+    layer.replaceChildren();
+    const ns = 'http://www.w3.org/2000/svg';
+    const size = this.settings.size;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+    const line = (a: Pos, b: Pos, head: boolean) => {
+      const path = document.createElementNS(ns, 'line');
+      path.setAttribute('x1', String(a.x + 0.5)); path.setAttribute('y1', String(a.y + 0.5));
+      path.setAttribute('x2', String(b.x + 0.5)); path.setAttribute('y2', String(b.y + 0.5));
+      svg.append(path);
+      if (!head) return;
+      // An open arrowhead at the last drop.
+      const angle = Math.atan2(b.y - a.y, b.x - a.x), length = 0.16;
+      const tip = { x: b.x + 0.5, y: b.y + 0.5 };
+      const barb = (turn: number) => `${tip.x - length * Math.cos(angle + turn)},${tip.y - length * Math.sin(angle + turn)}`;
+      const arrow = document.createElementNS(ns, 'polyline');
+      arrow.setAttribute('points', `${barb(0.6)} ${tip.x},${tip.y} ${barb(-0.6)}`);
+      svg.append(arrow);
+    };
+    for (const premove of this.premoves) {
+      if (premove === skip) continue;
+      const { action } = premove;
+      if (action.type === 'place') {
+        const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
+        this.put(layer, this.piece({ color, kind: action.kind }, { ghost: true }), this.point(action.at), 0, 1);
+      } else if (action.type === 'spread') {
+        let from = action.from;
+        action.drops.forEach((drop, i) => {
+          const a = this.point(from), delta = this.flightDelta({ from, to: drop.at });
+          const end = { x: a.x + delta.x, y: a.y + delta.y };
+          const b = this.point(drop.at);
+          const wraps = end.x !== b.x || end.y !== b.y;
+          line(a, end, i === action.drops.length - 1 && !wraps);
+          // A torus step leaves one edge and comes back in at the other.
+          if (wraps) line({ x: b.x - delta.x, y: b.y - delta.y }, b, i === action.drops.length - 1);
+          from = drop.at;
+        });
+      }
+    }
+    if (svg.childElementCount) layer.append(svg);
+  }
+
   private renderFlights() {
     const layer = this.flightLayer;
     if (!layer) return;
@@ -1127,7 +1226,7 @@ export class Board {
     });
   }
 
-  private flightDelta(flight: Flight): Pos {
+  private flightDelta(flight: Pick<Flight, 'from' | 'to'>): Pos {
     const a = this.point(flight.from), b = this.point(flight.to);
     const n = this.settings.size;
     const wrap = (d: number) => this.settings.torus && Math.abs(d) > n / 2 ? d - Math.sign(d) * n : d;

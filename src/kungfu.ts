@@ -1,4 +1,4 @@
-import { applyAction, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
+import { actionId, applyAction, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
 import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
@@ -18,6 +18,8 @@ export type KungFu = {
 export type KungFuChange = { state: State; actor: Color; action?: Action; label?: string };
 export type KungFuView = Pick<KungFu, 'startAt' | 'placements' | 'squares'> & {
   flights: Pick<Flight, 'actor' | 'from' | 'to' | 'depart' | 'arrive' | 'pieces'>[];
+  /** The viewer's own queued moves. */
+  pending: Pick<Pending, 'actor' | 'action'>[];
 };
 
 export function createKungFu(now: number): KungFu {
@@ -74,6 +76,14 @@ export function submitKungFu(run: KungFu, state: State, settings: Settings, inpu
   run.pending = run.pending.filter(p => p.actor !== actor || p.action.type !== action.type ||
     (p.action.type === 'spread' && action.type === 'spread' && key(p.action.from) !== key(action.from)));
   run.pending.push({ actor, action, submitted: now, serial: ++run.serial });
+}
+
+/** Withdraw a queued move that has not started yet. Returns whether one was found. */
+export function cancelKungFu(run: KungFu, settings: Settings, action: Action, actor: Color): boolean {
+  const id = actionId(action, settings);
+  const index = run.pending.findIndex(p => p.actor === actor && actionId(p.action, settings) === id);
+  if (index >= 0) run.pending.splice(index, 1);
+  return index >= 0;
 }
 
 function planned(flight: Flight): Piece[] {
@@ -227,8 +237,9 @@ export function settleKungFu(run: KungFu, state: State, settings: Settings): Sta
   return state;
 }
 
-export function kungFuView(run: KungFu, visible?: Set<string>, own?: Color): KungFuView {
+export function kungFuView(run: KungFu, visible?: Set<string>, own?: Color, mine: readonly Color[] = own ? [own] : []): KungFuView {
   return {
+    pending: run.pending.filter(p => mine.includes(p.actor)).map(({ actor, action }) => ({ actor, action })),
     startAt: run.startAt,
     placements: visible ? (own ? { [own]: run.placements[own] } : {}) : run.placements,
     squares: Object.fromEntries(Object.entries(run.squares).filter(([k]) => !visible || visible.has(k))),

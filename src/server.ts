@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { KungFu } from './kungfu.js';
-import { createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
+import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
 import type { Action, Color, Pos, Settings, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
@@ -447,7 +447,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators,
+      runtime: game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []), spectators: game.spectators,
       // Real time animations run on the server clock; the browser estimates its offset from this.
       now: Date.now()
     };
@@ -595,7 +595,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         json(res, { id: game.id }, 201);
         return;
       }
-      const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|resign))?$/.exec(path);
+      const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|cancel|resign))?$/.exec(path);
       if (gamePath) {
         const game = gameFor(gamePath[1], account);
         const actionPath = gamePath[2];
@@ -632,7 +632,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           const actor = useActor(game, account, input);
           let audience = gameAudience(game);
           if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
-          else {
+          else if (actionPath === 'cancel') {
+            if (!game.runtime) return invalid('Only queued real time moves can be canceled');
+            // A move that already started cannot be taken back; then there is nothing to do.
+            cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor);
+            audience = new Set([account.id]);
+          } else {
             const action = inputAction(input.action);
             if (game.runtime) {
               submitKungFu(game.runtime, game.state, game.settings, action, actor, now);

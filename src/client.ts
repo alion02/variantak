@@ -248,7 +248,7 @@ function shell() {
       <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div>
     </aside>
   </div>`;
-  board = new Board($('#board-host'), action => void submit(action),setStatus);
+  board = new Board($('#board-host'), action => void submit(action),setStatus,action => cancelQueued(action));
   $('#table-help').onclick = help;
   $('#flip-board').onclick = () => setPrefs({...prefs,flip:!prefs.flip});
   $('#toggle-coords').onclick = () => setPrefs({...prefs,coords:prefs.coords === false});
@@ -462,6 +462,15 @@ async function submit(action: Action) {
   try { await api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c}); if (page==='game' && gameId===id) await fetchGame(true); }
   catch (err) { anError(err); }
   finally { if (page==='game' && gameId===id) { pending=false; renderTable(); } }
+}
+/** Withdraw a queued kung-fu move; sent in order with the moves themselves. */
+function cancelQueued(action: Action) {
+  if (!game || !interactive()) return;
+  const id = game.id, c = actor();
+  sending = sending.then(async () => {
+    try { await api(`games/${encodeURIComponent(id)}/cancel`,'POST',{action,actor:c}); if (page==='game' && gameId===id) void fetchGame(true); }
+    catch (err) { anError(err); }
+  });
 }
 async function copyLocation() {
   try { await navigator.clipboard.writeText(location.href); notify('Room link copied.'); }

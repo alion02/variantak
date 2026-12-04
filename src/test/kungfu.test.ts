@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createKungFu, kungFuAt, kungFuView, runKungFu, submitKungFu } from '../kungfu.js';
+import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, submitKungFu } from '../kungfu.js';
 import { defaultSettings, initialState } from '../rules.js';
 import type { Action, Kind, Settings } from '../rules.js';
 
@@ -161,4 +161,21 @@ test('a swap position read from TPS after the first move leaves only Black owing
   s.tps = '';
   s.opening = 'none';
   assert.equal(initialState(s).swap, undefined);
+});
+
+test('queued moves are shown only to their owner and can be withdrawn before they start', () => {
+  const s = settings('x5/x5/x5/x5/11,x4 1 1');
+  const run = createKungFu(1000);
+  const state = initialState(s);
+  submitKungFu(run, state, s, flatAt(3), 'W', 1500);
+  submitKungFu(run, state, s, spread(0, 1), 'W', 1600);
+  assert.deepEqual(kungFuView(run, undefined, 'W').pending.map(p => p.action.type), ['place', 'spread']);
+  assert.deepEqual(kungFuView(run, undefined, 'B').pending, []);
+  assert.deepEqual(kungFuView(run).pending, []);
+  assert.equal(kungFuView(run, undefined, undefined, ['W', 'B']).pending.length, 2);
+  assert.equal(cancelKungFu(run, s, flatAt(3, 'S'), 'W'), false);
+  assert.equal(cancelKungFu(run, s, flatAt(3), 'B'), false);
+  assert.equal(cancelKungFu(run, s, flatAt(3), 'W'), true);
+  assert.equal(cancelKungFu(run, s, spread(0, 1), 'W'), true);
+  assert.deepEqual(runKungFu(run, state, s, 4000), []);
 });
