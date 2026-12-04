@@ -455,7 +455,13 @@ export class Board {
       }
     }
     if (draft.held.length === 0) {
-      if (!draft.drops.length) { this.cancel(); return; }
+      if (!draft.drops.length) {
+        // Putting the whole stack back down also withdraws a spread queued from it.
+        const queued = this.premoves.find(p => p.action.type === 'spread' && same(p.action.from, draft.from));
+        this.cancel();
+        if (queued) this.withdraw(queued);
+        return;
+      }
       this.propose({ type: 'spread', from: draft.from, drops: draft.drops });
       return;
     }
@@ -566,12 +572,11 @@ export class Board {
   }
 
   /**
-   * What a click does to queued moves: on a queued spread's origin, or with the queued
-   * placement's piece on its square, it cancels that move; another placement replaces it.
+   * What a click does to the queued placement: with its piece on its square it cancels it;
+   * another placement replaces it. (A queued spread is canceled by lifting its stack and
+   * putting it back down.)
    */
   private premoveClick(at: Pos, alt: boolean): { cancels?: Premove; replaces?: Premove } {
-    const spread = this.premoves.find(p => p.action.type === 'spread' && same(p.action.from, at));
-    if (spread) return { cancels: spread };
     const placement = this.premoves.find(p => p.action.type === 'place');
     const kind = placement && this.canPlaceAt(at) ? this.placementKind(alt) : undefined;
     if (!placement || placement.action.type !== 'place' || !kind) return {};
@@ -944,7 +949,9 @@ export class Board {
     const cell = hovered && this.cells.get(key(hovered));
     const live = !!cell && !!hovered && this.canPlay();
     const click = live && !this.draft && !this.pendingDuck ? this.premoveClick(hovered, false) : {};
-    this.renderPremoves(click.cancels ?? click.replaces);
+    // On its own square the hover ghost shows what becomes of the queued placement.
+    const queued = click.cancels ?? click.replaces;
+    this.renderPremoves(queued?.action.type === 'place' && same(queued.action.at, hovered!) ? queued : undefined);
     if (!live || !cell.classList.contains('is-legal')) return;
     if (this.pendingDuck) this.put(this.pieces, this.piece('duck', { ghost: true }), this.point(hovered), 0, 40);
     else if (!this.draft && !click.cancels && this.canPlaceAt(hovered)) {
@@ -1156,7 +1163,7 @@ export class Board {
     return section;
   }
 
-  /** Queued moves as ghosts: the piece to be placed, or a thin arrow along the spread. */
+  /** Queued moves as outlined ghosts (the piece to be placed and its duck) or a thin arrow along the spread. */
   private renderPremoves(skip?: Premove) {
     const layer = this.premoveLayer;
     if (!layer) return;
@@ -1185,7 +1192,10 @@ export class Board {
       if (action.type === 'place') {
         const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
         this.put(layer, this.piece({ color, kind: action.kind }, { ghost: true }), this.point(action.at), 0, 1);
+        if (action.duck) this.put(layer, this.piece('duck', { ghost: true }), this.point(action.duck), 0, 1);
       } else if (action.type === 'spread') {
+        // While its stack is in hand, the queued spread is about to be replaced or withdrawn.
+        if (this.draft && same(this.draft.from, action.from)) continue;
         let from = action.from;
         action.drops.forEach((drop, i) => {
           const a = this.point(from), delta = this.flightDelta({ from, to: drop.at });

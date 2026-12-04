@@ -139,8 +139,11 @@
 .tak-pieces, .tak-flights, .tak-premoves { position: absolute; inset: 0; pointer-events: none; }
 .tak-pieces { z-index: 4; }
 .tak-premoves { z-index: 6; }
-.tak-premoves svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.tak-premoves line, .tak-premoves polyline { fill: none; stroke: var(--q-color-primary); stroke-width: 0.045; stroke-linecap: round; stroke-linejoin: round; opacity: 0.6; }
+.tak-premoves svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0.6; }
+.tak-premoves line, .tak-premoves polyline { fill: none; stroke: var(--q-color-primary); stroke-width: 0.045; stroke-linecap: round; stroke-linejoin: round; }
+/* Queued pieces are outlined so they are not mistaken for the hover preview. */
+.tak-premoves .tak-piece.is-ghost { opacity: 0.6; }
+.tak-premoves .tak-stone { outline: 2px dashed var(--q-color-primary); outline-offset: 2px; }
 .tak-flights { z-index: 20; }
 .tak-flight { position: absolute; width: var(--tak-sq); height: var(--tak-sq); }
 .tak-flight .tak-piece { left: 0; top: 0; }

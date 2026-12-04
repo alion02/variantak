@@ -20,7 +20,7 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 - Click your stack to lift it, then left-click to drop one piece or right-click to drop the remainder. Hover a square and use `1`-`9` for a specific count, or backtick for a pickup or drop that leaves a friendly stone on top. `Esc` cancels a pickup. The history controls also support Left/Right and Home/End.
 - On the **New** page, tick **Configure per color** for asymmetric rules; the start TPS sits with the board and the kung-fu timing appears with that turn order. `D` is the duck in TPS. Simultak and kung-fu allow the **Swap** opening or **No swap**: with swap, each player's first placement is a flat of the opposing color.
 - A void spread may leave the board by one square only. The ring of void squares appears around the board while a stack is in hand.
-- In kung-fu, a move made during a cooldown is queued and shown as a ghost piece or a thin arrow. Click the queued placement's square with the same piece, or the queued spread's origin, to cancel it; another placement replaces it.
+- In kung-fu, a move made during a cooldown is queued and shown as an outlined ghost piece (with its duck) or a thin arrow. Click the queued placement's square with the same piece to cancel it; another placement replaces it. Lift a queued spread's stack and put it all back down to cancel the spread; it is also canceled when that stack changes.
 - Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
 
 ## Structure
