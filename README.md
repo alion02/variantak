@@ -1,6 +1,6 @@
 # Variantak
 
-Variantak is a small, framework-free Tak server and browser client. The top bar holds every page: **Lobby** (open and live games), **New** (the game setup), **History** (finished games), **Sandbox** (an in-browser practice table) and **Settings** (account, device sync and board visuals), followed by a tab for each of your running games. **New** creates a public room, a private challenge by exact display name, or a saved local game (choose **Play both sides here**), and starts from the setup of the last game you created on any device; **Reset defaults** clears it. In a finished game, scrub to a position and make a move to create an analysis branch; **Main line** returns to the recorded game.
+Variantak is a small, framework-free Tak server and browser client. The top bar holds every page: **Lobby** (open and live games), **New** (the game setup), **History** (finished games), **Sandbox** (an in-browser practice table) and **Settings** (account, device sync and board visuals), followed by a tab for each of your running games. **New** creates a public room, a private challenge by exact display name, or a saved local game (choose **Local game**), and starts from the setup of the last game you created on any device; **Reset defaults** clears it. In a finished game, scrub to a position and make a move to create an analysis branch; **Main line** returns to the recorded game.
 
 ## Run
 

@@ -1,10 +1,10 @@
 import { coord, defaultSettings, normalizeSettings, type Color, type Settings, type Side } from './rules.js';
 import { $, anError, api, bindForm, errorText, esc, notify } from './ui.js';
 
-export type Preset = {name: string; settings: Settings};
-export type GameSource = {id: string; index: number};
+export type Preset = { name: string; settings: Settings };
+export type GameSource = { id: string; index: number };
 /** The choices of the last created game; the next setup starts from them. */
-export type Setup = {settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean};
+export type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
 export type CreateOptions = {
   presets: Preset[];
   setup?: Setup;
@@ -14,11 +14,11 @@ export type CreateOptions = {
   savePresets: (presets: Preset[]) => Promise<void>;
 };
 
-const sizes = [3,4,5,6,7,8,9];
+const sizes = [3, 4, 5, 6, 7, 8, 9];
 const turnless = (order: string) => order === 'simultak' || order === 'kung-fu';
 const options = (choices: [string | number, string][], current?: string | number) => choices.map(([id, label]) => `<option value="${esc(id)}" ${String(id) === String(current) ? 'selected' : ''}>${esc(label)}</option>`).join('');
 const field = (label: string, inner: string) => {
-  const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g,'-')}`;
+  const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g, '-')}`;
   const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
   return `<div class="field-inline"><label for="${id}">${label}</label>${control}</div>`;
 };
@@ -49,15 +49,15 @@ function bindSteppers(form: HTMLFormElement) {
   });
 }
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
-const numSide: [keyof Side, string, number, number][] = [['stones','Stones',0,300],['caps','Capstones',0,30],['carry','Carry limit',1,9],['base','Base time (sec, 0 = off)',0,86400],['increment','Increment (sec)',0,3600]];
-const boolSide: [keyof Side, string][] = [['walls','Walls'],['fill','Board fill'],['flatOut','Flat out'],['duck','Duck'],['voidCaps','Capstones may be voided'],['fog','Fog of war']];
-const enumsSide: [keyof Side, string, [string,string][]][] = [
-  ['road','Roads',[['on','Enabled'],['crossroads','Crossroads'],['off','Disabled']]],
-  ['snak','Snak spreads',[['off','Off'],['full','Full'],['snake','Snake'],['unique','Unique'],['stutterstep','Stutterstep']]],
-  ['void','Void spreads',[['off','Off'],['return','Return to reserve'],['remove','Remove from game']]],
+const numSide: [keyof Side, string, number, number][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time (sec, 0 = off)', 0, 86400], ['increment', 'Increment (sec)', 0, 3600]];
+const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['duck', 'Duck'], ['voidCaps', 'Capstones may be voided'], ['fog', 'Fog of war']];
+const enumsSide: [keyof Side, string, [string, string][]][] = [
+  ['road', 'Roads', [['on', 'Enabled'], ['crossroads', 'Crossroads'], ['off', 'Disabled']]],
+  ['snak', 'Snak spreads', [['off', 'Off'], ['full', 'Full'], ['snake', 'Snake'], ['unique', 'Unique'], ['stutterstep', 'Stutterstep']]],
+  ['void', 'Void spreads', [['off', 'Off'], ['return', 'Return to reserve'], ['remove', 'Remove from game']]],
 ];
 function sideFields(s: Side, c: Color, title: string) {
-  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id,label,min,max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max)).join('')}${enumsSide.map(([id,label,choices]) => field(label,`<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id,label]) => check(`${c}-${id}`,label,Boolean(s[id]))).join('')}</section>`;
+  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max)).join('')}${enumsSide.map(([id, label, choices]) => field(label, `<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id, label]) => check(`${c}-${id}`, label, Boolean(s[id]))).join('')}</section>`;
 }
 
 export function mountCreate(host: HTMLElement, opts: CreateOptions) {
@@ -76,7 +76,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     const n = settings.size;
     host.innerHTML = `<form class="page-wrap" id="create-form">
       <div class="panel"><div class="panel-head">Presets</div><div class="panel-body row">
-        <select name="preset" aria-label="Preset">${options([['','-- Select preset --'],...presets.map((p, i): [number, string] => [i,p.name])],selectedPreset)}</select>
+        <select name="preset" aria-label="Preset">${options([['', '-- Select preset --'], ...presets.map((p, i): [number, string] => [i, p.name])], selectedPreset)}</select>
         <button type="button" class="danger" id="delete-preset"${selectedPreset === '' ? ' disabled' : ''}>Del</button>
         <input name="presetName" maxlength="40" placeholder="Preset name..." aria-label="Preset name" value="${esc(selectedPreset === '' ? '' : presets[Number(selectedPreset)]?.name)}">
         <button type="button" id="save-preset">Save preset</button>
@@ -84,19 +84,19 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       <div class="grid-2">
         <div class="panel"><div class="panel-head">Match &amp; rules</div><div class="panel-body">
           ${field('Opponent', `<input name="opponent" maxlength="24" placeholder="Anyone" value="${esc(opponent)}">`)}
-          ${field('Your color',`<select name="color">${options([['random','Random'],['W','White'],['B','Black']],color)}</select>`)}
-          ${check('spectators','Allow spectators',spectators)}
-          ${check('local','Play both sides here',local)}
+          ${field('Your color', `<select name="color">${options([['random', 'Random'], ['W', 'White'], ['B', 'Black']], color)}</select>`)}
+          ${check('spectators', 'Allow spectators', spectators)}
+          ${check('local', 'Local game', local)}
           ${numberField('Komi', 'komi', settings.komi, -300, 300, 0.5)}
-          ${field('Turn order',`<select name="order">${options([['alternating','Alternating'],['doubled','Doubled'],['thue-morse','Thue-Morse'],['simultak','Simultak'],['kung-fu','Kung-fu']],settings.order)}</select>`)}
-          ${field('Opening',`<select name="opening">${options([['swap','Swap'],['none','No swap'],['double','Double black stack'],['danish','Danish sandwich'],['noedge','No edge'],['pie','Pie rule']],settings.opening)}</select>`)}
-          ${check('torus','Torus (wraparound)',settings.torus)}
+          ${field('Turn order', `<select name="order">${options([['alternating', 'Alternating'], ['doubled', 'Doubled'], ['thue-morse', 'Thue-Morse'], ['simultak', 'Simultak'], ['kung-fu', 'Kung-fu']], settings.order)}</select>`)}
+          ${field('Opening', `<select name="opening">${options([['swap', 'Swap'], ['none', 'No swap'], ['double', 'Double black stack'], ['danish', 'Danish sandwich'], ['noedge', 'No edge'], ['pie', 'Pie rule']], settings.opening)}</select>`)}
+          ${check('torus', 'Torus (wraparound)', settings.torus)}
         </div></div>
         <div class="panel"><div class="panel-head">Board &amp; start position</div><div class="panel-body">
-          ${field('Board size',`<select name="size">${options(sizes.map(s=>[s,`${s}x${s}`]),n)}</select>`)}
+          ${field('Board size', `<select name="size">${options(sizes.map(s => [s, `${s}x${s}`]), n)}</select>`)}
           <div class="hole-row"><div class="hole-side"><span class="label" id="hole-count">Holes (${settings.holes.length})</span><button type="button" class="sm" id="clear-holes">Clear</button></div>
-            <div class="hole-grid" style="--n:${n}">${Array.from({length:n ** 2}, (_,i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({x,y})}" aria-label="Hole ${coord({x,y})}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
-          ${source ? check('source','Start from the selected game position',usingSource) : ''}
+            <div class="hole-grid" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
+          ${source ? check('source', 'Start from the selected game position', usingSource) : ''}
           <div class="field"><label for="field-tps">Start TPS (blank = empty, D = duck)</label><input id="field-tps" name="tps" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
         </div></div>
       </div>
@@ -138,18 +138,18 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         return values as Side;
       };
       const white = readSide('W');
-      settings = {...settings, size:Number(elem('size').value), order:elem('order').value as Settings['order'], opening:elem('opening').value as Settings['opening'], torus:elem('torus').checked, komi:num('komi'), tps:usingSource ? '' : elem('tps').value.trim(), sides:{W:white,B:elem('B-stones') ? readSide('B') : structuredClone(white)}, placementMs:num('placementMs'), movementMs:num('movementMs'), travelMs:num('travelMs')};
+      settings = { ...settings, size: Number(elem('size').value), order: elem('order').value as Settings['order'], opening: elem('opening').value as Settings['opening'], torus: elem('torus').checked, komi: num('komi'), tps: usingSource ? '' : elem('tps').value.trim(), sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) }, placementMs: num('placementMs'), movementMs: num('movementMs'), travelMs: num('travelMs') };
     }
     const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
     bindSteppers(form);
     displayConditional();
-    for (const name of ['order','local',...(source ? ['source'] : [])]) elem(name).onchange = displayConditional;
+    for (const name of ['order', 'local', ...(source ? ['source'] : [])]) elem(name).onchange = displayConditional;
     elem('separate').onchange = () => { capture(); render(); $<HTMLInputElement>('[name=separate]', host).focus(); };
     elem<HTMLSelectElement>('size').onchange = () => {
       const previous = settings.size;
       capture();
       const oldDefault = defaultSettings(previous), newDefault = defaultSettings(settings.size);
-      for (const c of ['W','B'] as const) for (const f of ['stones','caps','carry'] as const) if (settings.sides[c][f] === oldDefault.sides[c][f]) settings.sides[c][f] = newDefault.sides[c][f];
+      for (const c of ['W', 'B'] as const) for (const f of ['stones', 'caps', 'carry'] as const) if (settings.sides[c][f] === oldDefault.sides[c][f]) settings.sides[c][f] = newDefault.sides[c][f];
       settings.holes = settings.holes.filter(k => k.split(',').every(v => Number(v) < settings.size));
       render(); $<HTMLSelectElement>('[name=size]', host).focus();
     };
@@ -159,12 +159,12 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       const k = b.dataset.hole!;
       const on = b.getAttribute('aria-pressed') === 'true';
       b.setAttribute('aria-pressed', String(!on));
-      settings.holes = on ? settings.holes.filter(v=>v!==k) : [...settings.holes,k];
+      settings.holes = on ? settings.holes.filter(v => v !== k) : [...settings.holes, k];
       countHoles();
     });
     $('#clear-holes', form).onclick = () => {
       settings.holes = [];
-      form.querySelectorAll('[data-hole]').forEach(b => b.setAttribute('aria-pressed','false'));
+      form.querySelectorAll('[data-hole]').forEach(b => b.setAttribute('aria-pressed', 'false'));
       countHoles();
     };
     elem<HTMLSelectElement>('preset').onchange = () => {
@@ -189,8 +189,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       const name = elem('presetName').value.trim();
       try {
         if (!name) throw new Error('Enter a name for the preset.');
-        const preset = {name, settings: normalizeSettings(settings)};
-        const existing = presets.findIndex(p=>p.name===name);
+        const preset = { name, settings: normalizeSettings(settings) };
+        const existing = presets.findIndex(p => p.name === name);
         const next = existing >= 0 ? presets.map((p, i) => i === existing ? preset : p) : [...presets, preset];
         await opts.savePresets(next);
         presets.splice(0, presets.length, ...next);
@@ -204,7 +204,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     };
     bindForm(form, async () => {
       capture(); const setup = current();
-      const {id} = await api<{id:string}>('games','POST',{settings:setup.settings, opponent:!local ? opponent || undefined : undefined, color, spectators, local, source:usingSource ? source : undefined});
+      const { id } = await api<{ id: string }>('games', 'POST', { settings: setup.settings, opponent: !local ? opponent || undefined : undefined, color, spectators, local, source: usingSource ? source : undefined });
       opts.onCreated(id, setup);
     });
   }
