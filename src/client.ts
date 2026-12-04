@@ -1,7 +1,7 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
-import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
-import { BOARD_STYLES, THEMES, resolveTheme } from './themes.js';
+import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
+import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
 
@@ -96,7 +96,7 @@ function renderLobby(force = false) {
   const openRows = open.map(g=>`<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? gameLink(g,'Open') : `${gameLink(g,'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g=>`<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,g.mine ? 'Open' : 'Watch',!!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
-    <div class="row-between"><span class="tag">${bootstrap ? `Open: ${open.length} / Live: ${active.length}` : 'Connecting'}</span><a class="button primary" href="/new" data-link>+ New game</a></div>
+    <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
     <div class="grid-2">
       <section class="panel"><h2 class="panel-head">Open games (${open.length})</h2>${open.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Player</th><th>Color</th><th>Variants</th><th></th></tr></thead><tbody>${openRows}</tbody></table></div>` : empty(waiting || 'No open games. Create one to play.')}</section>
       <section class="panel"><h2 class="panel-head">Live games (${active.length})</h2>${active.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Players</th><th>Variants</th><th></th></tr></thead><tbody>${liveRows}</tbody></table></div>` : empty(waiting || 'No active games.')}</section>
@@ -369,7 +369,7 @@ function updateClocks() {
 function renderMeta() {
   const box = $('#room-meta');
   if (!game) {
-    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules on one device. Nothing is saved.</p>`;
+    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules in a local, ephemeral sandbox.</p>`;
     if (box.dataset.content !== content) { box.dataset.content = content; box.innerHTML = content; }
     return;
   }
@@ -386,7 +386,7 @@ function renderMeta() {
     <button type="button" id="room-rules">Rules</button>
     ${g.status==='live' && player ? '<button type="button" class="danger" id="resign">Resign</button>' : ''}`;
   const you = g.role === 'W' || g.role === 'B' ? `You: ${roles[g.role]}` : g.role === 'local' ? 'Local' : 'Spectator';
-  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${g.status==='finished' ? 'Play a different move to start an analysis branch.' : esc(g.local ? 'Both sides are played on this device.' : g.status==='open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`)}</p><div class="row controls">${controls}</div>`;
+  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${g.status==='finished' ? 'Play a move to start an analysis branch.' : esc(g.local ? 'Both colors play on this device.' : g.status==='open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`)}</p><div class="row controls">${controls}</div>`;
   if (box.dataset.content === content) return;
   box.dataset.content = content; box.innerHTML = content;
   box.querySelector<HTMLButtonElement>('#join-room')?.addEventListener('click', async event=>{

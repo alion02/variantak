@@ -166,7 +166,7 @@
 .tak-board.is-rounded .tak-stone.C { border-radius: 50%; }
 .tak-board.is-rounded .tak-stone.is-small { border-radius: 15% / 30%; }
 .tak-board .tak-stone.duck { display: flex; align-items: center; justify-content: center; background: #f2c94c; border-color: #3a2b00; border-radius: 0; transform: rotate(45deg) scale(0.76); }
-.tak-stone.duck::after { content: "D"; transform: rotate(-45deg); color: #1f1600; font-size: 0.24em; font-weight: 700; }
+.tak-stone.duck::after { transform: rotate(-45deg); color: #1f1600; font-size: 0.24em; font-weight: 700; }
 .tak-piece-count { position: absolute; left: 0; right: 0; bottom: 25%; height: 50%; display: flex; align-items: center; justify-content: center; font-size: min(0.16em, 15px); font-weight: 700; }
 
 /* Reserves: one strip per colour, capstones at the far end, flats in a pile. */

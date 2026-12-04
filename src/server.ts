@@ -1,16 +1,16 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { KungFu } from './kungfu.js';
+import { createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
+import type { Action, Color, Pos, Settings, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
   normalizeSettings, opposite, visibleSquares, withOpeningDebt,
 } from './rules.js';
-import type { Action, Color, Pos, Settings, State } from './rules.js';
-import { createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
-import type { KungFu } from './kungfu.js';
 
 const colors = ['W', 'B'] as const;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -59,7 +59,7 @@ function yesNo(value: unknown, fallback: boolean, field: string): boolean {
 function inputPos(value: unknown): Pos {
   const { x, y } = object(value, 'square');
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
-      Math.abs(x) > 100 || Math.abs(y) > 100) return invalid('Invalid square');
+    Math.abs(x) > 100 || Math.abs(y) > 100) return invalid('Invalid square');
   return { x, y };
 }
 function inputAction(value: unknown): Action {
@@ -164,8 +164,10 @@ function publicSquares(state: State, settings: Settings, actor?: Color): Set<str
 }
 function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color): State {
   const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
-  const reserves = { W: { stones: settings.sides.W.stones, caps: settings.sides.W.caps },
-    B: { stones: settings.sides.B.stones, caps: settings.sides.B.caps } };
+  const reserves = {
+    W: { stones: settings.sides.W.stones, caps: settings.sides.W.caps },
+    B: { stones: settings.sides.B.stones, caps: settings.sides.B.caps }
+  };
   for (const stack of Object.values(board)) for (const { color, kind } of stack) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
   if (actor) reserves[actor] = state.reserves[actor];
   // The duck is a public neutral blocker, not a player piece hidden by fog.
@@ -308,8 +310,10 @@ function initialFrom(game: Game, settings: Settings, index: number): State {
   return withOpeningDebt({ board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] }, settings);
 }
 
-const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webp': 'image/webp' };
+const mime: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webp': 'image/webp'
+};
 function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new RequestError('Not found', 404);
   const built = pathname.startsWith('/dist/');
@@ -398,8 +402,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   }
   function accountView(account: Account, token: string) {
     const transfer = Object.entries(data.transfers).find(([, t]) => t.starter === token && t.expires > Date.now());
-    return { name: account.name, prefs: account.prefs, presets: account.presets, setup: account.setup,
-      transfer: transfer ? { code: transfer[0], claimed: !!transfer[1].claimant } : undefined };
+    return {
+      name: account.name, prefs: account.prefs, presets: account.presets, setup: account.setup,
+      transfer: transfer ? { code: transfer[0], claimed: !!transfer[1].claimant } : undefined
+    };
   }
   function summary(game: Game, account?: Account) {
     const players: Partial<Record<Color, string>> = {};
@@ -408,8 +414,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (seat && data.accounts[seat]) players[c] = data.accounts[seat].name;
     }
     const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
-    return { id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
-      mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id };
+    return {
+      id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
+      mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id
+    };
   }
   function view(game: Game, account: Account) {
     const role = gameRole(game, account);
@@ -426,10 +434,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       return { state: maskState(state, game.settings, seen, seat), action: known ? action : undefined, actor: moved, label };
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];
-    return { ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
+    return {
+      ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators };
+      runtime: game.runtime && kungFuView(game.runtime, visible, actor), spectators: game.spectators
+    };
   }
   function gameFor(gameId: string, account: Account): Game {
     const game = /^[A-Za-z0-9_-]{24}$/.test(gameId) && data.games[gameId];
@@ -459,8 +469,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (typeof source.index !== 'number') return invalid('Invalid history position');
       state = initialFrom(game, settings, source.index);
     }
-    const game: Game = { id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
-      settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now };
+    const game: Game = {
+      id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
+      settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now
+    };
     if (local) startGame(game, now);
     return { game, setup: { settings, color: isColor(input.color) ? input.color : 'random', spectators, local } };
   }
@@ -524,8 +536,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       tick(now, false);
       const { account, token } = accountFor(req, res);
       if (method === 'GET' && path === '/api/events') {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
-          'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no', Connection: 'keep-alive'
+        });
         res.write('retry: 1000\n\nevent: update\ndata: {}\n\n');
         listeners.set(res, token);
         const heartbeat = setInterval(() => { if (res.writableLength < 8192) res.write(': ping\n\n'); }, 15000);
@@ -647,7 +661,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const port = Number(process.env.PORT ?? process.env.PASEO_PORT ?? 3000);
-  const host = process.env.HOST || '0.0.0.0';
+  const host = process.env.HOST || '127.0.0.1';
   const server = createApp();
   server.listen(port, host, () => {
     const address = server.address();

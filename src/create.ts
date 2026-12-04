@@ -24,7 +24,7 @@ const field = (label: string, inner: string) => {
 };
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
 const numSide: [keyof Side, string, number, number][] = [['stones','Stones',0,300],['caps','Capstones',0,30],['carry','Carry limit',1,9],['base','Base time (sec, 0 = off)',0,86400],['increment','Increment (sec)',0,3600]];
-const boolSide: [keyof Side, string][] = [['walls','Walls'],['fill','End on full board'],['flatOut','End on empty reserve'],['duck','Duck'],['voidCaps','Capstones may enter void'],['fog','Fog of war']];
+const boolSide: [keyof Side, string][] = [['walls','Walls'],['fill','Board fill'],['flatOut','Flat out'],['duck','Duck'],['voidCaps','Capstones may be voided'],['fog','Fog of war']];
 const enumsSide: [keyof Side, string, [string,string][]][] = [
   ['road','Roads',[['on','Enabled'],['crossroads','Crossroads'],['off','Disabled']]],
   ['snak','Snak spreads',[['off','Off'],['full','Full'],['snake','Snake'],['unique','Unique'],['stutterstep','Stutterstep']]],
@@ -57,11 +57,11 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       </div></div>
       <div class="grid-2">
         <div class="panel"><div class="panel-head">Match &amp; rules</div><div class="panel-body">
-          ${field('Opponent (blank = public)', `<input name="opponent" maxlength="24" placeholder="Public" value="${esc(opponent)}">`)}
+          ${field('Opponent', `<input name="opponent" maxlength="24" placeholder="Anyone" value="${esc(opponent)}">`)}
           ${field('Your color',`<select name="color">${options([['random','Random'],['W','White'],['B','Black']],color)}</select>`)}
           ${check('spectators','Allow spectators',spectators)}
           ${check('local','Play both sides here',local)}
-          ${field('Komi (0.5 step)',`<input name="komi" type="number" step="0.5" min="-300" max="300" value="${settings.komi}">`)}
+          ${field('Komi',`<input name="komi" type="number" step="0.5" min="-300" max="300" value="${settings.komi}">`)}
           ${field('Turn order',`<select name="order">${options([['alternating','Alternating'],['doubled','Doubled'],['thue-morse','Thue-Morse'],['simultak','Simultak'],['kung-fu','Kung-fu']],settings.order)}</select>`)}
           ${field('Opening',`<select name="opening">${options([['swap','Swap'],['none','No swap'],['double','Double black stack'],['danish','Danish sandwich'],['noedge','No edge'],['pie','Pie rule']],settings.opening)}</select>`)}
           ${check('torus','Torus (wraparound)',settings.torus)}

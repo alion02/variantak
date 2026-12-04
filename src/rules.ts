@@ -128,7 +128,7 @@ export function defaultSettings(size = 5): Settings {
   return {
     size, holes: [], komi: 0, opening: 'swap', torus: false,
     sides: { W: { ...side }, B: { ...side } }, order: 'alternating', tps: '',
-    placementMs: 1000, movementMs: 1000, travelMs: 250,
+    placementMs: 8000, movementMs: 12000, travelMs: 1000,
   };
 }
 
