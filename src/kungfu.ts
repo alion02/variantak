@@ -3,7 +3,8 @@ import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
 type Spread = Extract<Action, { type: 'spread' }>;
-type Pending = { actor: Color; action: Play; submitted: number; serial: number };
+/** A queued move; a spread keeps the origin stack it was planned for. */
+type Pending = { actor: Color; action: Play; submitted: number; serial: number; stack?: Piece[] };
 type Flight = { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[];
   serial: number; action: Spread; landed: number };
 
@@ -75,7 +76,16 @@ export function submitKungFu(run: KungFu, state: State, settings: Settings, inpu
   // A player may have one placement premove and one spread premove for each origin.
   run.pending = run.pending.filter(p => p.actor !== actor || p.action.type !== action.type ||
     (p.action.type === 'spread' && action.type === 'spread' && key(p.action.from) !== key(action.from)));
-  run.pending.push({ actor, action, submitted: now, serial: ++run.serial });
+  const stack = action.type === 'spread' ? state.board[key(action.from)] : undefined;
+  run.pending.push({ actor, action, submitted: now, serial: ++run.serial, ...(stack ? { stack } : {}) });
+}
+
+const sameStack = (a: Piece[] = [], b: Piece[] = []) =>
+  a.length === b.length && a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind);
+
+/** A queued spread is withdrawn once its origin stack changes: it was planned for other stones. */
+function dropStale(run: KungFu, state: State): void {
+  run.pending = run.pending.filter(p => p.action.type !== 'spread' || !p.stack || sameStack(p.stack, state.board[key(p.action.from)]));
 }
 
 /** Withdraw a queued move that has not started yet. Returns whether one was found. */
@@ -209,6 +219,7 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
     let changed: KungFuChange | undefined;
     if ('cmd' in item) {
       const cmd = item.cmd;
+      if (!run.pending.includes(cmd)) continue; // Withdrawn by a previous event.
       if (pendingTime(run, cmd) > time) continue; // A previous event reset the square cooldown.
       run.pending.splice(run.pending.indexOf(cmd), 1);
       // Fog normally charges a blind probe. White's higher-priority placement
@@ -223,6 +234,7 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
     if (changed) {
       state = changed.state;
       events.push(changed);
+      dropStale(run, state);
     }
   }
   return events;

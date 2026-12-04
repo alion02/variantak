@@ -191,3 +191,16 @@ test('queued moves are shown only to their owner and can be withdrawn before the
   assert.equal(cancelKungFu(run, s, spread(0, 1), 'W'), true);
   assert.deepEqual(runKungFu(run, state, s, 4000), []);
 });
+
+test('a queued spread is withdrawn when its origin stack changes', () => {
+  const s = settings('x5/x5/x5/x5/1,2,x3 1 1');
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  run.squares['0,0'] = 5000;
+  submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
+  submitKungFu(run, state, s, spread(1, 0), 'B', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  assert.equal(run.pending.length, 1);
+  assert.equal(runKungFu(run, state, s, 4100)[0].state.board['0,0'].length, 2);
+  assert.deepEqual(run.pending, []);
+});
