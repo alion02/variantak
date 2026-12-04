@@ -81,6 +81,13 @@ function inputAction(value: unknown): Action {
   if ((raw.type === 'pie' || raw.type === 'pass') && raw.duck === undefined) return { type: raw.type };
   return invalid('Invalid action');
 }
+/** The New page's choices, remembered per account so every device starts from the latest edit. */
+function inputSetup(value: unknown): Setup {
+  const raw = object(value, 'setup');
+  if (raw.color !== 'random' && !isColor(raw.color)) return invalid('Invalid color');
+  const local = yesNo(raw.local, false, 'local play');
+  return { settings: normalizeSettings(raw.settings), color: raw.color, spectators: !local && yesNo(raw.spectators, true, 'spectators'), local };
+}
 function json(res: ServerResponse, data: unknown, status = 200): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
@@ -446,7 +453,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
     return game;
   }
-  function create(input: Input, account: Account, now: number): { game: Game; setup: Setup } {
+  function create(input: Input, account: Account, now: number): Game {
     const settings = normalizeSettings(input.settings);
     const local = yesNo(input.local, false, 'local play');
     const spectators = !local && yesNo(input.spectators, true, 'spectators');
@@ -474,7 +481,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now
     };
     if (local) startGame(game, now);
-    return { game, setup: { settings, color: isColor(input.color) ? input.color : 'random', spectators, local } };
+    return game;
   }
   function useActor(game: Game, account: Account, input: Input): Color {
     const role = gameRole(game, account);
@@ -569,7 +576,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           if (new Set(presets.map(p => byName(p.name))).size !== presets.length) return invalid('Preset names must be unique');
         }
         const renamed = name !== account.name;
-        Object.assign(account, { name, prefs, presets });
+        const setup = input.setup === undefined ? account.setup : inputSetup(input.setup);
+        Object.assign(account, { name, prefs, presets, setup });
         save(); notify(renamed ? undefined : new Set([account.id]));
         json(res, accountView(account, token));
         return;
@@ -577,10 +585,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const transferPath = /^\/api\/transfer\/(start|claim|confirm)$/.exec(path);
       if (method === 'POST' && transferPath) { json(res, transfer(transferPath[1], input, token, account, req, now)); return; }
       if (method === 'POST' && path === '/api/games') {
-        const { game, setup } = create(input, account, now);
+        const game = create(input, account, now);
         data.games[game.id] = game;
-        // Remembered per account, so the next setup starts from the last one on every device.
-        account.setup = setup;
         save(); notify(gameAudience(game));
         json(res, { id: game.id }, 201);
         return;

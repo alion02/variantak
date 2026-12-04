@@ -164,9 +164,10 @@ test('remembers the last setup per account and marks a player\'s own and invited
   type Setup = { settings: Settings; color: string; spectators: boolean; local: boolean };
   type Lists = { account: { setup?: Setup }; open: { id: string; mine: boolean; invited: boolean }[]; active: { id: string; mine: boolean }[] };
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
-  await a('/api/games', 'POST', { settings: { ...settings(), order: 'kung-fu', opening: 'double' } }, 400);
+  await a('/api/account', 'PATCH', { setup: { settings: { ...settings(), order: 'kung-fu', opening: 'double' }, color: 'W' } }, 400);
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
   const chosen = settings({ size: 6, komi: 2, order: 'kung-fu', opening: 'swap', tps: 'x6/x6/x6/x6/x6/x6 1 1' });
+  await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', spectators: false, local: false } });
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: chosen, opponent: 'Bob', color: 'B', spectators: false }, 201);
   await f.restart();
   const mine = await a<Lists>('/api/bootstrap');
@@ -180,8 +181,10 @@ test('remembers the last setup per account and marks a player\'s own and invited
   assert.deepEqual((await b<Lists>('/api/bootstrap')).active.map(g => [g.id, g.mine]), [[id, true]]);
   assert.deepEqual((await c<Lists>('/api/bootstrap')).active, []);
   assert.deepEqual((await b<View>(`/api/games/${id}`)).state.swap, ['W', 'B']);
-  // The next game replaces the remembered choices.
+  // Creating a game does not touch the remembered setup; the next edit replaces it.
   await a('/api/games', 'POST', { settings: settings(), local: true }, 201);
+  assert.equal((await a<Lists>('/api/bootstrap')).account.setup?.settings.size, 6);
+  await a('/api/account', 'PATCH', { setup: { settings: settings(), color: 'random', spectators: true, local: true } });
   const next = (await a<Lists>('/api/bootstrap')).account.setup;
   assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.spectators], [5, 'random', true, false]);
 });

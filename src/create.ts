@@ -12,6 +12,8 @@ export type CreateOptions = {
   settings?: Settings;
   onCreated: (id: string, setup: Setup) => void;
   savePresets: (presets: Preset[]) => Promise<void>;
+  /** Remember the setup; called after every change. */
+  saveSetup: (setup: Setup) => Promise<void>;
 };
 
 const sizes = [3, 4, 5, 6, 7, 8, 9];
@@ -45,6 +47,7 @@ function bindSteppers(form: HTMLFormElement) {
         if (fallback !== '' && Number.isFinite(Number(fallback))) input.value = fallback;
       }
       sync(input);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     }));
   });
 }
@@ -72,7 +75,20 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
   let selectedPreset = '';
   let separate = JSON.stringify(settings.sides.W) !== JSON.stringify(settings.sides.B);
   let opponent = '', color: Setup['color'] = remembered?.color ?? 'random', spectators = remembered?.spectators ?? true, local = remembered?.local ?? false;
+  // Every change is remembered right away, in order, skipping repeats and incomplete input.
+  let lastSaved: string | undefined;
+  let saveJob: ReturnType<typeof setTimeout> | undefined;
+  let saving: Promise<void> = Promise.resolve();
+  const store = (setup: Setup) => {
+    const text = JSON.stringify(setup);
+    if (text !== lastSaved) {
+      lastSaved = text;
+      saving = saving.then(() => opts.saveSetup(setup)).catch(() => { lastSaved = undefined; });
+    }
+    return saving;
+  };
   function render(error = '') {
+    clearTimeout(saveJob);
     const n = settings.size;
     host.innerHTML = `<form class="page-wrap" id="create-form">
       <div class="panel"><div class="panel-head">Presets</div><div class="panel-body row">
@@ -145,6 +161,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       settings = { ...settings, size: Number(elem('size').value), order: elem('order').value as Settings['order'], opening: elem('opening').value as Settings['opening'], torus: elem('torus').checked, komi: num('komi'), tps: usingSource ? '' : elem('tps').value.trim(), sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) }, placementMs: num('placementMs'), movementMs: num('movementMs'), travelMs: num('travelMs') };
     }
     const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
+    const snapshot = (): Setup | undefined => { try { capture(); return current(); } catch { return undefined; } };
+    function persist() {
+      // A change that re-rendered the form bubbles to the replaced form too; the new form saves.
+      if (!form.isConnected) return;
+      clearTimeout(saveJob);
+      saveJob = setTimeout(() => { const setup = snapshot(); if (setup) void store(setup); }, 300);
+    }
     bindSteppers(form);
     displayConditional();
     for (const name of ['order', 'local', 'W-void', 'B-void', ...(source ? ['source'] : [])]) if (elem(name)) elem(name).onchange = displayConditional;
@@ -165,11 +188,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       b.setAttribute('aria-pressed', String(!on));
       settings.holes = on ? settings.holes.filter(v => v !== k) : [...settings.holes, k];
       countHoles();
+      persist();
     });
     $('#clear-holes', form).onclick = () => {
       settings.holes = [];
       form.querySelectorAll('[data-hole]').forEach(b => b.setAttribute('aria-pressed', 'false'));
       countHoles();
+      persist();
     };
     elem<HTMLSelectElement>('preset').onchange = () => {
       capture(); selectedPreset = elem('preset').value;
@@ -208,9 +233,16 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     };
     bindForm(form, async () => {
       capture(); const setup = current();
+      clearTimeout(saveJob);
+      await store(setup);
       const { id } = await api<{ id: string }>('games', 'POST', { settings: setup.settings, opponent: !local ? opponent || undefined : undefined, color, spectators, local, source: usingSource ? source : undefined });
       opts.onCreated(id, setup);
     });
+    form.addEventListener('input', () => persist());
+    form.addEventListener('change', () => persist());
+    // The first render only records the starting point; it is not a change.
+    if (lastSaved === undefined) { const setup = snapshot(); lastSaved = setup && JSON.stringify(setup); }
+    else persist();
   }
   try { render(); } catch (err) { anError(err); }
 }

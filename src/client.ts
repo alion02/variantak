@@ -189,6 +189,7 @@ function renderCreate() {
     presets: account.presets ?? [], setup: account.setup, source: seed?.source, settings: seed?.settings,
     onCreated: (id, setup) => { if (bootstrap) bootstrap.account.setup = setup; seed = undefined; void fetchBootstrap(); navigate(`/game/${encodeURIComponent(id)}`); },
     savePresets: async presets => { await api('account','PATCH',{presets}); if (bootstrap) bootstrap.account.presets = presets; void fetchBootstrap(); },
+    saveSetup: async setup => { await api('account','PATCH',{setup}); if (bootstrap) bootstrap.account.setup = setup; },
   });
 }
 function setStatus(text: string) {
