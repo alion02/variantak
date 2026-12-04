@@ -19,9 +19,35 @@ const turnless = (order: string) => order === 'simultak' || order === 'kung-fu';
 const options = (choices: [string | number, string][], current?: string | number) => choices.map(([id, label]) => `<option value="${esc(id)}" ${String(id) === String(current) ? 'selected' : ''}>${esc(label)}</option>`).join('');
 const field = (label: string, inner: string) => {
   const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g,'-')}`;
-  const control = inner.replace(/^<(input|select|textarea)\b/, `<$1 id="${id}"`);
+  const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
   return `<div class="field-inline"><label for="${id}">${label}</label>${control}</div>`;
 };
+/** A number input with its own stepper buttons. The native spinners are hidden by the shared stylesheet. */
+const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number) =>
+  field(label, `<span class="number-stepper"><input name="${name}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ''} value="${value}"><button type="button" class="step" data-step="-1" aria-label="Decrease ${esc(label)}" tabindex="-1">&minus;</button><button type="button" class="step" data-step="1" aria-label="Increase ${esc(label)}" tabindex="-1">+</button></span>`);
+function bindSteppers(form: HTMLFormElement) {
+  const sync = (input: HTMLInputElement) => {
+    const value = input.valueAsNumber;
+    const min = input.min === '' ? -Infinity : Number(input.min);
+    const max = input.max === '' ? Infinity : Number(input.max);
+    input.parentElement?.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(button => {
+      button.disabled = Number.isFinite(value) && (Number(button.dataset.step) < 0 ? value <= min : value >= max);
+    });
+  };
+  form.querySelectorAll<HTMLInputElement>('.number-stepper input').forEach(input => {
+    sync(input);
+    input.addEventListener('input', () => sync(input));
+    input.parentElement?.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(button => button.addEventListener('click', () => {
+      const direction = Number(button.dataset.step);
+      try { if (direction > 0) input.stepUp(); else input.stepDown(); }
+      catch {
+        const fallback = direction > 0 ? input.min : input.max;
+        if (fallback !== '' && Number.isFinite(Number(fallback))) input.value = fallback;
+      }
+      sync(input);
+    }));
+  });
+}
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
 const numSide: [keyof Side, string, number, number][] = [['stones','Stones',0,300],['caps','Capstones',0,30],['carry','Carry limit',1,9],['base','Base time (sec, 0 = off)',0,86400],['increment','Increment (sec)',0,3600]];
 const boolSide: [keyof Side, string][] = [['walls','Walls'],['fill','Board fill'],['flatOut','Flat out'],['duck','Duck'],['voidCaps','Capstones may be voided'],['fog','Fog of war']];
@@ -31,7 +57,7 @@ const enumsSide: [keyof Side, string, [string,string][]][] = [
   ['void','Void spreads',[['off','Off'],['return','Return to reserve'],['remove','Remove from game']]],
 ];
 function sideFields(s: Side, c: Color, title: string) {
-  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id,label,min,max]) => field(label, `<input name="${c}-${id}" type="number" min="${min}" max="${max}" value="${s[id]}">`)).join('')}${enumsSide.map(([id,label,choices]) => field(label,`<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id,label]) => check(`${c}-${id}`,label,Boolean(s[id]))).join('')}</section>`;
+  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id,label,min,max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max)).join('')}${enumsSide.map(([id,label,choices]) => field(label,`<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id,label]) => check(`${c}-${id}`,label,Boolean(s[id]))).join('')}</section>`;
 }
 
 export function mountCreate(host: HTMLElement, opts: CreateOptions) {
@@ -61,7 +87,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
           ${field('Your color',`<select name="color">${options([['random','Random'],['W','White'],['B','Black']],color)}</select>`)}
           ${check('spectators','Allow spectators',spectators)}
           ${check('local','Play both sides here',local)}
-          ${field('Komi',`<input name="komi" type="number" step="0.5" min="-300" max="300" value="${settings.komi}">`)}
+          ${numberField('Komi', 'komi', settings.komi, -300, 300, 0.5)}
           ${field('Turn order',`<select name="order">${options([['alternating','Alternating'],['doubled','Doubled'],['thue-morse','Thue-Morse'],['simultak','Simultak'],['kung-fu','Kung-fu']],settings.order)}</select>`)}
           ${field('Opening',`<select name="opening">${options([['swap','Swap'],['none','No swap'],['double','Double black stack'],['danish','Danish sandwich'],['noedge','No edge'],['pie','Pie rule']],settings.opening)}</select>`)}
           ${check('torus','Torus (wraparound)',settings.torus)}
@@ -77,7 +103,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       <div class="panel"><div class="panel-head"><span>Player rules</span><label class="head-check"><input type="checkbox" name="separate"${separate ? ' checked' : ''}>Configure per color</label></div>
         <div class="panel-body ${separate ? 'grid-2' : ''}">${sideFields(settings.sides.W, 'W', separate ? 'White' : 'White &amp; Black')}${separate ? sideFields(settings.sides.B, 'B', 'Black') : ''}</div></div>
       <div class="panel" id="kung-fields"><div class="panel-head">Kung-fu timing</div><div class="panel-body">
-        ${field('Placement cooldown (ms)',`<input name="placementMs" type="number" min="0" max="60000" value="${settings.placementMs}">`)}${field('Square cooldown (ms)',`<input name="movementMs" type="number" min="0" max="60000" value="${settings.movementMs}">`)}${field('Travel per square (ms)',`<input name="travelMs" type="number" min="20" max="10000" value="${settings.travelMs}">`)}
+        ${numberField('Placement cooldown (ms)', 'placementMs', settings.placementMs, 0, 60000)}${numberField('Square cooldown (ms)', 'movementMs', settings.movementMs, 0, 60000)}${numberField('Travel per square (ms)', 'travelMs', settings.travelMs, 20, 10000)}
       </div></div>
       <div class="row-between form-bottom"><div class="form-error" role="alert">${esc(error)}</div><div class="row"><button type="button" id="reset-setup">Reset defaults</button><button type="submit" class="primary" id="create-verb">Create game</button></div></div>
     </form>`;
@@ -115,6 +141,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       settings = {...settings, size:Number(elem('size').value), order:elem('order').value as Settings['order'], opening:elem('opening').value as Settings['opening'], torus:elem('torus').checked, komi:num('komi'), tps:usingSource ? '' : elem('tps').value.trim(), sides:{W:white,B:elem('B-stones') ? readSide('B') : structuredClone(white)}, placementMs:num('placementMs'), movementMs:num('movementMs'), travelMs:num('travelMs')};
     }
     const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
+    bindSteppers(form);
     displayConditional();
     for (const name of ['order','local',...(source ? ['source'] : [])]) elem(name).onchange = displayConditional;
     elem('separate').onchange = () => { capture(); render(); $<HTMLInputElement>('[name=separate]', host).focus(); };
