@@ -3,7 +3,7 @@ import { mountCreate, type GameSource, type Preset, type Setup } from './create.
 import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
-import { $, anError, api, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
+import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
 
 type Prefs = BoardPrefs;
 type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
@@ -93,7 +93,7 @@ function renderLobby(force = false) {
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
   const waiting = bootstrap ? '' : 'Loading...';
-  const openRows = open.map(g=>`<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? gameLink(g,'Open') : `${gameLink(g,'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const openRows = open.map(g=>`<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g,'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g,'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g=>`<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,g.mine ? 'Open' : 'Watch',!!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
     <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
@@ -106,6 +106,17 @@ function renderLobby(force = false) {
     try { const id = b.dataset.join!; await api(`games/${encodeURIComponent(id)}/join`,'POST',{}); void fetchBootstrap(); navigate(`/game/${encodeURIComponent(id)}`); }
     catch (err) { anError(err); b.disabled = false; }
   });
+  main.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await removeRoom(b.dataset.remove!); }
+    catch (err) { anError(err); b.disabled = false; }
+  });
+}
+async function removeRoom(id: string) {
+  await api(`games/${encodeURIComponent(id)}`,'DELETE');
+  if (bootstrap) bootstrap.open = bootstrap.open.filter(g => g.id !== id);
+  if (page === 'lobby') renderLobby(); else navigate('/');
+  updateHeader(); void fetchBootstrap();
 }
 function renderHistory(force = false) {
   const games = bootstrap?.finished ?? [];
@@ -380,7 +391,7 @@ function renderMeta() {
   const freeOrder = ['simultak','kung-fu'].includes(g.settings.order);
   const switchRole = g.status==='finished' && freeOrder ? actor() : g.status==='live' && g.role==='local' && g.settings.order==='kung-fu' ? localKungColor : undefined;
   const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
-    ${g.status==='open' && player ? '<button type="button" id="share-room">Copy invitation</button>' : ''}
+    ${g.status==='open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
     ${g.status==='live' && g.settings.opening==='pie' && g.state.ply===1 && interactive() && actor()==='B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole==='W' ? 'Black' : 'White'}</button>`:''}
     ${g.status==='finished' && !timeline.selected ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
@@ -395,6 +406,10 @@ function renderMeta() {
     try { await api(`games/${encodeURIComponent(g.id)}/join`,'POST',{}); await fetchGame(true); void fetchBootstrap(); } catch (err) { anError(err); button.disabled = false; }
   });
   box.querySelector('#share-room')?.addEventListener('click',()=>void copyLocation());
+  box.querySelector('#remove-room')?.addEventListener('click', async event=>{
+    const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
+    try { await removeRoom(g.id); } catch (err) { anError(err); button.disabled = false; }
+  });
   box.querySelector('#switch-local')?.addEventListener('click',()=>{
     const next = switchRole==='W' ? 'B' : 'W';
     if (g.status==='finished') analysisColor = next; else localKungColor = next;
@@ -506,6 +521,10 @@ async function fetchGame(report = false) {
     updateHeader(); void adjustWake();
   } catch (err) {
     if (page!=='game'||id!==gameId||request!==requested) return;
+    if (game && err instanceof ApiError && err.status === 404) {
+      // The room was removed while it was shown.
+      board?.destroy(); board = undefined; game = undefined;
+    }
     if (!game) {
       main.innerHTML = `<div class="page-wrap"><section class="panel"><h2 class="panel-head">Room unavailable</h2><div class="panel-body" role="alert"><p>${esc(err instanceof Error ? err.message : err)}. This room may be private or no longer exist.</p><a class="button" href="/" data-link>Back to lobby</a></div></section></div>`;
     } else if (report) anError(err);

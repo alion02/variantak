@@ -25,10 +25,13 @@ export function notify(text: string, error = false) {
   toast.classList.toggle('error', error);
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 export async function api<T = unknown>(path: string, method = 'GET', value?: unknown): Promise<T> {
   const response = await fetch(`/api/${path}`, { method, headers: value === undefined ? {} : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value), cache: 'no-store' });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new ApiError(payload.error || `Request failed (${response.status})`, response.status);
   return payload as T;
 }
 export const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);

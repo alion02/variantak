@@ -188,3 +188,16 @@ test('remembers the last setup per account and marks a player\'s own and invited
   const next = (await a<Lists>('/api/bootstrap')).account.setup;
   assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.spectators], [5, 'random', true, false]);
 });
+
+test('a creator can remove an open room, but not a started one', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
+  await b(`/api/games/${id}`, 'DELETE', undefined, 403);
+  await a(`/api/games/${id}`, 'DELETE');
+  await a(`/api/games/${id}`, 'GET', undefined, 404);
+  assert.deepEqual((await b<Bootstrap>('/api/bootstrap')).open, []);
+  const live = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
+  await b(`/api/games/${live.id}/join`, 'POST', {});
+  await a(`/api/games/${live.id}`, 'DELETE', undefined, 409);
+});

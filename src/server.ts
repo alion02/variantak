@@ -596,6 +596,16 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         const game = gameFor(gamePath[1], account);
         const actionPath = gamePath[2];
         if (method === 'GET' && !actionPath) { json(res, view(game, account)); return; }
+        if (method === 'DELETE' && !actionPath) {
+          // An open room can be withdrawn by its creator until somebody joins.
+          if (gameRole(game, account) === 'spectator') throw new RequestError('Only the creator can remove this room', 403);
+          if (game.status !== 'open') throw new RequestError('Only open rooms can be removed', 409);
+          const audience = gameAudience(game);
+          delete data.games[game.id];
+          save(); notify(audience);
+          json(res, { ok: true });
+          return;
+        }
         if (method === 'POST' && actionPath) {
           if (actionPath === 'join') {
             if (gameRole(game, account) !== 'spectator') { json(res, { id: game.id }); return; }
