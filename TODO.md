@@ -2,7 +2,6 @@
 
 - add placing pieces on top of your own squares variant
 - logic is wrong for fog of war collisions with swap perhaps?
-- fog of war end investigate: show full board and announce roads? - todo check
 - possibly drawing in fog of war
 - fog of war shouldn't show the move on the sidebar when your opponent fails due to placement on your piece (it should still be hidden)
 - fog of war timeline is broken while playing, doesn't show previous fogs

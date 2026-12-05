@@ -51,7 +51,7 @@ async function fixture(t: TestContext) {
 type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
 type View = { role: string; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
-  running: Color[]; banned?: Action[]; history: { action?: Action; actor?: Color; label?: string }[] };
+  running: Color[]; banned?: Action[]; visible?: string[]; history: { action?: Action; actor?: Color; label?: string; state: State; visible?: string[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
 test('private challenge, account confirmation, persistence, and archive position', async t => {
@@ -159,6 +159,35 @@ test('fog strips the start TPS, hidden stack, history move, and spectator state'
   await a(`${game}/resign`, 'POST', {});
   assert.equal((await observer<View>(game)).settings.tps, s.tps);
   assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
+});
+
+test('fog reveals the full board, history, and road result when a game ends by road', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ size: 3 });
+  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.road = s.sides.B.road = 'on';
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(2, 2) });
+  await a(`${game}/action`, 'POST', { action: flat(1, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(2, 1) });
+  // Before the winning road, Black does not see White's stones on rank 1.
+  const mid = await b<View>(game);
+  assert.equal(mid.state.board['0,0'], undefined);
+  assert.ok(Array.isArray(mid.visible));
+  // White completes a road across rank 1.
+  await a(`${game}/action`, 'POST', { action: flat(2, 0) });
+  for (const viewer of [a, b, observer]) {
+    const end = await viewer<View>(game);
+    assert.equal(end.status, 'finished');
+    assert.deepEqual(end.state.result, { winner: 'W', reason: 'road' });
+    assert.equal(end.visible, undefined);
+    assert.deepEqual(Object.keys(end.state.board).sort(), ['0,0', '1,0', '2,0', '2,1', '2,2']);
+    assert.equal(end.history.slice(1).every(entry => entry.action !== undefined), true);
+  }
 });
 
 test('fog hides the duck from players who neither see it nor moved it', async t => {

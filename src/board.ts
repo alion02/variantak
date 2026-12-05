@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, swapPending, visibleSquares,
+  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -171,8 +171,7 @@ export class Board {
     this.runtimeKey = runtimeKey;
     if (layoutChanged || stateChanged) {
       this.holes = new Set(options.settings.holes);
-      const visible = options.visible ?? (options.settings.sides[actor].fog && options.actor ? [...visibleSquares(options.state, options.settings, actor)] : undefined);
-      this.allowedVisibility = visible && new Set(visible);
+      this.allowedVisibility = options.visible ? new Set(options.visible) : undefined;
       if (this.draft && this.isFog(this.draft.from)) this.draft = undefined;
       if ((this.kind !== 'F' || this.pickedReserve) && !this.canPlaceKind(this.kind)) {
         this.kind = 'F';
@@ -476,7 +475,7 @@ export class Board {
 
   private preview(action: Action, skipDuck: boolean): { state?: State; error?: string } {
     try {
-      return { state: applyAction(this.options!.state, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck }) };
+      return { state: applyAction(this.options!.state, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility }) };
     } catch (error) {
       return { error: error instanceof Error ? error.message : 'Illegal move.' };
     }
@@ -828,20 +827,26 @@ export class Board {
       out.set(key(p), { color, n: link(screen.n), e: link(screen.e), s: link(screen.s), w: link(screen.w), win: false });
     }
     if (result?.reason === 'road' && result.winner && !torus) {
-      const seen = new Set<string>();
-      for (const [start, info] of out) {
-        if (seen.has(start) || info.color !== result.winner) continue;
-        const group = [position(start)];
-        seen.add(start);
-        for (const p of group) for (const vector of DIRS) {
-          const q = plus(p, vector), id = key(q);
-          if (!seen.has(id) && out.get(id)?.color === result.winner) { seen.add(id); group.push(q); }
+      const mark = (color: Color) => {
+        let found = false;
+        const seen = new Set<string>();
+        for (const [start, info] of out) {
+          if (seen.has(start) || info.color !== color) continue;
+          const group = [position(start)];
+          seen.add(start);
+          for (const p of group) for (const vector of DIRS) {
+            const q = plus(p, vector), id = key(q);
+            if (!seen.has(id) && out.get(id)?.color === color) { seen.add(id); group.push(q); }
+          }
+          const touches = (edge: (p: Pos) => boolean) => group.some(edge);
+          if (touches(p => p.x === 0) && touches(p => p.x === size - 1) || touches(p => p.y === 0) && touches(p => p.y === size - 1)) {
+            found = true;
+            for (const p of group) out.get(key(p))!.win = true;
+          }
         }
-        const touches = (edge: (p: Pos) => boolean) => group.some(edge);
-        if (touches(p => p.x === 0) && touches(p => p.x === size - 1) || touches(p => p.y === 0) && touches(p => p.y === size - 1)) {
-          for (const p of group) out.get(key(p))!.win = true;
-        }
-      }
+        return found;
+      };
+      if (!mark(result.winner) && this.settings.sides[result.winner].road === 'crossroads') mark(opposite(result.winner));
     }
     return out;
   }

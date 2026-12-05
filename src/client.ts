@@ -447,7 +447,7 @@ async function submit(action: Action) {
   const settings = boardSettings();
   if (page==='sandbox' || game?.status==='finished') {
     try {
-      const state = applyAction(timeline.current.state, settings, action, c, {ignoreTurn:true});
+      const state = applyAction(timeline.current.state, settings, action, c, {ignoreTurn:true, strictFog:true});
       timeline.append({state,action,actor:c},notation(action,settings),page==='sandbox'); statusText=''; renderTable();
     } catch (err) { anError(err); }
     return;
@@ -552,7 +552,9 @@ async function fetchGame(report = false) {
     else history[history.length - 1] = {...history.at(-1)!,state:next.state};
     if (!previous || !board) { timeline = new Timeline(history); shell(); }
     else {
-      if (previous.role === 'spectator' && next.role !== previous.role) timeline.index = -1;
+      if ((previous.role === 'spectator' && next.role !== previous.role) || (previous.status !== 'finished' && next.status === 'finished')) {
+        timeline.selected = 0; timeline.index = -1;
+      }
       timeline.main = history; renderTable();
     }
     updateHeader(); void adjustWake();
