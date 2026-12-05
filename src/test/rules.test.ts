@@ -13,9 +13,10 @@ const spread = (from: Pos, ...drops: [number, number, number][]): Action => ({
   type: 'spread', from, drops: drops.map(([x, y, count]) => ({ at: p(x, y), count })),
 });
 const open = { opening: 'none' };
-const active = (settings: Settings, board: State['board'], turn: Color = 'W'): State => ({
-  ...initialState(settings), board, ply: 4, turn,
-});
+const active = (settings: Settings, board: State['board'], turn: Color = 'W'): State => {
+  const { swap: _, ...start } = initialState(settings);
+  return { ...start, board, ply: 4, turn };
+};
 
 function playOpening(opening: Settings['opening']): { s: Settings; before: State; after: State } {
   const s = normalizeSettings({ opening });
@@ -363,4 +364,29 @@ test('turnless orders keep the swap opening and reject the other openings', () =
   assert.deepEqual([second.reserves.W.stones, second.reserves.B.stones], [start.reserves.W.stones - 1, start.reserves.B.stones - 1]);
   assert.equal(swapPending(second, s, 'W') || swapPending(second, s, 'B'), false);
   assert.deepEqual(applyAction(second, s, place(2, 0, 'S'), 'W').board['2,0'], [piece('W', 'S')]);
+});
+
+test('failed fog probes during swap or Danish openings do not clear the opening obligation', () => {
+  const s = normalizeSettings({ opening: 'swap', sides: { W: { fog: true, duck: true }, B: { fog: true, duck: true } } });
+  const afterWhite = applyAction(initialState(s), s, { ...place(0, 0), duck: p(2, 2) });
+  assert.deepEqual(afterWhite.swap, ['B']);
+  // Black blindly probes the hidden duck on c3: turn is forfeited, but Black still owes White's flat.
+  const failed = applyAction(afterWhite, s, { ...place(2, 2), duck: p(3, 3) });
+  assert.equal(failed.turn, 'W');
+  assert.deepEqual(failed.swap, ['B']);
+  assert.equal(swapPending(failed, s, 'B'), true);
+  assert.equal(swapPending(failed, s, 'W'), false);
+  const afterWhite2 = applyAction(failed, s, { ...place(1, 1, 'S'), duck: p(3, 3) });
+  assert.throws(() => applyAction(afterWhite2, s, { ...place(4, 4, 'S'), duck: p(4, 3) }), /opening/i);
+  const settled = applyAction(afterWhite2, s, { ...place(4, 4), duck: p(4, 3) });
+  assert.deepEqual(settled.board['4,4'], [piece('W')]);
+  assert.equal(settled.swap, undefined);
+
+  const danish = normalizeSettings({ opening: 'danish', tps: 'x5/x5/x2,D,x2/x5/x5 1 1', sides: { W: { fog: true } } });
+  const danishMiss = applyAction(initialState(danish), danish, place(2, 2));
+  assert.deepEqual(danishMiss.swap, ['W']);
+  const afterB = applyAction(danishMiss, danish, place(4, 4));
+  const placed = applyAction(afterB, danish, place(0, 0));
+  assert.deepEqual(placed.board['0,0'], [piece('B'), piece('W')]);
+  assert.equal(placed.swap, undefined);
 });

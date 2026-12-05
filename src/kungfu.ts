@@ -1,4 +1,4 @@
-import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, settleSwap, visibleSquares } from './rules.js';
+import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, visibleSquares } from './rules.js';
 import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
@@ -152,7 +152,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
       // Validate public information first, even on an unsuccessful blind probe.
       const apparent = applyAction({ ...state, board, duck }, s, action, actor, options);
       try { next = applyAction(state, s, action, actor, options); }
-      catch { next = { ...settleSwap(state, actor), ply: apparent.ply, last: [] }; }
+      catch { next = { ...state, ply: apparent.ply, last: [] }; }
     } else next = applyAction(state, s, action, actor, options);
     const hit = key(action.at);
     if (next.board !== state.board) {
@@ -224,11 +224,13 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
       run.pending.splice(run.pending.indexOf(cmd), 1);
       // Fog normally charges a blind probe. White's higher-priority placement
       // at this same timestamp is an exception: Black never earns a cooldown.
-      if (cmd.actor === 'B' && cmd.action.type === 'place' && whitePlaced.has(key(cmd.action.at))) continue;
+      if (cmd.actor === 'B' && cmd.action.type === 'place' &&
+          (whitePlaced.has(key(cmd.action.at)) || (cmd.action.duck && whitePlaced.has(key(cmd.action.duck))))) continue;
       try { changed = takeoff(run, state, settings, cmd, time); }
       catch { /* An expired premove must not hold the queue or charge a cooldown. */ }
       if (cmd.actor === 'W' && cmd.action.type === 'place' && changed && changed.state.board !== state.board) {
         whitePlaced.add(key(cmd.action.at));
+        if (changed.state.duck && changed.state.duck !== state.duck) whitePlaced.add(key(changed.state.duck));
       }
     } else changed = arrive(run, state, settings, item.flight, time);
     if (changed) {

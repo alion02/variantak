@@ -204,3 +204,51 @@ test('a queued spread is withdrawn when its origin stack changes', () => {
   assert.equal(runKungFu(run, state, s, 4100)[0].state.board['0,0'].length, 2);
   assert.deepEqual(run.pending, []);
 });
+
+test('fog blind probes in kung-fu do not dodge the swap opening', () => {
+  const s = settings();
+  s.opening = 'swap';
+  s.sides.W.fog = s.sides.B.fog = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, flatAt(0), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  assert.deepEqual(state.swap, ['B']);
+  // White plays a second piece in Black's fog before Black fulfills swap.
+  submitKungFu(run, state, s, flatAt(2, 'F', 2), 'W', 4350);
+  state = runKungFu(run, state, s, 4350)[0].state;
+  assert.deepEqual(state.board['2,2'], [{ color: 'W', kind: 'F' }]);
+  // Black blindly probes White's stone on c3: pays cooldown, but still owes White's flat.
+  submitKungFu(run, state, s, flatAt(2, 'F', 2), 'B', 4400);
+  state = runKungFu(run, state, s, 4400)[0].state;
+  assert.equal(run.placements.B, 4750);
+  assert.deepEqual(state.swap, ['B']);
+  assert.throws(() => submitKungFu(run, state, s, flatAt(4, 'S'), 'B', 4750), /flat/);
+  assert.throws(() => submitKungFu(run, state, s, spread(0, 1), 'B', 4750), /placement/);
+  submitKungFu(run, state, s, flatAt(4), 'B', 4750);
+  state = runKungFu(run, state, s, 4750)[0].state;
+  assert.deepEqual(state.board['4,0'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(state.swap, undefined);
+
+  // Also check hidden duck target failures during swap in kung-fu.
+  const duckS = settings();
+  duckS.opening = 'swap';
+  for (const side of Object.values(duckS.sides)) side.fog = side.duck = true;
+  const duckRun = createKungFu(1000);
+  let duckState = initialState(duckS);
+  submitKungFu(duckRun, duckState, duckS, { ...flatAt(0), duck: { x: 2, y: 2 } }, 'W', 4000);
+  duckState = runKungFu(duckRun, duckState, duckS, 4000)[0].state;
+  // Blind probe onto hidden duck, then blind duck target onto hidden duck.
+  submitKungFu(duckRun, duckState, duckS, { ...flatAt(2, 'F', 2), duck: { x: 3, y: 3 } }, 'B', 4100);
+  duckState = runKungFu(duckRun, duckState, duckS, 4100)[0].state;
+  assert.deepEqual(duckState.swap, ['B']);
+  assert.equal(duckRun.placements.B, 4450);
+  submitKungFu(duckRun, duckState, duckS, { ...flatAt(4), duck: { x: 2, y: 2 } }, 'B', 4450);
+  duckState = runKungFu(duckRun, duckState, duckS, 4450)[0].state;
+  assert.deepEqual(duckState.swap, ['B']);
+  assert.equal(duckRun.placements.B, 4800);
+  submitKungFu(duckRun, duckState, duckS, { ...flatAt(4), duck: { x: 3, y: 3 } }, 'B', 4800);
+  duckState = runKungFu(duckRun, duckState, duckS, 4800)[0].state;
+  assert.equal(duckState.swap, undefined);
+  assert.deepEqual(duckState.board['4,0'], [{ color: 'W', kind: 'F' }]);
+});

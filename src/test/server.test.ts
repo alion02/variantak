@@ -284,6 +284,30 @@ test('fog rejects spreading into fogged squares instead of forfeiting the turn',
   assert.equal((await a<View>(game)).state.turn, 'B');
 });
 
+test('simultak fog blind probes do not dodge the swap opening', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ order: 'simultak', opening: 'swap', tps: 'x5/x5/x2,1,x2/x5/x5 1 1' });
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  // Round 1: White succeeds on a1 (places Black flat); Black blindly probes White's hidden stone on c3.
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(2, 2) });
+  // Round 2: White has settled swap and may place a wall; Black still owes White's opening flat.
+  const blackView = await b<View>(game);
+  assert.deepEqual(blackView.state.swap, ['B']);
+  await b(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 4, y: 4 }, kind: 'S' } }, 400);
+  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] } }, 400);
+  await a(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 1, y: 1 }, kind: 'S' } });
+  await b(`${game}/action`, 'POST', { action: flat(4, 4) });
+  const after = await a<View>(game);
+  assert.equal(after.state.swap, undefined);
+  assert.deepEqual(after.state.board['4,4'], [{ color: 'W', kind: 'F' }]);
+  assert.deepEqual(after.state.board['1,1'], [{ color: 'W', kind: 'S' }]);
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();

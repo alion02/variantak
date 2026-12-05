@@ -1,7 +1,6 @@
 # Draft
 
 - add placing pieces on top of your own squares variant
-- logic is wrong for fog of war collisions with swap perhaps?
 - possibly drawing in fog of war
 - timeline is broken sometimes each move is multiple
 - add option: board holes are connectors (per color)

@@ -246,7 +246,9 @@ function resolveRound(game: Game): void {
   }
   const last = [...white.last, ...blackState.last];
   const moved = white.duck !== snapshot.duck ? white : blackState;
-  game.state = { ...snapshot, board, reserves, duck: moved.duck, duckBy: moved.duckBy, last, ply: snapshot.ply + 2 };
+  const swap = snapshot.swap?.filter(c => (c === 'W' ? white : blackState).swap?.includes(c));
+  const { swap: _, ...base } = snapshot;
+  game.state = { ...base, ...(swap?.length ? { swap } : {}), board, reserves, duck: moved.duck, duckBy: moved.duckBy, last, ply: snapshot.ply + 2 };
   const firstActor = W.type === 'pass' ? 'B' : 'W';
   const secondActor = opposite(firstActor);
   game.state = finish(finish(game.state, game.settings, firstActor), game.settings, secondActor);

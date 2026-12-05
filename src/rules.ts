@@ -48,7 +48,7 @@ export type State = {
   duckBy?: Color;
   result?: { winner: Color | null; reason: string };
   last: Pos[];
-  /** Kung-fu only: players who still owe their swapped opening placement. */
+  /** Players who still owe their opening placement. */
   swap?: Color[];
 };
 export type ApplyOptions = {
@@ -284,11 +284,15 @@ export function initialState(settings: Settings): State {
   return withOpeningDebt(settings.tps.trim() ? parseTPS(settings.tps, settings) : emptyState(settings), settings);
 }
 
-/** Kung-fu has no turns, so each player's swapped first placement is tracked by name. */
+/** Opening placements are tracked per player so failed fog probes cannot skip them. */
 export function withOpeningDebt(state: State, settings: Settings): State {
   const { swap: _, ...rest } = state;
-  if (settings.order !== 'kung-fu' || settings.opening !== 'swap' || state.ply > 1) return rest;
-  return { ...rest, swap: state.ply ? ['B'] : ['W', 'B'] };
+  if (state.ply > 1) return rest;
+  if (settings.opening === 'danish') return state.ply === 0 ? { ...rest, swap: ['W'] } : rest;
+  if (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge') {
+    return { ...rest, swap: state.ply ? ['B'] : ['W', 'B'] };
+  }
+  return rest;
 }
 
 export function settleSwap(state: State, actor: Color): State {
@@ -302,8 +306,14 @@ export function settleSwap(state: State, actor: Color): State {
 export function swapPending(state: State, settings: Settings, actor: Color): boolean {
   const { opening, order } = settings;
   if (opening !== 'swap' && opening !== 'double' && opening !== 'noedge') return false;
-  // Without stones to hand over, a real-time player simply starts with their own.
-  if (order === 'kung-fu') return !!state.swap?.includes(actor) && state.reserves[opposite(actor)].stones > 0;
+  if (state.swap !== undefined) {
+    if (!state.swap.includes(actor)) return false;
+    // Without stones to hand over (e.g. opponent spent theirs in kung-fu or after a failed probe), start with your own.
+    const need = opening === 'double' && actor === 'W' ? 2 : 1;
+    if ((order === 'kung-fu' || !state.swap.includes(opposite(actor))) && state.reserves[opposite(actor)].stones < need) return false;
+    return true;
+  }
+  if (order === 'kung-fu') return false;
   if (order === 'simultak') return state.ply === 0 || (state.ply === 1 && actor === 'B');
   return state.ply < 2;
 }
@@ -327,7 +337,8 @@ function nextTurn(state: State, settings: Settings, actor: Color, options: Apply
 }
 
 function sandwich(state: State, settings: Settings, actor: Color): boolean {
-  return state.ply === 0 && actor === 'W' && settings.opening === 'danish';
+  if (settings.opening !== 'danish' || actor !== 'W') return false;
+  return state.swap !== undefined ? state.swap.includes('W') : state.ply === 0;
 }
 
 /** Whether this player's next action has to be the placement of a flat. */
@@ -367,14 +378,15 @@ function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kin
   if (kind !== 'F' && kind !== 'S' && kind !== 'C') throw new Error('Invalid piece kind');
   if (forcedPlacement(state, settings, actor) && kind !== 'F') throw new Error('The opening requires a flat');
   if (kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
-  if (state.ply === 0 && settings.opening === 'noedge' &&
+  const whiteOpening = actor === 'W' && swapPending(state, settings, 'W');
+  if (whiteOpening && settings.opening === 'noedge' &&
       (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)) {
     throw new Error('Opening placement cannot be on an edge');
   }
   const color = swapPending(state, settings, actor) ? opposite(actor) : actor;
   const piece = { color, kind };
   const pieces: Piece[] = sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
-    : state.ply === 0 && settings.opening === 'double' ? [piece, piece] : [piece];
+    : whiteOpening && settings.opening === 'double' ? [piece, piece] : [piece];
   const stock = copyReserves(state.reserves);
   for (const placed of pieces) {
     if (--stock[placed.color][placed.kind === 'C' ? 'caps' : 'stones'] < 0) throw new Error('Not enough pieces in reserve');
@@ -497,7 +509,7 @@ export function applyAction(
   }
   if (!action || typeof action !== 'object') throw new Error('Invalid action');
   const turn = nextTurn(state, settings, actor, options);
-  const next: State = { ...(action.type === 'place' ? settleSwap(state, actor) : state), ply: state.ply + 1, turn, last: [] };
+  let next: State = { ...state, ply: state.ply + 1, turn, last: [] };
   if (action.type === 'pie') {
     if (!canPie(state, settings, actor) || action.duck !== undefined) throw new Error('Cannot invoke pie now');
     // The caller swaps seats. Consuming the offer does not consume Black's board move.
@@ -519,6 +531,7 @@ export function applyAction(
       }
       throw new Error('Square is occupied');
     }
+    next = settleSwap(next, actor);
     next.board = { ...state.board, [k]: pieces };
     next.reserves = copyReserves(state.reserves);
     for (const piece of pieces) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']--;

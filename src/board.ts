@@ -264,8 +264,8 @@ export class Board {
     const reserve = this.options.state.reserves[this.reserveColor];
     if (kind === 'S' && !this.side.walls) return false;
     if (kind === 'C') return reserve.caps > 0;
-    if (this.settings.opening === 'double' && this.options.state.ply === 0) return reserve.stones >= 2;
-    if (this.settings.opening === 'danish' && this.options.state.ply === 0 && this.options.state.reserves[opposite(this.actor)].stones === 0) return false;
+    if (this.settings.opening === 'double' && this.actor === 'W' && this.openingSwap) return reserve.stones >= 2;
+    if (this.settings.opening === 'danish' && this.actor === 'W' && this.forcedFlat && this.options.state.reserves[opposite(this.actor)].stones === 0) return false;
     return reserve.stones > 0;
   }
 
@@ -286,7 +286,7 @@ export class Board {
   private canPlaceAt(p: Pos): boolean {
     if (this.isVoid(p) || this.boardStack(p).length || sameOptional(this.duck, p)) return false;
     const n = this.settings.size - 1;
-    return !(this.settings.opening === 'noedge' && !this.settings.torus && this.options!.state.ply === 0 && (p.x === 0 || p.y === 0 || p.x === n || p.y === n));
+    return !(this.settings.opening === 'noedge' && !this.settings.torus && this.actor === 'W' && this.openingSwap && (p.x === 0 || p.y === 0 || p.x === n || p.y === n));
   }
 
   private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
