@@ -448,7 +448,11 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       // Where an unseen duck went stays hidden even when the rest of the move was seen.
       const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings)[0];
       const shown = action && moved !== seat && duck && !seen.has(duck) ? { ...action, duck: undefined } : action;
-      const known = shown && (moved === seat || impacted(shown, game.settings).every(k => seen.has(k) || before.has(k)));
+      const primary = shown?.type === 'place' ? impacted({ ...shown, duck: undefined }, game.settings)[0]
+        : shown?.type === 'spread' ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings)[0] : undefined;
+      // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
+      const applied = !primary || state.last.some(p => key(p) === primary);
+      const known = shown && (moved === seat || (applied && impacted(shown, game.settings).every(k => seen.has(k) || before.has(k))));
       return { state: maskState(state, game.settings, seen, seat), action: known ? shown : undefined, actor: moved, label };
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];

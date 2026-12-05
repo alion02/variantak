@@ -190,6 +190,46 @@ test('fog reveals the full board, history, and road result when a game ends by r
   }
 });
 
+test('fog hides failed opponent blind probes onto your piece or duck in history', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings();
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  // Black blindly places a wall onto White's stone on a1: forfeit turn.
+  const failedProbe: Action = { type: 'place', at: { x: 0, y: 0 }, kind: 'S' };
+  await b(`${game}/action`, 'POST', { action: failedProbe });
+  // White and spectators must not see Black's failed probe on the sidebar.
+  assert.equal((await a<View>(game)).history.at(-1)?.action, undefined);
+  assert.equal((await observer<View>(game)).history.at(-1)?.action, undefined);
+  // Black still sees their own attempted move.
+  assert.deepEqual((await b<View>(game)).history.at(-1)?.action, failedProbe);
+  // Also check simultak: Black fails onto White's piece while White places elsewhere.
+  const sim = settings({ order: 'simultak', tps: 'x5/x5/x5/x5/1,x4 1 2' });
+  sim.sides.W.fog = sim.sides.B.fog = true;
+  const { id: simId } = await a<{ id: string }>('/api/games', 'POST', { settings: sim, color: 'W' }, 201);
+  const simGame = `/api/games/${simId}`;
+  await b(`${simGame}/join`, 'POST', {});
+  await a(`${simGame}/action`, 'POST', { action: flat(4, 4) });
+  await b(`${simGame}/action`, 'POST', { action: failedProbe });
+  const simWhite = await a<View>(simGame);
+  assert.deepEqual(simWhite.history.at(-2)?.action, flat(4, 4));
+  assert.equal(simWhite.history.at(-1)?.action, undefined);
+  assert.deepEqual((await b<View>(simGame)).history.at(-1)?.action, failedProbe);
+  // Also check duck: Black places on a square White sees, with a duck onto White's hidden stone.
+  const duckS = settings();
+  for (const side of Object.values(duckS.sides)) side.fog = side.duck = true;
+  const { id: duckId } = await a<{ id: string }>('/api/games', 'POST', { settings: duckS, color: 'W' }, 201);
+  const duckGame = `/api/games/${duckId}`;
+  await b(`${duckGame}/join`, 'POST', {});
+  await a(`${duckGame}/action`, 'POST', { action: { ...flat(0, 0), duck: { x: 4, y: 4 } } });
+  await b(`${duckGame}/action`, 'POST', { action: { ...flat(1, 0), duck: { x: 0, y: 0 } } });
+  assert.equal((await a<View>(duckGame)).history.at(-1)?.action, undefined);
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
