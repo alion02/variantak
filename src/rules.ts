@@ -57,6 +57,8 @@ export type ApplyOptions = {
   deferTurn?: boolean;
   skipDuck?: boolean;
   strictFog?: boolean;
+  /** Visible squares for fogged spreads: any playable square outside it is known to be blocked. */
+  visible?: Set<string>;
 };
 
 const COLORS = ['W', 'B'] as const;
@@ -390,7 +392,7 @@ type Cursor = {
   visited: string[];
 };
 
-type SpreadContext = { settings: Settings; side: Side; state: State };
+type SpreadContext = { settings: Settings; side: Side; state: State; visible?: Set<string> };
 
 function startSpread(ctx: SpreadContext, actor: Color, from: Pos, carry: number): Cursor {
   if (forcedPlacement(ctx.state, ctx.settings, actor)) throw new Error('The opening requires placement');
@@ -435,6 +437,7 @@ function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor
         (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))) return;
     if (side.void === 'return') lost = [...lost, ...dropped];
   } else {
+    if (ctx.visible && !ctx.visible.has(k)) return;
     const stack = board[k] ?? [];
     const target = top(stack);
     if (target?.kind === 'C') return;
@@ -467,9 +470,10 @@ function canComplete(ctx: SpreadContext, cursor: Cursor): boolean {
 /** Drop candidates for an exact pickup and prefix. The duck choice is a separate stage. */
 export function legalSpreadSteps(
   state: State, settings: Settings, from: Pos, carry: number, drops: Drop[] = [], actor: Color = state.turn,
+  visible?: Set<string>,
 ): Drop[] {
   if (state.result) return [];
-  const ctx = { state, settings, side: settings.sides[actor] };
+  const ctx = { state, settings, side: settings.sides[actor], visible };
   try {
     let cursor = startSpread(ctx, actor, at(from, settings), carry);
     for (const drop of drops) {
@@ -524,7 +528,7 @@ export function applyAction(
       throw new Error('A spread requires positive drops within the carry limit');
     }
     const carry = action.drops.reduce((sum, drop) => sum + drop.count, 0);
-    const ctx = { state, settings, side: settings.sides[actor] };
+    const ctx = { state, settings, side: settings.sides[actor], visible: options.visible };
     let cursor = startSpread(ctx, actor, at(action.from, settings), carry);
     for (const drop of action.drops) {
       const moved = step(ctx, cursor, at(drop.at, settings), drop.count);

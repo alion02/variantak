@@ -290,6 +290,22 @@ test('legal spread steps validate partial routes against the board after earlier
   assert.deepEqual(legalSpreadSteps(start, s, from, 2, [{ at: p(0, 1), count: 1 }]), []);
 });
 
+test('fogged squares cannot be spread into, while void squares remain legal', () => {
+  const s = normalizeSettings({ ...open, holes: ['b1'], sides: { W: { fog: true, void: 'return', voidCaps: false } } });
+  const hidden = active(s, { '0,0': [piece('W'), piece('W')], '0,1': [piece('B', 'S')], '2,0': [piece('B', 'S')] });
+  const seen = visibleSquares(hidden, s, 'W');
+  assert.equal(seen.has('0,1'), false);
+  assert.equal(seen.has('2,0'), false);
+  // Client only sees the masked board where fogged blockers are absent.
+  const masked = active(s, { '0,0': [piece('W'), piece('W')] });
+  const steps = legalSpreadSteps(masked, s, p(0, 0), 2, [], 'W', seen);
+  assert.equal(steps.some(step => step.at.x === 0 && step.at.y === 1), false);
+  // Dropping into the void hole b1 is still allowed when dropping both stones there,
+  // but leaving 1 stone to continue onto fogged c1 is impossible.
+  assert.deepEqual(steps.filter(step => step.at.x === 1 && step.at.y === 0), [{ at: p(1, 0), count: 2 }]);
+  assert.throws(() => applyAction(masked, s, spread(p(0, 0), [0, 1, 1]), 'W', { visible: seen }), /Illegal spread drop/);
+});
+
 test('simultak exhaustion checks exact bans including duck choices and normalized coordinates', () => {
   const s = normalizeSettings({ size: 3, torus: true, order: 'simultak', holes: ['b1', 'c1', 'a2', 'b2', 'c2', 'a3'],
     sides: { W: { duck: true, walls: false } } });

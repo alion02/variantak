@@ -309,6 +309,7 @@ export class Board {
       if (this.side.snak === 'snake' && previous && same(at, previous)) return [];
       if (this.side.snak === 'unique' && used.some(p => same(at, p))) return [];
       if (this.isVoid(at) && (this.side.void === 'off' || !inVoidRing(at, this.settings.size))) return [];
+      if (this.isFog(at)) return [];
       if (sameOptional(this.duck, at)) return [];
       return [{ at, vector }];
     });
@@ -342,7 +343,7 @@ export class Board {
 
   private spreadSteps(draft: Draft) {
     const lift = draft.held.length + draft.drops.reduce((n, step) => n + step.count, 0);
-    return legalSpreadSteps(this.options!.state, this.settings, draft.from, lift, draft.drops, this.actor);
+    return legalSpreadSteps(this.options!.state, this.settings, draft.from, lift, draft.drops, this.actor, this.allowedVisibility);
   }
 
   private candidates(draft: Draft, board = this.projection(draft)) {
@@ -475,7 +476,7 @@ export class Board {
 
   private preview(action: Action, skipDuck: boolean): { state?: State; error?: string } {
     try {
-      return { state: applyAction(this.options!.state, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility }) };
+      return { state: applyAction(this.options!.state, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility }) };
     } catch (error) {
       return { error: error instanceof Error ? error.message : 'Illegal move.' };
     }

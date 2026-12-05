@@ -259,6 +259,31 @@ test('fog sends each history position\'s own visibility while live and clears it
   assert.equal(done.history.every(entry => entry.visible === undefined), true);
 });
 
+test('fog rejects spreading into fogged squares instead of forfeiting the turn', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  // White has a 2-stack on a1; Black has a wall on b1 (so b1 is in White's fog).
+  const s = settings({ tps: 'x5/x5/x5/x5/11,2S,x3 1 2' });
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  const before = await a<View>(game);
+  assert.equal(before.visible?.includes('1,0'), false);
+  // Attempting to spread into fogged b1 is rejected with 400 and keeps White's turn.
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }] },
+  }, 400);
+  const after = await a<View>(game);
+  assert.equal(after.state.turn, 'W');
+  assert.equal(after.history.length, before.history.length);
+  // Spreading to visible a2 still succeeds.
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] },
+  });
+  assert.equal((await a<View>(game)).state.turn, 'B');
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();

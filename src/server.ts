@@ -193,7 +193,8 @@ function validateMove(state: State, settings: Settings, action: Action, actor: C
   const squares = publicSquares(state, settings, actor);
   const apparent = maskState(state, settings, squares, actor);
   apparent.reserves = state.reserves; // Openings may consume the opponent's reserves.
-  const candidate = applyAction(apparent, settings, action, actor, options);
+  // Spreading into fog is always illegal (known information), while blind placements and blind ducks forfeit the turn.
+  const candidate = applyAction(apparent, settings, action, actor, { ...options, visible: squares });
   try { return applyAction(state, settings, action, actor, options); }
   catch {
     // Consume the turn just like a placement into an occupied fog square.
