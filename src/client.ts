@@ -1,4 +1,5 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
+import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
 import { coalesceRefresh } from './refresh.js';
 import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
@@ -51,13 +52,13 @@ let applied = 0;
 let gameJob: Promise<void> | undefined;
 let gameAgain = false;
 // Server clock estimate: the offset seen by the fastest recent room request.
-let clockSamples: {offset:number; rtt:number}[] = [];
+let clockSamples: ClockSample[] = [];
 let clockOffset = 0;
 const serverNow = () => Date.now() + clockOffset;
 function sampleClock(server: number | undefined, sent: number, received: number) {
-  if (server === undefined) return;
-  clockSamples = [...clockSamples.slice(-11), {offset: server - (sent + received) / 2, rtt: received - sent}];
-  clockOffset = clockSamples.reduce((best, s) => s.rtt < best.rtt ? s : best).offset;
+  const next = recordClockSample(clockSamples, server, sent, received);
+  clockSamples = next.samples;
+  if (next.offset !== undefined) clockOffset = next.offset;
 }
 let lastListKey = '';
 let accountReady: Promise<void> = Promise.resolve();
@@ -374,22 +375,25 @@ function updateClocks() {
   const element = main.querySelector<HTMLElement>('#clocks');
   if (!element) return;
   const g = game;
-  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > serverNow();
+  const now = serverNow();
+  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > now;
   // The countdown ends between server updates, so the turn line has to follow the clock.
   if (element.dataset.starting === 'true' && !starting) { element.dataset.starting = 'false'; renderTable(); return; }
   element.dataset.starting = String(starting);
   element.hidden = !g?.clocks;
+  let nextIn = starting ? g!.runtime!.startAt - now : Infinity;
   if (g?.clocks) {
     const active = g.status === 'live' && !starting ? (g.running ?? (['simultak','kung-fu'].includes(g.settings.order) ? ['W','B'] : [g.state.turn])) : [];
     const content = (['W','B'] as const).map(c=>{
       const timed = g.settings.sides[c].base > 0;
       const counting = timed && active.includes(c);
-      const secs = Math.max(0,Math.ceil((g.clocks![c]-(counting && g.clockAt ? Math.max(0,serverNow()-g.clockAt) : 0))/1000));
+      const { secs, nextIn: wait } = clockDisplay(g.clocks![c], g.clockAt, now, counting);
+      if (wait < nextIn) nextIn = wait;
       return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : '--:--'}</div></div>`;
     }).join('');
     if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
   }
-  if (g?.status==='live' && (g.clocks || starting)) clockJob = setTimeout(updateClocks,250);
+  if (g?.status==='live' && Number.isFinite(nextIn)) clockJob = setTimeout(updateClocks, clockDelay(nextIn));
 }
 function renderMeta() {
   const box = $('#room-meta');
@@ -618,7 +622,7 @@ document.addEventListener('click',event=>{
   event.preventDefault(); navigate(target.pathname, target.pathname === '/new');
 });
 window.addEventListener('popstate',route);
-document.addEventListener('visibilitychange',()=>{ void adjustWake(); if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange',()=>{ void adjustWake(); if (!document.hidden) { updateClocks(); refresh(); } });
 document.addEventListener('keydown',event=>{
   if (!board || dialog.open || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
   const delta: Record<string,number> = {ArrowLeft:-1,ArrowRight:1,Home:-Infinity,End:Infinity};

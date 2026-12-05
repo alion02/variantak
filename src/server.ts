@@ -332,7 +332,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   const fileRoot = resolve(root, built ? 'dist' : 'public');
   const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
   if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|rules|ui|create|refresh|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|clock|rules|ui|create|refresh|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
   const ext = extname(path);
   let content: Buffer;
   let type = mime[ext];
@@ -381,7 +381,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (closed) return;
     let event = Infinity;
     for (const game of Object.values(data.games)) if (game.status === 'live') {
-      event = Math.min(event, clockExpiry(game), game.runtime ? kungFuAt(game.runtime) + 1 : Infinity);
+      event = Math.min(event, clockExpiry(game) + 1, game.runtime ? kungFuAt(game.runtime) + 1 : Infinity);
     }
     if (!Number.isFinite(event)) return;
     timer = setTimeout(() => {

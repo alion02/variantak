@@ -220,7 +220,7 @@ test('local simultak alternates secret submissions, then bans and clears collisi
 test('serves all browser modules and resolves clocks without a client move', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
-  for (const path of ['/game/example', '/dist/client.js', '/dist/rules.js', '/dist/refresh.js', '/dist/timeline.js']) {
+  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/refresh.js', '/dist/timeline.js']) {
     const res = await fetch(`${f.origin()}${path}`);
     await res.arrayBuffer();
     assert.equal(res.status, 200, path);
