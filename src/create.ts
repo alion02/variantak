@@ -101,8 +101,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         <div class="panel"><div class="panel-head">Match &amp; rules</div><div class="panel-body">
           ${field('Opponent', `<input name="opponent" maxlength="24" placeholder="Anyone" value="${esc(opponent)}">`)}
           ${field('Your color', `<select name="color">${options([['random', 'Random'], ['W', 'White'], ['B', 'Black']], color)}</select>`)}
-          ${field('Allow spectators', `<input type="checkbox" name="spectators" aria-describedby="spectator-help"${spectators ? ' checked' : ''}>`)}
-          <p class="muted" id="spectator-help">When enabled, others can watch and review the game once it starts, even with a named opponent.</p>
+          ${check('spectators', 'Allow spectators', spectators)}
           ${check('local', 'Local game', local)}
           ${numberField('Komi', 'komi', settings.komi, -300, 300, 0.5)}
           ${field('Turn order', `<select name="order">${options([['alternating', 'Alternating'], ['doubled', 'Doubled'], ['thue-morse', 'Thue-Morse'], ['simultak', 'Simultak'], ['kung-fu', 'Kung-fu']], settings.order)}</select>`)}
@@ -130,7 +129,6 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     const displayConditional = () => {
       elem('opponent').disabled = elem('local').checked;
       elem('spectators').disabled = elem('local').checked;
-      $('#spectator-help', form).hidden = elem('local').checked;
       $('#create-verb', form).textContent = elem('local').checked ? 'Start local game' : 'Create game';
       const order = elem<HTMLSelectElement>('order').value;
       const opening = elem<HTMLSelectElement>('opening');
