@@ -16,6 +16,7 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 
 ## Play
 
+- Use **Watch** in the lobby to spectate a live game. A named challenge is visible only to the two players before it is accepted. After it starts, **Allow spectators** controls whether others can watch it and later review it in **History**. Local games are always private.
 - Left-click an empty square for a flat. Right-click for an available capstone, otherwise a wall. Use **Next piece** or the reserves beside the board to change placement type: click the pile of flats for a flat and again for a wall, or the capstones for a capstone.
 - Click your stack to lift it, then left-click to drop one piece or right-click to drop the remainder. Hover a square and use `1`-`9` for a specific count, or backtick for a pickup or drop that leaves a friendly stone on top. `Esc` cancels a pickup. The history controls also support Left/Right and Home/End.
 - On the **New** page, tick **Configure per color** for asymmetric rules; the start TPS sits with the board and the kung-fu timing appears with that turn order. `D` is the duck in TPS. Simultak and kung-fu allow the **Swap** opening or **No swap**: with swap, each player's first placement is a flat of the opposing color.

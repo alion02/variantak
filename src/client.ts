@@ -1,5 +1,6 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
+import { coalesceRefresh } from './refresh.js';
 import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
@@ -45,7 +46,6 @@ let clockJob: ReturnType<typeof setTimeout> | undefined;
 let wakeLock: WakeLockSentinel | undefined;
 let wakePending = false;
 let requested = 0;
-let bootstrapSeq = 0;
 let refreshJob: ReturnType<typeof setTimeout> | undefined;
 let applied = 0;
 let gameJob: Promise<void> | undefined;
@@ -519,10 +519,9 @@ function showRules(s: Settings) {
 function help() {
   showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
 }
-async function fetchBootstrap() {
-  const seq = ++bootstrapSeq;
+const fetchBootstrap = coalesceRefresh(async () => {
   try {
-    const next = await api<Bootstrap>('bootstrap'); if (seq !== bootstrapSeq) return;
+    const next = await api<Bootstrap>('bootstrap');
     bootstrap = next;
     setPrefs({...defaultPrefs,...(next.account.prefs ?? {})},false);
     updateHeader();
@@ -530,7 +529,7 @@ async function fetchBootstrap() {
     if (page==='history') renderHistory();
     if (page==='settings') showTransfer();
   } catch { /* SSE or the safety poll will retry. */ }
-}
+});
 async function fetchGame(report = false) {
   if (page !== 'game') return;
   const id = gameId;

@@ -298,10 +298,13 @@ function gameRole(game: Game, account: Account): Access {
   if (game.local && game.seats.W === account.id) return 'local';
   return colors.find(c => game.seats[c] === account.id) ?? 'spectator';
 }
+function isPublic(game: Game): boolean {
+  // A named challenge reserves the open seat, not the audience after the game starts.
+  return !game.local && (game.status === 'open' ? !game.invite : game.spectators);
+}
 function canView(game: Game, account: Account): boolean {
-  if (gameRole(game, account) !== 'spectator') return true;
-  if (game.local || (game.invite && game.invite !== account.id)) return false;
-  return game.status === 'open' || game.spectators;
+  return isPublic(game) || gameRole(game, account) !== 'spectator' ||
+    (game.status === 'open' && game.invite === account.id);
 }
 
 function initialFrom(game: Game, settings: Settings, index: number): State {
@@ -329,7 +332,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   const fileRoot = resolve(root, built ? 'dist' : 'public');
   const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
   if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|rules|ui|create|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|rules|ui|create|refresh|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
   const ext = extname(path);
   let content: Buffer;
   let type = mime[ext];
@@ -369,8 +372,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     }
   }
   function gameAudience(game: Game): Set<string> | undefined {
-    return game.local || game.invite || (!game.spectators && game.status !== 'open')
-      ? new Set([...Object.values(game.seats), ...(game.invite ? [game.invite] : [])]) : undefined;
+    return isPublic(game) ? undefined : new Set([
+      ...Object.values(game.seats), ...(game.status === 'open' && game.invite ? [game.invite] : [])
+    ]);
   }
   function schedule(): void {
     clearTimeout(timer);
@@ -621,9 +625,11 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             if (game.status !== 'open') throw new RequestError('Game is not open', 409);
             const seat = colors.find(c => !game.seats[c]);
             if (!seat) throw new RequestError('Room is full', 409);
+            const wasPublic = isPublic(game);
             game.seats[seat] = account.id;
             startGame(game, now);
-            save(); notify(game.invite ? gameAudience(game) : undefined, [game.id]);
+            // Everyone who could see the open room needs to remove it from the lobby.
+            save(); notify(wasPublic ? undefined : gameAudience(game), [game.id]);
             json(res, { id: game.id });
             return;
           }
