@@ -3,7 +3,6 @@
 - add placing pieces on top of your own squares variant
 - logic is wrong for fog of war collisions with swap perhaps?
 - possibly drawing in fog of war
-- fog of war timeline is broken while playing, doesn't show previous fogs
 - fog of war shouldn't let you spread into the fog (because it's always illegal, and this is known information)
 - timeline is broken sometimes each move is multiple
 - add option: board holes are connectors (per color)

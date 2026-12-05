@@ -360,7 +360,7 @@ function renderTable() {
     $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
   }
   const viewLive = !isDemo && game!.status !== 'finished';
-  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? game?.visible : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined,now:serverNow});
+  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? (timeline.current.visible ?? game?.visible) : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined,now:serverNow});
   $('#toggle-coords').setAttribute('aria-pressed',String(prefs.coords !== false));
   $('#toggle-roads').setAttribute('aria-pressed',String(prefs.roads !== false));
   $('#flip-board').setAttribute('aria-pressed',String(!!prefs.flip));
@@ -548,8 +548,8 @@ async function fetchGame(report = false) {
     const previous = game;
     game = next;
     const history = [...next.history];
-    if (!history.length) history.push({state:next.state});
-    else history[history.length - 1] = {...history.at(-1)!,state:next.state};
+    if (!history.length) history.push({state:next.state,visible:next.visible});
+    else history[history.length - 1] = {...history.at(-1)!,state:next.state,visible:next.visible};
     if (!previous || !board) { timeline = new Timeline(history); shell(); }
     else {
       if ((previous.role === 'spectator' && next.role !== previous.role) || (previous.status !== 'finished' && next.status === 'finished')) {

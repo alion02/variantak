@@ -1,6 +1,6 @@
 import { applyAction, coord, defaultSettings, initialState, type Action, type Color, type Settings, type State } from './rules.js';
 
-export type Entry = {action?:Action, state:State, actor?:Color, label?:string};
+export type Entry = {action?:Action, state:State, actor?:Color, label?:string, visible?:string[]};
 export function notation(action: Action | undefined, settings: Settings): string {
   if (!action) return 'Start';
   let ptn: string;

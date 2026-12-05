@@ -453,7 +453,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
       const applied = !primary || state.last.some(p => key(p) === primary);
       const known = shown && (moved === seat || (applied && impacted(shown, game.settings).every(k => seen.has(k) || before.has(k))));
-      return { state: maskState(state, game.settings, seen, seat), action: known ? shown : undefined, actor: moved, label };
+      return { state: maskState(state, game.settings, seen, seat), action: known ? shown : undefined, actor: moved, label, visible: [...seen] };
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];
     return {

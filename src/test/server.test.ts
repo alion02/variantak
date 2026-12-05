@@ -230,6 +230,35 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   assert.equal((await a<View>(duckGame)).history.at(-1)?.action, undefined);
 });
 
+test('fog sends each history position\'s own visibility while live and clears it when finished', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings();
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(1, 0) });
+  // White spreads off a1 to a2, changing White's visible squares.
+  await a(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] } });
+  const white = await a<View>(game);
+  assert.deepEqual(white.history[0].visible, []);
+  assert.deepEqual([...white.history[1].visible!].sort(), ['0,0', '0,1', '1,0']);
+  assert.deepEqual([...white.history[2].visible!].sort(), ['0,0', '0,1', '1,0']);
+  assert.deepEqual([...white.history[3].visible!].sort(), ['0,0', '0,1', '0,2', '1,1']);
+  assert.deepEqual([...white.visible!].sort(), ['0,0', '0,1', '0,2', '1,1']);
+  const spec = await observer<View>(game);
+  assert.deepEqual(spec.history[0].visible, []);
+  assert.deepEqual(spec.history[1].visible, []);
+  assert.deepEqual([...spec.history[2].visible!].sort(), ['0,0', '1,0']);
+  assert.deepEqual([...spec.history[3].visible!].sort(), ['0,0', '1,1']);
+  await a(`${game}/resign`, 'POST', {});
+  const done = await a<View>(game);
+  assert.equal(done.visible, undefined);
+  assert.equal(done.history.every(entry => entry.visible === undefined), true);
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
