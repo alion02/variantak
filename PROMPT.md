@@ -1,3 +1,9 @@
+# Important note
+
+The text below is the original prompt used to initialize the project. It is no longer an authoritative description of the state of the project.
+
+# Original prompt
+
 Create a new server and web client for playing the board game Tak. This server focuses on Tak variants. The board looks like PTN-Ninja's and roughly has feature parity with it for input and visuals (theming, disabling or enabling elements, etc.; 2D only). The analysis features of PTN-Ninja are reduced (basic exploration of alternative branches in analysis post game is ported, however). The PTN-Ninja repo is available for reference. In particular, at least these features must be reproduced:
 - visuals:
     - current turn,
