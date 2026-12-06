@@ -19,14 +19,14 @@ export type CreateOptions = {
 const sizes = [3, 4, 5, 6, 7, 8, 9];
 const turnless = (order: string) => order === 'simultak' || order === 'kung-fu';
 const options = (choices: [string | number, string][], current?: string | number) => choices.map(([id, label]) => `<option value="${esc(id)}" ${String(id) === String(current) ? 'selected' : ''}>${esc(label)}</option>`).join('');
-const field = (label: string, inner: string) => {
+const field = (label: string, inner: string, attr = '') => {
   const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g, '-')}`;
   const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
-  return `<div class="field-inline"><label for="${id}">${label}</label>${control}</div>`;
+  return `<div class="field-inline"${attr}><label for="${id}">${label}</label>${control}</div>`;
 };
 /** A number input with its own stepper buttons. The native spinners are hidden by the shared stylesheet. */
-const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number) =>
-  field(label, `<span class="number-stepper"><input name="${name}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ''} value="${value}"><button type="button" class="step" data-step="-1" aria-label="Decrease ${esc(label)}" tabindex="-1">&minus;</button><button type="button" class="step" data-step="1" aria-label="Increase ${esc(label)}" tabindex="-1">+</button></span>`);
+const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number, attr?: string) =>
+  field(label, `<span class="number-stepper"><input name="${name}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ''} value="${value}"><button type="button" class="step" data-step="-1" aria-label="Decrease ${esc(label)}" tabindex="-1">&minus;</button><button type="button" class="step" data-step="1" aria-label="Increase ${esc(label)}" tabindex="-1">+</button></span>`, attr);
 function bindSteppers(form: HTMLFormElement) {
   const sync = (input: HTMLInputElement) => {
     const value = input.valueAsNumber;
@@ -53,14 +53,15 @@ function bindSteppers(form: HTMLFormElement) {
 }
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
 const numSide: [keyof Side, string, number, number][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time (sec, 0 = off)', 0, 86400], ['increment', 'Increment (sec)', 0, 3600]];
-const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['placeOnOwnStacks', 'Place on own stacks'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['duck', 'Duck'], ['voidCaps', 'Void capstones'], ['fog', 'Fog of war']];
+const kungSide: [keyof Side, string, number, number][] = [['placementMs', 'Placement cooldown (ms)', 0, 60000], ['movementMs', 'Square cooldown (ms)', 0, 60000], ['travelMs', 'Travel per square (ms)', 20, 10000]];
+const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['placeOnOwnStacks', 'Place on own stacks'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['torus', 'Torus (wraparound)'], ['duck', 'Duck'], ['voidCaps', 'Void capstones'], ['fog', 'Fog of war']];
 const enumsSide: [keyof Side, string, [string, string][]][] = [
   ['road', 'Roads', [['on', 'Enabled'], ['crossroads', 'Crossroads'], ['off', 'Disabled']]],
   ['snak', 'Snak spreads', [['off', 'Off'], ['full', 'Full'], ['snake', 'Snake'], ['unique', 'Unique'], ['stutterstep', 'Stutterstep']]],
   ['void', 'Void spreads', [['off', 'Off'], ['return', 'Return to reserve'], ['remove', 'Remove from game']]],
 ];
 function sideFields(s: Side, c: Color, title: string) {
-  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max)).join('')}${enumsSide.map(([id, label, choices]) => field(label, `<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id, label]) => check(`${c}-${id}`, label, Boolean(s[id]))).join('')}</section>`;
+  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max)).join('')}${kungSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max, undefined, ' data-kung')).join('')}${enumsSide.map(([id, label, choices]) => field(label, `<select name="${c}-${id}">${options(choices, String(s[id]))}</select>`)).join('')}${boolSide.map(([id, label]) => check(`${c}-${id}`, label, Boolean(s[id]))).join('')}</section>`;
 }
 
 export function mountCreate(host: HTMLElement, opts: CreateOptions) {
@@ -68,7 +69,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
   const presets = [...opts.presets];
   let remembered: Setup | undefined;
   try { if (opts.setup) remembered = { ...opts.setup, settings: normalizeSettings(opts.setup.settings) }; } catch { /* Rules changed since; start fresh. */ }
-  let settings = structuredClone(opts.settings ?? remembered?.settings ?? defaultSettings(5));
+  let settings = structuredClone(opts.settings ? normalizeSettings(opts.settings) : remembered?.settings ?? defaultSettings(5));
   // A position taken from a game replaces any remembered TPS.
   if (source) settings.tps = '';
   let usingSource = Boolean(source);
@@ -106,7 +107,6 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
           ${numberField('Komi', 'komi', settings.komi, -300, 300, 0.5)}
           ${field('Turn order', `<select name="order">${options([['alternating', 'Alternating'], ['doubled', 'Doubled'], ['thue-morse', 'Thue-Morse'], ['simultak', 'Simultak'], ['kung-fu', 'Kung-fu']], settings.order)}</select>`)}
           ${field('Opening', `<select name="opening">${options([['swap', 'Swap'], ['none', 'No swap'], ['double', 'Double black stack'], ['danish', 'Danish sandwich'], ['noedge', 'No edge'], ['pie', 'Pie rule']], settings.opening)}</select>`)}
-          ${check('torus', 'Torus (wraparound)', settings.torus)}
         </div></div>
         <div class="panel"><div class="panel-head">Board &amp; start position</div><div class="panel-body">
           ${field('Board size', `<select name="size">${options(sizes.map(s => [s, `${s}x${s}`]), n)}</select>`)}
@@ -118,9 +118,6 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       </div>
       <div class="panel"><div class="panel-head"><span>Player rules</span><label class="head-check"><input type="checkbox" name="separate"${separate ? ' checked' : ''}>Configure per color</label></div>
         <div class="panel-body ${separate ? 'grid-2' : ''}">${sideFields(settings.sides.W, 'W', separate ? 'White' : 'White &amp; Black')}${separate ? sideFields(settings.sides.B, 'B', 'Black') : ''}</div></div>
-      <div class="panel" id="kung-fields"><div class="panel-head">Kung-fu timing</div><div class="panel-body">
-        ${numberField('Placement cooldown (ms)', 'placementMs', settings.placementMs, 0, 60000)}${numberField('Square cooldown (ms)', 'movementMs', settings.movementMs, 0, 60000)}${numberField('Travel per square (ms)', 'travelMs', settings.travelMs, 20, 10000)}
-      </div></div>
       <div class="row-between form-bottom"><div class="form-error" role="alert">${esc(error)}</div><div class="row"><button type="button" id="reset-setup">Reset defaults</button><button type="submit" class="primary" id="create-verb">Create game</button></div></div>
     </form>`;
     const form = $<HTMLFormElement>('#create-form', host);
@@ -135,7 +132,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       // Without turns only the swapped first flat still makes sense as an opening.
       for (const option of opening.options) option.disabled = turnless(order) && option.value !== 'none' && option.value !== 'swap';
       if (opening.selectedOptions[0]?.disabled) opening.value = 'none';
-      $('#kung-fields', form).hidden = order !== 'kung-fu';
+      form.querySelectorAll<HTMLElement>('[data-kung]').forEach(el => { el.hidden = order !== 'kung-fu'; });
       // Capstones can only be voided by a void spread.
       for (const c of ['W', 'B'] as const) {
         if (elem(`${c}-void`)) elem(`${c}-voidCaps`).disabled = elem(`${c}-void`).value === 'off';
@@ -152,13 +149,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       const num = (name: string) => elem(name).valueAsNumber;
       const readSide = (c: Color) => {
         const values: Record<string, unknown> = {};
-        numSide.forEach(([id]) => values[id] = num(`${c}-${id}`));
+        for (const [id] of [...numSide, ...kungSide]) values[id] = num(`${c}-${id}`);
         boolSide.forEach(([id]) => values[id] = elem(`${c}-${id}`).checked);
         enumsSide.forEach(([id]) => values[id] = elem(`${c}-${id}`).value);
         return values as Side;
       };
       const white = readSide('W');
-      settings = { ...settings, size: Number(elem('size').value), order: elem('order').value as Settings['order'], opening: elem('opening').value as Settings['opening'], torus: elem('torus').checked, komi: num('komi'), tps: usingSource ? '' : elem('tps').value.trim(), sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) }, placementMs: num('placementMs'), movementMs: num('movementMs'), travelMs: num('travelMs') };
+      settings = { ...settings, size: Number(elem('size').value), order: elem('order').value as Settings['order'], opening: elem('opening').value as Settings['opening'], komi: num('komi'), tps: usingSource ? '' : elem('tps').value.trim(), sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) } };
     }
     const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
     const snapshot = (): Setup | undefined => { try { capture(); return current(); } catch { return undefined; } };
@@ -199,7 +196,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     elem<HTMLSelectElement>('preset').onchange = () => {
       capture(); selectedPreset = elem('preset').value;
       if (selectedPreset !== '') {
-        settings = structuredClone(presets[Number(selectedPreset)].settings);
+        settings = normalizeSettings(presets[Number(selectedPreset)].settings);
         separate = JSON.stringify(settings.sides.W) !== JSON.stringify(settings.sides.B);
         usingSource = false;
       }

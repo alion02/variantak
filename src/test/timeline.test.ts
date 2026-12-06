@@ -173,9 +173,13 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
 });
 
 test('notation and entryLabel show snak paths, wrapping, duck targets, and conflict/truncated annotations', () => {
-  const torus = { ...settings, torus: true };
-  assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus), '2e1>1+1 / Db2');
+  const torus = structuredClone(settings);
+  torus.sides.W.torus = true;
+  torus.sides.B.void = 'remove';
+  assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus, 'W'), '2e1>1+1 / Db2');
+  assert.equal(notation({ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: -1, y: 0 }, count: 1 }] }, torus, 'B'), 'a1<');
   const dummy = initialState(settings);
+  assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');
   assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3 (conflict)');
   assert.equal(entryLabel({ state: dummy, label: 'Conflict' }, settings), 'Conflict');
   assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1> (spread stopped)');

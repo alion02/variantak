@@ -226,8 +226,8 @@ function resolveRound(game: Game): void {
   const W = game.choices?.W, B = game.choices?.B;
   if (!W || !B) return;
   const snapshot = game.state;
-  const black = new Set(impacted(B, game.settings));
-  if (impacted(W, game.settings).some(k => black.has(k))) {
+  const black = new Set(impacted(B, game.settings, 'B'));
+  if (impacted(W, game.settings, 'W').some(k => black.has(k))) {
     game.bans!.W.push(W);
     game.bans!.B.push(B);
     record(game, { action: W, actor: 'W', label: 'Conflict' });
@@ -241,8 +241,8 @@ function resolveRound(game: Game): void {
   const white = validateMove(snapshot, game.settings, W, 'W', true);
   const blackState = validateMove(snapshot, game.settings, B, 'B', true);
   const board = { ...snapshot.board };
-  for (const [action, next] of [[W, white], [B, blackState]] as const) {
-    for (const square of impacted(action, game.settings)) {
+  for (const [actor, action, next] of [['W', W, white], ['B', B, blackState]] as const) {
+    for (const square of impacted(action, game.settings, actor)) {
       if (next.board[square]) board[square] = next.board[square];
       else delete board[square];
     }
@@ -473,13 +473,14 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         return [];
       }
       // Where an unseen duck went stays hidden even when the rest of the move was seen.
-      const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings)[0];
+      const mover = moved ?? 'W';
+      const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings, mover)[0];
       const shown = action && moved !== seat && duck && !seen.has(duck) && !after?.has(duck) ? { ...action, duck: undefined } : action;
-      const primary = shown?.type === 'place' ? impacted({ ...shown, duck: undefined }, game.settings)[0]
-        : shown?.type === 'spread' ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings)[0] : undefined;
+      const primary = shown?.type === 'place' ? impacted({ ...shown, duck: undefined }, game.settings, mover)[0]
+        : shown?.type === 'spread' ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings, mover)[0] : undefined;
       // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
       const applied = !primary || state.last.some(p => key(p) === primary);
-      const known = shown && (moved === seat || (applied && impacted(shown, game.settings).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
+      const known = shown && (moved === seat || (applied && impacted(shown, game.settings, mover).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
       return [{
         state: maskState(state, game.settings, seen, seat, shownFlights),
         action: known ? shown : undefined,
@@ -696,7 +697,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               if (game.local && actor !== localActor(game)) return invalid('Choose the next local player');
               if (game.choices[actor]) throw new RequestError('Action already submitted for this round', 409);
               if (action.type === 'pass') return invalid('Passing is automatic when no action is available');
-              if (game.bans![actor].some(a => actionId(a, game.settings) === actionId(action, game.settings))) return invalid('Action was banned by a conflict');
+              if (game.bans![actor].some(a => actionId(a, game.settings, actor) === actionId(action, game.settings, actor))) return invalid('Action was banned by a conflict');
               validateMove(game.state, game.settings, action, actor, true);
               updateClock(game, now);
               game.choices[actor] = action;

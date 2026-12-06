@@ -24,8 +24,9 @@ export type Branch = {
 
 export type BranchSummary = Pick<Branch, 'id' | 'parentId' | 'forkIndex' | 'head'>;
 
-export function notation(action: Action | undefined, settings: Settings): string {
+export function notation(action: Action | undefined, settings: Settings, actor?: Color): string {
   if (!action) return 'Start';
+  const torus = actor ? settings.sides[actor].torus : settings.sides.W.torus || settings.sides.B.torus;
   let ptn: string;
   switch (action.type) {
     case 'place': ptn = (action.kind === 'F' ? '' : action.kind) + coord(action.at); break;
@@ -36,7 +37,7 @@ export function notation(action: Action | undefined, settings: Settings): string
       let previous = action.from;
       const dirs = action.drops.map(d => {
         let x = d.at.x - previous.x, y = d.at.y - previous.y;
-        if (settings.torus) {
+        if (torus) {
           if (Math.abs(x) === settings.size - 1) x = -Math.sign(x);
           if (Math.abs(y) === settings.size - 1) y = -Math.sign(y);
         }
@@ -54,9 +55,9 @@ export function notation(action: Action | undefined, settings: Settings): string
 }
 
 export function entryLabel(entry: Entry, settings: Settings): string {
-  if (entry.action && entry.label) return `${notation(entry.action, settings)} (${entry.label.toLowerCase()})`;
+  if (entry.action && entry.label) return `${notation(entry.action, settings, entry.actor)} (${entry.label.toLowerCase()})`;
   if (entry.label) return entry.label;
-  if (entry.action) return notation(entry.action, settings);
+  if (entry.action) return notation(entry.action, settings, entry.actor);
   return 'Hidden move';
 }
 

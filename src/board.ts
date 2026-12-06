@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
+  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -156,7 +156,7 @@ export class Board {
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
     const runtimeChanged = runtimeKey !== this.runtimeKey;
-    const queued = new Set((options.runtime?.pending ?? []).map(p => actionId(p.action, options.settings)));
+    const queued = new Set((options.runtime?.pending ?? []).map(p => this.premoveId(p.actor, p.action, options.settings)));
     for (const id of this.withdrawn) if (!queued.has(id)) this.withdrawn.delete(id);
     const hadSelection = this.hasSelection;
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
@@ -308,9 +308,9 @@ export class Board {
 
   private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
 
-  private neighbor(p: Pos, vector: Pos): Pos {
+  private neighbor(p: Pos, vector: Pos, torus = this.side.torus): Pos {
     const next = plus(p, vector);
-    if (!this.settings.torus) return next;
+    if (!torus) return next;
     const n = this.settings.size;
     return { x: (next.x % n + n) % n, y: (next.y % n + n) % n };
   }
@@ -500,9 +500,13 @@ export class Board {
     }
   }
 
+  private premoveId(actor: Color, action: Action, settings = this.settings): string {
+    return `${actor}:${actionId(action, settings, actor)}`;
+  }
+
   private isBanned(action: Action): boolean {
-    const id = actionId(action, this.settings);
-    return this.options!.banned?.some(a => actionId(a, this.settings) === id) ?? false;
+    const id = actionId(action, this.settings, this.actor);
+    return this.options!.banned?.some(a => actionId(a, this.settings, this.actor) === id) ?? false;
   }
 
   private needsDuck(action: Action): boolean {
@@ -559,7 +563,7 @@ export class Board {
   }
 
   private submit(action: Action) {
-    this.withdrawn.delete(actionId(action, this.settings));
+    this.withdrawn.delete(this.premoveId(this.actor, action));
     this.clearSelection();
     this.render();
     this.status('', true);
@@ -585,7 +589,7 @@ export class Board {
   /** This player's queued moves, as far as they are still shown. */
   private get premoves(): Premove[] {
     const pending = this.options?.runtime?.pending ?? [];
-    return pending.filter(p => p.actor === this.actor && !this.withdrawn.has(actionId(p.action, this.settings)));
+    return pending.filter(p => p.actor === this.actor && !this.withdrawn.has(this.premoveId(p.actor, p.action)));
   }
 
   /**
@@ -600,7 +604,7 @@ export class Board {
   }
 
   private withdraw(premove: Premove) {
-    this.withdrawn.add(actionId(premove.action, this.settings));
+    this.withdrawn.add(this.premoveId(premove.actor, premove.action));
     this.renderHover();
     this.status(premove.action.type === 'spread' ? 'Queued spread canceled.' : 'Queued placement canceled.', true);
     this.onCancel?.(premove.action);
@@ -734,7 +738,7 @@ export class Board {
 
   /** Size the board to its host. Returns whether the reserves moved to another side. */
   private fit(): boolean {
-    const { size, sides, torus } = this.settings;
+    const { size, sides } = this.settings;
     const prefs = this.prefs;
     const box = getComputedStyle(this.root);
     const inner = (length: number, ...pads: string[]) => Math.max(160, length - pads.reduce((sum, pad) => sum + (parseFloat(pad) || 0), 0));
@@ -757,7 +761,7 @@ export class Board {
       board *= Math.min(1, width / (c.left + board + c.right), height / (c.top + board + c.bottom));
     }
     // A void spread steps one square off the board, so that ring has to fit on every side.
-    if (!torus && (sides.W.void !== 'off' || sides.B.void !== 'off')) {
+    if ((!sides.W.torus && sides.W.void !== 'off') || (!sides.B.torus && sides.B.void !== 'off')) {
       for (let i = 0; i < 40; i++) {
         const c = chrome(board);
         const x = (width - c.left - board - c.right) / 2, y = (height - c.top - board - c.bottom) / 2;
@@ -830,7 +834,7 @@ export class Board {
 
   /** Road links of each visible square in screen directions, and the squares of a winning road. */
   private roads() {
-    const { size, torus } = this.settings;
+    const { size } = this.settings;
     const result = this.options!.state.result;
     const colorAt = (p: Pos): Color | undefined => {
       const piece = top(this.stackAt(p));
@@ -842,14 +846,16 @@ export class Board {
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const p = { x, y }, color = colorAt(p);
       if (!color) continue;
+      const { torus } = this.settings.sides[color];
       const link = (vector: Pos) => {
         const q = plus(p, vector);
-        return this.inside(q) ? colorAt(q) === color : !torus || colorAt(this.neighbor(p, vector)) === color;
+        return this.inside(q) ? colorAt(q) === color : !torus || colorAt(this.neighbor(p, vector, torus)) === color;
       };
       out.set(key(p), { color, n: link(screen.n), e: link(screen.e), s: link(screen.s), w: link(screen.w), win: false });
     }
-    if (result?.reason === 'road' && result.winner && !torus) {
+    if (result?.reason === 'road' && result.winner) {
       const mark = (color: Color) => {
+        if (this.settings.sides[color].torus) return hasRoad(this.options!.state, this.settings, color);
         let found = false;
         const seen = new Set<string>();
         for (const [start, info] of out) {
@@ -1018,8 +1024,9 @@ export class Board {
     const showReserves = prefs.reserves !== false;
     const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
     const view = this.view;
+    const isTorus = this.options.actor ? this.side.torus : settings.sides.W.torus || settings.sides.B.torus;
     view.className = ['tak-board', theme.boardStyle, theme.boardChecker ? 'checker' : '', this.vertical ? 'vertical' : 'horizontal',
-      showReserves ? 'has-reserves' : '', prefs.rounded ? 'is-rounded' : '', settings.torus ? 'is-torus' : '',
+      showReserves ? 'has-reserves' : '', prefs.rounded ? 'is-rounded' : '', isTorus ? 'is-torus' : '',
       state.result ? 'is-over' : turnless ? 'turn-both' : `turn-${PLAYER[state.turn]}`].filter(Boolean).join(' ');
     view.dataset.phase = this.pendingDuck ? 'duck' : this.draft ? 'spread' : 'place';
     view.dataset.interactive = String(playing);
@@ -1236,7 +1243,7 @@ export class Board {
         if (this.draft && same(this.draft.from, action.from)) continue;
         let from = action.from;
         action.drops.forEach((drop, i) => {
-          const a = this.point(from), delta = this.flightDelta({ from, to: drop.at });
+          const a = this.point(from), delta = this.flightDelta({ actor: premove.actor, from, to: drop.at });
           const end = { x: a.x + delta.x, y: a.y + delta.y };
           const b = this.point(drop.at);
           const wraps = end.x !== b.x || end.y !== b.y;
@@ -1279,10 +1286,11 @@ export class Board {
     });
   }
 
-  private flightDelta(flight: Pick<Flight, 'from' | 'to'>): Pos {
+  private flightDelta(flight: Pick<Flight, 'actor' | 'from' | 'to'>): Pos {
     const a = this.point(flight.from), b = this.point(flight.to);
     const n = this.settings.size;
-    const wrap = (d: number) => this.settings.torus && Math.abs(d) > n / 2 ? d - Math.sign(d) * n : d;
+    const { torus } = this.settings.sides[flight.actor];
+    const wrap = (d: number) => torus && Math.abs(d) > n / 2 ? d - Math.sign(d) * n : d;
     return { x: wrap(b.x - a.x), y: wrap(b.y - a.y) };
   }
 
@@ -1307,13 +1315,14 @@ export class Board {
       const until = frozen ? 0 : (runtime.squares[id] ?? 0);
       animate ||= until > now;
       cell.classList.toggle('is-cooling', until > now);
-      cell.style.setProperty('--tak-cooldown', String(progress(until, this.settings.movementMs)));
+      const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
+      cell.style.setProperty('--tak-cooldown', String(progress(until, this.settings.sides[owner].movementMs)));
     }
     for (const [color, card] of this.reserveCards) {
       const until = frozen ? 0 : (runtime.placements[color] ?? 0);
       animate ||= until > now;
       card.classList.toggle('is-cooling', until > now);
-      card.style.setProperty('--tak-cooldown', String(progress(until, this.settings.placementMs)));
+      card.style.setProperty('--tak-cooldown', String(progress(until, this.settings.sides[color].placementMs)));
     }
     for (const node of this.flightLayer?.querySelectorAll<HTMLElement>('.tak-flight') ?? []) {
       const flight = runtime.flights[Number(node.dataset.index)];

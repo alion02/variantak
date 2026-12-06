@@ -31,7 +31,7 @@ const order = (a: {actor: Color; serial: number}, b: {actor: Color; serial: numb
   a.actor === b.actor ? a.serial - b.serial : a.actor === 'W' ? -1 : 1;
 const arrivalOrder = (a: Flight, b: Flight) => a.arrive - b.arrive || order(a, b);
 const playable = (p: Pos, s: Settings) => p.x >= 0 && p.x < s.size && p.y >= 0 && p.y < s.size && !s.holes.includes(key(p));
-const normalize = (p: Pos, s: Settings): Pos => s.torus ? {
+const normalize = (p: Pos, s: Settings, actor: Color): Pos => s.sides[actor].torus ? {
   x: ((p.x % s.size) + s.size) % s.size, y: ((p.y % s.size) + s.size) % s.size,
 } : p;
 const timeAdd = (time: number, delay: number) => Math.min(Number.MAX_SAFE_INTEGER, time + delay);
@@ -61,7 +61,7 @@ function checkSpread(state: State, s: Settings, action: Spread, actor: Color): P
 export function submitKungFu(run: KungFu, state: State, settings: Settings, input: Action, actor: Color, now: number): void {
   let action: Play;
   if (input.type === 'place') {
-    action = { ...input, at: normalize(input.at, settings), duck: input.duck && normalize(input.duck, settings) };
+    action = { ...input, at: normalize(input.at, settings, actor), duck: input.duck && normalize(input.duck, settings, actor) };
     if (!playable(action.at, settings)) throw new Error('Cannot place on this square');
     if (action.kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
     if (action.kind !== 'F' && forcedPlacement(state, settings, actor)) throw new Error('The opening requires a flat');
@@ -69,7 +69,7 @@ export function submitKungFu(run: KungFu, state: State, settings: Settings, inpu
       throw new Error('The duck needs a new empty square');
     }
   } else if (input.type === 'spread') {
-    action = { ...input, from: normalize(input.from, settings), drops: input.drops.map(d => ({ ...d, at: normalize(d.at, settings) })) };
+    action = { ...input, from: normalize(input.from, settings, actor), drops: input.drops.map(d => ({ ...d, at: normalize(d.at, settings, actor) })) };
     checkSpread(state, settings, action, actor);
   } else throw new Error('Choose a placement or spread');
 
@@ -90,8 +90,8 @@ function dropStale(run: KungFu, state: State): void {
 
 /** Withdraw a queued move that has not started yet. Returns whether one was found. */
 export function cancelKungFu(run: KungFu, settings: Settings, action: Action, actor: Color): boolean {
-  const id = actionId(action, settings);
-  const index = run.pending.findIndex(p => p.actor === actor && actionId(p.action, settings) === id);
+  const id = actionId(action, settings, actor);
+  const index = run.pending.findIndex(p => p.actor === actor && actionId(p.action, settings, actor) === id);
   if (index >= 0) run.pending.splice(index, 1);
   return index >= 0;
 }
@@ -123,7 +123,8 @@ function canReserve(run: KungFu, state: State, s: Settings, next: Flight): boole
 /** A changed square cools down; an empty one has nothing to move, so it does not. */
 function cooldown(run: KungFu, s: Settings, state: State, at: Pos, time: number): void {
   const k = key(at);
-  if (playable(at, s) && state.board[k]?.length) run.squares[k] = timeAdd(time, s.movementMs);
+  const head = playable(at, s) ? state.board[k]?.at(-1) : undefined;
+  if (head) run.squares[k] = timeAdd(time, s.sides[head.color].movementMs);
   else delete run.squares[k];
 }
 
@@ -175,7 +176,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
         if (next.duck) cooldown(run, s, next, next.duck, time);
       }
     }
-    run.placements[actor] = timeAdd(time, s.placementMs);
+    run.placements[actor] = timeAdd(time, s.sides[actor].placementMs);
     return { state: finish(next, s, actor), actor, action };
   }
 
@@ -187,7 +188,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   else delete board[k];
   const next = { ...state, board, last: [action.from] };
   const flight: Flight = { actor, action, serial: cmd.serial, from: action.from, to: action.drops[0].at,
-    depart: time, arrive: timeAdd(time, s.travelMs), pieces, landed: 0 };
+    depart: time, arrive: timeAdd(time, s.sides[actor].travelMs), pieces, landed: 0 };
   if (!canReserve(run, next, s, flight)) return;
   cooldown(run, s, next, action.from, time);
   run.flights.push(flight);
@@ -199,18 +200,19 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
   run.flights.splice(run.flights.indexOf(flight), 1);
   const drop = planned(flight);
   let next = land(state, s, actor, to, drop);
-  cooldown(run, s, next, to, time);
   const remaining = flight.pieces.slice(drop.length);
   const last = [action.from, ...action.drops.slice(0, landed + 1).map(d => d.at)].filter(p => playable(p, s));
   if (remaining.length) {
     const leg: Flight = { ...flight, from: to, to: action.drops[landed + 1].at, depart: time,
-      arrive: timeAdd(time, s.travelMs), pieces: remaining, landed: landed + 1 };
+      arrive: timeAdd(time, s.sides[actor].travelMs), pieces: remaining, landed: landed + 1 };
     if (canReserve(run, next, s, leg)) {
+      cooldown(run, s, next, to, time);
       run.flights.push(leg);
       return { state: { ...next, last }, actor };
     }
     next = land(next, s, actor, to, remaining);
   }
+  cooldown(run, s, next, to, time);
   const executed: Spread = remaining.length ? { ...action, drops: action.drops.slice(0, landed).concat({ at: to, count: flight.pieces.length }) } : action;
   return { state: finish({ ...next, ply: state.ply + 1, last }, s, actor), actor, action: executed,
     ...(remaining.length ? { label: 'Spread stopped' } : {}) };

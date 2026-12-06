@@ -459,11 +459,13 @@ test('simultak records single-move intermediate history and reveals adjacent sim
 test('kung-fu history records timestamped flights, filters hidden takeoffs while live, and settles flights on fork', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
-  const ks = settings({
-    order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2',
-    placementMs: 40, movementMs: 40, travelMs: 280,
-  });
-  ks.sides.W.fog = ks.sides.B.fog = true;
+  const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2' });
+  for (const side of Object.values(ks.sides)) {
+    side.fog = true;
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 280;
+  }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -510,4 +512,36 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   assert.equal(forkStones, 21);
   assert.equal(forkCaps, 1);
   assert.deepEqual(forked.state.board['2,0'], [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }]);
+});
+
+test('simultak and presets support split torus and split kung-fu timing', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const split = settings({ order: 'simultak', size: 3, tps: 'x3/2,x2/x3 1 2' });
+  Object.assign(split.sides.W, { torus: true, placementMs: 250, movementMs: 400, travelMs: 60 });
+  Object.assign(split.sides.B, { torus: false, void: 'remove', placementMs: 750, movementMs: 900, travelMs: 180 });
+  await a('/api/account', 'PATCH', {
+    presets: [{ name: 'Split', settings: split }, { name: 'Legacy', settings: { size: 3, torus: true, placementMs: 333 } }],
+  });
+  const saved = await a<{ account: { presets: { name: string; settings: Settings }[] } }>('/api/bootstrap');
+  assert.deepEqual([saved.account.presets[0].settings.sides.W.torus, saved.account.presets[0].settings.sides.B.torus], [true, false]);
+  assert.deepEqual([saved.account.presets[0].settings.sides.W.placementMs, saved.account.presets[0].settings.sides.B.placementMs], [250, 750]);
+  assert.deepEqual([saved.account.presets[1].settings.sides.W.torus, saved.account.presets[1].settings.sides.B.torus], [true, true]);
+  assert.equal(saved.account.presets[1].settings.sides.W.placementMs, 333);
+
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: split, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+
+  // W wraps (5,0)->(2,0) while B places at (2,0): conflict bans W from (2,0) under any wrapped representation.
+  await a(`${game}/action`, 'POST', { action: flat(5, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(2, 0) });
+  await a(`${game}/action`, 'POST', { action: flat(2, 0) }, 400);
+
+  // Next attempt: B spreads off-board from (0,1)->(-1,1) (void) while W places on (2,1): no torus collision!
+  await a(`${game}/action`, 'POST', { action: flat(5, 1) }); // wraps to (2,1) for W
+  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 1 }, drops: [{ at: { x: -1, y: 1 }, count: 1 }] } });
+  const resolved = await a<View>(game);
+  assert.deepEqual(resolved.state.board['2,1'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(resolved.state.board['0,1'], undefined);
 });

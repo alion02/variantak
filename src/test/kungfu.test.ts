@@ -9,9 +9,11 @@ const spread = (x: number, ...drops: number[]): Action => ({ type: 'spread', fro
   drops: drops.map(at => ({ at: { x: at, y: 0 }, count: 1 })) });
 function settings(tps = ''): Settings {
   const s = defaultSettings(5);
-  s.order = 'kung-fu'; s.opening = 'none'; s.travelMs = 100; s.placementMs = 350; s.movementMs = 200;
-  s.tps = tps;
-  for (const side of Object.values(s.sides)) { side.fill = side.flatOut = false; side.road = 'off'; }
+  s.order = 'kung-fu'; s.opening = 'none'; s.tps = tps;
+  for (const side of Object.values(s.sides)) {
+    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
+    side.fill = side.flatOut = false; side.road = 'off';
+  }
   return s;
 }
 
@@ -301,4 +303,49 @@ test('every kung-fu change carries an atomic flights snapshot conserving stones 
     assert.equal(whiteStones, 21);
     assert.equal(whiteCaps, 1);
   }
+});
+
+test('split kung-fu timings and torus apply per player and stack controller', () => {
+  const s = settings('x5/x5/x5/x5/21,21,x3 1 2');
+  Object.assign(s.sides.W, { placementMs: 300, movementMs: 200, travelMs: 80, torus: true });
+  Object.assign(s.sides.B, { placementMs: 700, movementMs: 500, travelMs: 250, torus: false });
+  const run = createKungFu(1000);
+  let state = initialState(s);
+
+  // White wraps placements and premove cancellations; Black rejects off-board placements.
+  submitKungFu(run, state, s, flatAt(8), 'W', 1500);
+  assert.equal(cancelKungFu(run, s, flatAt(3), 'W'), true);
+  assert.throws(() => submitKungFu(run, state, s, flatAt(5), 'B', 1500), /Cannot place/);
+
+  submitKungFu(run, state, s, flatAt(8), 'W', 4000); // wraps to (3, 0)
+  submitKungFu(run, state, s, flatAt(2, 'C'), 'B', 4000);
+  for (const ev of runKungFu(run, state, s, 4000)) state = ev.state;
+  assert.equal(run.placements.W, 4300);
+  assert.equal(run.placements.B, 4700);
+  assert.equal(run.squares['3,0'], 4200);
+  assert.equal(run.squares['2,0'], 4500);
+
+  // White spreads 1 stone off [B, W] at a1 across the torus seam to e1:
+  // a1 is now controlled by B (movementMs 500), while W flies at W.travelMs (80) to e1 (movementMs 200).
+  submitKungFu(run, state, s, spread(0, -1), 'W', 4010);
+  state = runKungFu(run, state, s, 4010)[0].state;
+  assert.equal(run.squares['0,0'], 4510);
+  assert.equal(run.flights[0].arrive, 4090);
+  state = runKungFu(run, state, s, 4090)[0].state;
+  assert.equal(run.squares['4,0'], 4290);
+
+  // White spreads [B, W] from b1 -> b2 -> b3, but Black drops a capstone on b3 mid-flight:
+  // fallback drops W on top of B at b2, so b2 cools down for W (200ms), not B (500ms).
+  submitKungFu(run, state, s, {
+    type: 'spread', from: { x: 1, y: 0 }, drops: [{ at: { x: 1, y: 1 }, count: 1 }, { at: { x: 1, y: 2 }, count: 1 }],
+  }, 'W', 4800);
+  state = runKungFu(run, state, s, 4800)[0].state;
+  s.sides.B.caps = 2;
+  state = { ...state, reserves: { ...state.reserves, B: { ...state.reserves.B, caps: 1 } } };
+  submitKungFu(run, state, s, flatAt(1, 'C', 2), 'B', 4820);
+  state = runKungFu(run, state, s, 4820)[0].state;
+  const stopped = runKungFu(run, state, s, 4880)[0];
+  assert.equal(stopped.label, 'Spread stopped');
+  assert.equal(stopped.state.board['1,1'].at(-1)?.color, 'W');
+  assert.equal(run.squares['1,1'], 5080);
 });

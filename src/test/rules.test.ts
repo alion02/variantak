@@ -27,23 +27,33 @@ function playOpening(opening: Settings['opening']): { s: Settings; before: State
 
 test('normalization validates input and merges asymmetric defaults independently', () => {
   const s = normalizeSettings({ size: 6, holes: ['A1', '0,0', 'f6'], komi: -0.5,
-    order: 'kung-fu', sides: { B: { walls: false, carry: 9, placeOnOwnStacks: true } } });
+    order: 'kung-fu', sides: { B: { walls: false, carry: 9, placeOnOwnStacks: true,
+      torus: true, placementMs: 4000, movementMs: 6000, travelMs: 500 } } });
   assert.equal(s.opening, 'none');
   assert.deepEqual(s.holes, ['0,0', '5,5']);
   assert.equal(s.sides.W.stones, 30);
   assert.equal(s.sides.W.carry, 6);
   assert.equal(s.sides.W.walls, true);
+  assert.equal(s.sides.W.torus, false);
+  assert.deepEqual([s.sides.W.placementMs, s.sides.W.movementMs, s.sides.W.travelMs], [8000, 12000, 1000]);
   assert.equal(s.sides.B.walls, false);
   assert.equal(s.sides.B.carry, 9);
   assert.equal(s.sides.B.placeOnOwnStacks, true);
   assert.equal(s.sides.W.placeOnOwnStacks, false);
   assert.throws(() => normalizeSettings({ sides: { B: { placeOnOwnStacks: 'false' } } }), /place on own stacks/i);
+  assert.equal(s.sides.B.torus, true);
+  assert.deepEqual([s.sides.B.placementMs, s.sides.B.movementMs, s.sides.B.travelMs], [4000, 6000, 500]);
+  const legacy = normalizeSettings({ torus: true, placementMs: 500, movementMs: 700, travelMs: 90, sides: { B: { torus: false, travelMs: 150 } } });
+  assert.deepEqual([legacy.sides.W.torus, legacy.sides.W.placementMs, legacy.sides.W.movementMs, legacy.sides.W.travelMs], [true, 500, 700, 90]);
+  assert.deepEqual([legacy.sides.B.torus, legacy.sides.B.placementMs, legacy.sides.B.movementMs, legacy.sides.B.travelMs], [false, 500, 700, 150]);
   assert.throws(() => normalizeSettings({ size: 10 }), /size/i);
   assert.throws(() => normalizeSettings({ komi: 0.25 }), /half-integer/);
   assert.throws(() => normalizeSettings({ holes: ['f6'] }), /hole/i);
   assert.throws(() => normalizeSettings({ opening: 'pie', order: 'simultak' }), /opening/i);
   assert.throws(() => normalizeSettings({ sides: { W: { carry: 0 } } }), /carry/i);
   assert.throws(() => normalizeSettings({ sides: { W: { voidCaps: 'yes' } } }), /void/i);
+  assert.throws(() => normalizeSettings({ sides: { W: { travelMs: 0 } } }), /travel/i);
+  assert.throws(() => normalizeSettings({ sides: { B: { torus: 'yes' } } }), /torus/i);
 });
 
 test('reads TPS bottom-first stacks, active color, reserve counts and a duck', () => {
@@ -485,4 +495,39 @@ test('settleFlights and formatTPS round-trip stacks, duck, swap debt, wall crush
   const tpsMid = formatTPS(mid, s, [flights[1], flights[2]]);
   const roundTrip = initialState({ ...s, tps: tpsMid });
   assert.deepEqual(roundTrip.board['1,0'], [piece('B'), piece('W', 'C')]);
+});
+
+test('split torus applies per player to spreads, roads, crossroads, fog visibility, and bans', () => {
+  const s = normalizeSettings({
+    ...open, size: 4,
+    sides: { W: { torus: true, fog: true, road: 'crossroads' }, B: { torus: false, fog: true, road: 'on' } },
+  });
+  const wrapBoard = active(s, { '0,0': [piece('W')], '0,2': [piece('B')] });
+  // White wraps around the board seam; Black cannot.
+  assert.equal(legalSpreadSteps(wrapBoard, s, p(0, 0), 1, [], 'W').some(d => d.at.x === 3 && d.at.y === 0), true);
+  assert.equal(legalSpreadSteps(wrapBoard, s, p(0, 2), 1, [], 'B').some(d => d.at.x === 3 && d.at.y === 2), false);
+  assert.doesNotThrow(() => applyAction(wrapBoard, s, spread(p(0, 0), [3, 0, 1]), 'W'));
+  assert.throws(() => applyAction({ ...wrapBoard, turn: 'B' }, s, spread(p(0, 2), [3, 2, 1]), 'B'), /drop/);
+
+  // Fog visibility wraps across edges only for White.
+  assert.deepEqual([...visibleSquares(wrapBoard, s, 'W')].sort(), ['0,0', '0,1', '0,3', '1,0', '3,0']);
+  assert.deepEqual([...visibleSquares(wrapBoard, s, 'B')].sort(), ['0,1', '0,2', '0,3', '1,2']);
+
+  // Coordinate normalization in impacted/actionId/hasLegalAction respects each player's torus rule.
+  assert.deepEqual(impacted(place(4, 1), s, 'W'), ['0,1']);
+  assert.deepEqual(impacted(place(4, 1), s, 'B'), ['4,1']);
+  assert.equal(actionId(place(4, 1), s, 'W'), actionId(place(0, 1), s, 'W'));
+  assert.notEqual(actionId(place(4, 1), s, 'B'), actionId(place(0, 1), s, 'B'));
+
+  // An S-shaped path spanning x=0..3 without closing a torus loop is a planar road for B, not a torus road for W.
+  const whiteSpan = active(s, {
+    '0,0': [piece('W')], '1,0': [piece('W')], '1,1': [piece('W')], '2,1': [piece('W')], '3,1': [piece('W')],
+  });
+  assert.equal(hasRoad(whiteSpan, s, 'W'), false);
+  const blackSpan = active(s, {
+    '0,0': [piece('B')], '1,0': [piece('B')], '1,1': [piece('B')], '2,1': [piece('B')], '3,1': [piece('B')],
+  });
+  assert.equal(hasRoad(blackSpan, s, 'B'), true);
+  // White has crossroads, so completing Black's planar road wins for White.
+  assert.deepEqual(finish(blackSpan, s, 'W').result, { winner: 'W', reason: 'road' });
 });

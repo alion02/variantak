@@ -2,7 +2,7 @@ import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
 import { coalesceRefresh } from './refresh.js';
-import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
+import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, isStepEntry, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
@@ -90,11 +90,12 @@ function openCreate(source?: GameSource, settings?: Settings) {
 function tagList(s: Settings): string[] {
   const {W,B} = s.sides;
   const turnless = s.order === 'simultak' || s.order === 'kung-fu';
+  const active = (side: Side) => s.order === 'kung-fu' ? side : {...side, placementMs: 0, movementMs: 0, travelMs: 0};
   const either = <K extends 'snak'|'void'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
   const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
   return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
     ...(s.order !== 'alternating' ? [s.order] : []), ...((turnless ? s.opening === 'swap' : s.opening !== 'swap') ? [openingTags[s.opening]] : []),
-    ...(s.torus ? ['torus'] : []), ...(JSON.stringify(W) !== JSON.stringify(B) ? ['asym'] : []),
+    ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
     ...(W.placeOnOwnStacks || B.placeOnOwnStacks ? ['Place on own stacks'] : []),
     ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
     ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
@@ -561,7 +562,7 @@ async function submit(action: Action) {
       const current = timeline.current;
       const base = settleFlights(current.state, settings, current.flights);
       const state = applyAction(base, settings, action, c, {ignoreTurn:true, strictFog:true});
-      timeline.append({state,action,actor:c},notation(action,settings),page==='sandbox',settings); statusText=''; renderTable();
+      timeline.append({state,action,actor:c},notation(action,settings,c),page==='sandbox',settings); statusText=''; renderTable();
     } catch (err) { anError(err); }
     return;
   }
@@ -623,15 +624,15 @@ function setPrefs(next: Prefs, sync = true) {
   }
 }
 function showRules(s: Settings) {
-  const rows = ['Stones','Capstones','Carry','Clock','Walls','Place on own stacks','Roads','Board fill','Flat out','Snak','Duck','Void','Void caps','Fog'];
+  const kung = s.order === 'kung-fu';
+  const rows = ['Stones','Capstones','Carry','Clock',...(kung ? ['Placement cooldown','Square cooldown','Travel per square'] : []),'Walls','Place on own stacks','Roads','Board fill','Flat out','Torus','Snak','Duck','Void','Void caps','Fog'];
   const columns = (c: Color) => {
     const v = s.sides[c];
-    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',v.walls,v.placeOnOwnStacks ?? false,v.road,v.fill,v.flatOut,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));
+    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',...(kung ? [`${v.placementMs} ms`,`${v.movementMs} ms`,`${v.travelMs} ms`] : []),v.walls,v.placeOnOwnStacks ?? false,v.road,v.fill,v.flatOut,v.torus,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));
   };
   const w=columns('W'), b=columns('B');
-  const mainRules = `${s.size}x${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}${s.torus ? ' / Torus' : ''}`;
-  const timing = s.order==='kung-fu' ? `<p class="muted">Placement ${s.placementMs} ms / Square ${s.movementMs} ms / Travel ${s.travelMs} ms</p>` : '';
-  showDialog('Game rules',`<div class="dialog-body"><div><p class="muted">${esc(mainRules)}</p>${timing}</div><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
+  const mainRules = `${s.size}x${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}`;
+  showDialog('Game rules',`<div class="dialog-body"><p class="muted">${esc(mainRules)}</p><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
 }
 function help() {
   showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);

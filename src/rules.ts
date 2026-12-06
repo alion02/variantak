@@ -7,12 +7,16 @@ export type Side = {
   caps: number;
   base: number;
   increment: number;
+  placementMs: number;
+  movementMs: number;
+  travelMs: number;
   carry: number;
   walls: boolean;
   placeOnOwnStacks: boolean;
   road: 'on' | 'crossroads' | 'off';
   fill: boolean;
   flatOut: boolean;
+  torus: boolean;
   snak: 'off' | 'full' | 'snake' | 'unique' | 'stutterstep';
   duck: boolean;
   void: 'off' | 'return' | 'remove';
@@ -24,13 +28,9 @@ export type Settings = {
   holes: string[];
   komi: number;
   opening: 'swap' | 'none' | 'double' | 'danish' | 'noedge' | 'pie';
-  torus: boolean;
   sides: Record<Color, Side>;
   order: 'alternating' | 'doubled' | 'thue-morse' | 'simultak' | 'kung-fu';
   tps: string;
-  placementMs: number;
-  movementMs: number;
-  travelMs: number;
 };
 export type Drop = { at: Pos; count: number };
 export type Action = (
@@ -96,11 +96,11 @@ function wrap(p: Pos, size: number): Pos {
   return { x: mod(p.x), y: mod(p.y) };
 }
 
-function at(p: Pos, settings: Settings): Pos {
+function at(p: Pos, settings: Settings, actor: Color): Pos {
   if (!p || !Number.isSafeInteger(p.x) || !Number.isSafeInteger(p.y)) {
     throw new Error('Invalid square');
   }
-  return settings.torus ? wrap(p, settings.size) : { x: p.x, y: p.y };
+  return settings.sides[actor].torus ? wrap(p, settings.size) : { x: p.x, y: p.y };
 }
 
 function playable(p: Pos, settings: Settings): boolean {
@@ -139,12 +139,16 @@ export function defaultSettings(size = 5): Settings {
     caps: size < 5 ? 0 : size < 7 ? 1 : size < 9 ? 2 : 3,
     base: 300,
     increment: 5,
+    placementMs: 8000,
+    movementMs: 12000,
+    travelMs: 1000,
     carry: size,
     walls: true,
     placeOnOwnStacks: false,
     road: 'on',
     fill: true,
     flatOut: true,
+    torus: false,
     snak: 'off',
     duck: false,
     void: 'off',
@@ -152,9 +156,8 @@ export function defaultSettings(size = 5): Settings {
     fog: false,
   };
   return {
-    size, holes: [], komi: 0, opening: 'swap', torus: false,
+    size, holes: [], komi: 0, opening: 'swap',
     sides: { W: { ...side }, B: { ...side } }, order: 'alternating', tps: '',
-    placementMs: 8000, movementMs: 12000, travelMs: 1000,
   };
 }
 
@@ -191,7 +194,10 @@ export function normalizeSettings(input: unknown): Settings {
   const max = Number.MAX_SAFE_INTEGER;
   settings.komi = num(raw.komi, 0, 'komi', -max / 2, max / 2, false);
   if (!Number.isSafeInteger(2 * settings.komi)) throw new Error('Komi must be an integer or half-integer');
-  settings.torus = bool(raw.torus, false, 'torus');
+  const torus = bool(raw.torus, false, 'torus');
+  const placementMs = num(raw.placementMs, settings.sides.W.placementMs, 'placement cooldown', 0, max);
+  const movementMs = num(raw.movementMs, settings.sides.W.movementMs, 'movement cooldown', 0, max);
+  const travelMs = num(raw.travelMs, settings.sides.W.travelMs, 'travel time', 1, max);
   settings.order = choice(raw.order, settings.order, ['alternating', 'doubled', 'thue-morse', 'simultak', 'kung-fu'], 'order');
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
   settings.opening = choice(raw.opening, turnless ? 'none' : settings.opening,
@@ -224,12 +230,16 @@ export function normalizeSettings(input: unknown): Settings {
     s.caps = num(given.caps, s.caps, 'caps', 0, max);
     s.base = num(given.base, s.base, 'base time', 0, max / 1000, false);
     s.increment = num(given.increment, s.increment, 'increment', 0, max / 1000, false);
+    s.placementMs = num(given.placementMs, placementMs, 'placement cooldown', 0, max);
+    s.movementMs = num(given.movementMs, movementMs, 'movement cooldown', 0, max);
+    s.travelMs = num(given.travelMs, travelMs, 'travel time', 1, max);
     s.carry = num(given.carry, s.carry, 'carry limit', 1, 9);
     s.walls = bool(given.walls, s.walls, 'walls');
     s.placeOnOwnStacks = bool(given.placeOnOwnStacks, s.placeOnOwnStacks, 'place on own stacks');
     s.road = choice(given.road, s.road, ['on', 'crossroads', 'off'], 'roads');
     s.fill = bool(given.fill, s.fill, 'board fill');
     s.flatOut = bool(given.flatOut, s.flatOut, 'flat out');
+    s.torus = bool(given.torus, torus, 'torus');
     s.snak = choice(given.snak, s.snak, ['off', 'full', 'snake', 'unique', 'stutterstep'], 'snak');
     s.duck = bool(given.duck, s.duck, 'duck');
     s.void = choice(given.void, s.void, ['off', 'return', 'remove'], 'void');
@@ -237,9 +247,6 @@ export function normalizeSettings(input: unknown): Settings {
     s.fog = bool(given.fog, s.fog, 'fog');
   }
 
-  settings.placementMs = num(raw.placementMs, settings.placementMs, 'placement cooldown', 0, max);
-  settings.movementMs = num(raw.movementMs, settings.movementMs, 'movement cooldown', 0, max);
-  settings.travelMs = num(raw.travelMs, settings.travelMs, 'travel time', 1, max);
   if (raw.tps !== undefined) {
     if (typeof raw.tps !== 'string') throw new Error('Invalid TPS');
     settings.tps = raw.tps.trim();
@@ -507,17 +514,17 @@ function startSpread(ctx: SpreadContext, actor: Color, from: Pos, carry: number)
   return { at: from, board, remaining: stack.slice(-carry), lost: [], direction: -1, visited: [k] };
 }
 
-function neighbor(p: Pos, direction: number, settings: Settings): Pos {
+function neighbor(p: Pos, direction: number, size: number, torus: boolean): Pos {
   const dir = DIRS[direction];
   const next = { x: p.x + dir.x, y: p.y + dir.y };
-  return settings.torus ? wrap(next, settings.size) : next;
+  return torus ? wrap(next, size) : next;
 }
 
 function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor | undefined {
   const { settings, side, state } = ctx;
   if (!Number.isSafeInteger(count) || count < 1 || count > cursor.remaining.length) return;
   const k = key(p);
-  const direction = DIRS.findIndex((_, i) => key(neighbor(cursor.at, i, settings)) === k);
+  const direction = DIRS.findIndex((_, i) => key(neighbor(cursor.at, i, settings.size, side.torus)) === k);
   if (direction < 0 || duckAt(state, p)) return;
   if (side.snak === 'unique' && cursor.visited.includes(k)) return;
   if (cursor.direction >= 0) {
@@ -546,7 +553,7 @@ function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor
 
 function* continuations(ctx: SpreadContext, cursor: Cursor): Generator<{ drop: Drop; next: Cursor }> {
   for (let d = 0; d < DIRS.length; d++) {
-    const p = neighbor(cursor.at, d, ctx.settings);
+    const p = neighbor(cursor.at, d, ctx.settings.size, ctx.side.torus);
     for (let count = 1; count <= cursor.remaining.length; count++) {
       const next = step(ctx, cursor, p, count);
       if (next) yield { drop: { at: p, count }, next };
@@ -568,9 +575,9 @@ export function legalSpreadSteps(
   if (state.result) return [];
   const ctx = { state, settings, side: settings.sides[actor], visible };
   try {
-    let cursor = startSpread(ctx, actor, at(from, settings), carry);
+    let cursor = startSpread(ctx, actor, at(from, settings, actor), carry);
     for (const drop of drops) {
-      const next = step(ctx, cursor, at(drop.at, settings), drop.count);
+      const next = step(ctx, cursor, at(drop.at, settings, actor), drop.count);
       if (!next) return [];
       cursor = next;
     }
@@ -600,7 +607,7 @@ export function applyAction(
     // Exhaustion depends on the round's conflict bans, which are owned by the caller.
     if (settings.order !== 'simultak') throw new Error('Cannot pass');
   } else if (action.type === 'place') {
-    const p = at(action.at, settings);
+    const p = at(action.at, settings, actor);
     const k = key(p);
     if (duckAt(state, p) && !options.strictFog && settings.sides[actor].fog && !duckKnown(state, settings, actor)) {
       return next; // A blind probe into the hidden duck, like one into a hidden stack.
@@ -625,9 +632,9 @@ export function applyAction(
     }
     const carry = action.drops.reduce((sum, drop) => sum + drop.count, 0);
     const ctx = { state, settings, side: settings.sides[actor], visible: options.visible };
-    let cursor = startSpread(ctx, actor, at(action.from, settings), carry);
+    let cursor = startSpread(ctx, actor, at(action.from, settings, actor), carry);
     for (const drop of action.drops) {
-      const moved = step(ctx, cursor, at(drop.at, settings), drop.count);
+      const moved = step(ctx, cursor, at(drop.at, settings, actor), drop.count);
       if (!moved) throw new Error('Illegal spread drop');
       cursor = moved;
     }
@@ -646,7 +653,7 @@ export function applyAction(
         // If the action fills the last playable square, there is nowhere to move the duck.
         if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result) throw new Error('Choose an empty square for the duck');
       } else {
-        const p = at(action.duck, settings);
+        const p = at(action.duck, settings, actor);
         if (!playable(p, settings) || duckAt(state, p) || next.board[key(p)]?.length) {
           throw new Error('The duck needs a new empty square');
         }
@@ -658,19 +665,19 @@ export function applyAction(
     }
   }
   const footprint = options.skipDuck && action.duck !== undefined ? { ...action, duck: undefined } : action;
-  next.last = impacted(footprint, settings).filter(k => playable(fromKey(k), settings)).map(fromKey);
+  next.last = impacted(footprint, settings, actor).filter(k => playable(fromKey(k), settings)).map(fromKey);
   return options.deferEnd ? next : finish(next, settings, actor);
 }
 
-export function impacted(action: Action, settings: Settings): string[] {
+export function impacted(action: Action, settings: Settings, actor: Color = 'W'): string[] {
   const positions = action.type === 'place' ? [action.at]
     : action.type === 'spread' ? [action.from, ...action.drops.map(drop => drop.at)] : [];
   if (action.duck !== undefined) positions.push(action.duck);
-  return [...new Set(positions.map(p => key(at(p, settings))))];
+  return [...new Set(positions.map(p => key(at(p, settings, actor))))];
 }
 
-export function actionId(action: Action, settings?: Settings): string {
-  const id = (p: Pos) => key(settings ? at(p, settings) : p);
+export function actionId(action: Action, settings?: Settings, actor: Color = 'W'): string {
+  const id = (p: Pos) => key(settings ? at(p, settings, actor) : p);
   const parts: (string | number)[] = [action.type];
   if (action.type === 'place') parts.push(id(action.at), action.kind);
   if (action.type === 'spread') {
@@ -692,6 +699,7 @@ export function flatCount(state: State, settings: Settings): Record<Color, numbe
 
 /** Find a spanning component, or a cycle with nonzero translation on a torus. */
 export function hasRoad(state: State, settings: Settings, color: Color): boolean {
+  const { torus } = settings.sides[color];
   // The map stores a lift of each component into the unwrapped plane.
   const visited = new Map<string, Pos>();
   const roadPiece = (p: Pos) => {
@@ -710,9 +718,9 @@ export function hasRoad(state: State, settings: Settings, color: Color): boolean
       right ||= p.x === settings.size - 1;
       bottom ||= p.y === 0;
       topEdge ||= p.y === settings.size - 1;
-      if (!settings.torus && ((left && right) || (bottom && topEdge))) return true;
+      if (!torus && ((left && right) || (bottom && topEdge))) return true;
       for (let d = 0; d < DIRS.length; d++) {
-        const next = neighbor(p, d, settings);
+        const next = neighbor(p, d, settings.size, torus);
         if (!playable(next, settings) || !roadPiece(next)) continue;
         const k = key(next);
         const nextLift = { x: lift.x + DIRS[d].x, y: lift.y + DIRS[d].y };
@@ -720,7 +728,7 @@ export function hasRoad(state: State, settings: Settings, color: Color): boolean
         if (!previous) {
           visited.set(k, nextLift);
           queue.push(next);
-        } else if (settings.torus && (previous.x !== nextLift.x || previous.y !== nextLift.y)) {
+        } else if (torus && (previous.x !== nextLift.x || previous.y !== nextLift.y)) {
           return true;
         }
       }
@@ -771,7 +779,7 @@ export function visibleSquares(state: State, settings: Settings, color: Color): 
     for (const { p, n, dir } of queue) {
       for (let d = 0; d < DIRS.length; d++) {
         if (!free && dir >= 0 && d !== dir) continue;
-        const q = neighbor(p, d, settings);
+        const q = neighbor(p, d, settings.size, side.torus);
         const k = key(q);
         if (visited.has(k)) continue;
         if (duckAt(state, q)) { seen.add(k); continue; } // The duck is seen but blocks the way.
@@ -799,8 +807,8 @@ function* completedSpreads(ctx: SpreadContext, cursor: Cursor, drops: Drop[] = [
 
 export function hasLegalAction(state: State, settings: Settings, color: Color, banned: Action[] = []): boolean {
   if (state.result) return false;
-  const ids = new Set(banned.map(action => actionId(action, settings)));
-  const allowed = (action: Action) => !ids.has(actionId(action, settings));
+  const ids = new Set(banned.map(action => actionId(action, settings, color)));
+  const allowed = (action: Action) => !ids.has(actionId(action, settings, color));
   const options = { ignoreTurn: true, deferEnd: true, deferTurn: true, strictFog: true };
   const test = (action: Action): boolean => {
     if (!needsDuck(settings, color, action.type) && !allowed(action)) return false;
