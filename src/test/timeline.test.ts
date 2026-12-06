@@ -176,7 +176,7 @@ test('notation and entryLabel show snak paths, wrapping, duck targets, and confl
   const torus = structuredClone(settings);
   torus.sides.W.torus = true;
   torus.sides.B.void = 'remove';
-  assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus, 'W'), '2e1>1+1 / Db2');
+  assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus, 'W'), '2e1>1+1@b2');
   assert.equal(notation({ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: -1, y: 0 }, count: 1 }] }, torus, 'B'), 'a1<');
   const dummy = initialState(settings);
   assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');

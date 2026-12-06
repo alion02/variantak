@@ -51,7 +51,7 @@ export function notation(action: Action | undefined, settings: Settings, actor?:
       break;
     }
   }
-  return ptn + (action.duck ? ` / D${coord(action.duck)}` : '');
+  return ptn + (action.duck ? `@${coord(action.duck)}` : '');
 }
 
 export function entryLabel(entry: Entry, settings: Settings): string {
