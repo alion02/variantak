@@ -68,6 +68,29 @@ test('one leg is published at a time; reservations permit a flat but reject a bl
   assert.equal(run.squares['2,0'], 4400);
 });
 
+test('stack placements respect reservations, reset cooldowns and cancel premoves for the old stack', () => {
+  const s = settings('x5/x5/x5/x5/1,2,x3 1 2');
+  s.sides.B.placeOnOwnStacks = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  run.squares['1,0'] = 4200;
+  submitKungFu(run, state, s, spread(1, 2), 'B', 4000);
+  submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  // A cap would prevent White's promised arrival onto Black's flat.
+  submitKungFu(run, state, s, flatAt(1, 'C'), 'B', 4010);
+  assert.deepEqual(runKungFu(run, state, s, 4010), []);
+  assert.equal(run.placements.B, undefined);
+  submitKungFu(run, state, s, flatAt(1), 'B', 4020);
+  state = runKungFu(run, state, s, 4020)[0].state;
+  assert.deepEqual(state.board['1,0'].map(p => p.color), ['B', 'B']);
+  assert.equal(run.placements.B, 4370);
+  assert.equal(run.squares['1,0'], 4220);
+  assert.deepEqual(run.pending, []);
+  state = runKungFu(run, state, s, 4100)[0].state;
+  assert.deepEqual(state.board['1,0'].map(p => p.color), ['B', 'B', 'W']);
+});
+
 test('a later impossible reservation truncates the recorded spread and drops the rest', () => {
   const s = settings('x5/x5/x5/x5/11C,x4 1 2');
   const run = createKungFu(1000);

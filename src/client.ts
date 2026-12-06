@@ -2,7 +2,7 @@ import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
 import { coalesceRefresh } from './refresh.js';
-import { applyAction, forcedPlacement, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
+import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, isStepEntry, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
@@ -95,6 +95,7 @@ function tagList(s: Settings): string[] {
   return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
     ...(s.order !== 'alternating' ? [s.order] : []), ...((turnless ? s.opening === 'swap' : s.opening !== 'swap') ? [openingTags[s.opening]] : []),
     ...(s.torus ? ['torus'] : []), ...(JSON.stringify(W) !== JSON.stringify(B) ? ['asym'] : []),
+    ...(W.placeOnOwnStacks || B.placeOnOwnStacks ? ['Place on own stacks'] : []),
     ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
     ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
     W.base === B.base && W.increment === B.increment ? clock(W.base,W.increment) : `${clock(W.base,W.increment)} / ${clock(B.base,B.increment)}`];
@@ -250,7 +251,7 @@ function shell() {
       <div class="sidebar-section clock-box" id="clocks" hidden></div>
       <div class="move-table" id="move-table"></div>
       <div class="sidebar-section replay"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first','First position','first')}${tool('prev','Previous position','prev')}${tool('next','Next position','next')}${tool('last','Latest position','last')}</div><div class="branch-manager" id="branch-manager" hidden></div></div>
-      <div class="sidebar-section piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F','Flat','flat'],['S','Wall','wall'],['C','Cap','cap']].map(([k,l,i])=>`<button type="button" data-kind="${k}" aria-pressed="${k==='F'}">${icon(i)}${l}</button>`).join('')}</div></div>
+      <div class="sidebar-section piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F','Flat','flat'],['S','Wall','wall'],['C','Cap','cap']].map(([k,l,i])=>`<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
       <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div>
     </aside>
   </div>`;
@@ -271,10 +272,8 @@ function shell() {
     }
   };
   for (const [id,delta] of [['first',-Infinity],['prev',-1],['next',1],['last',Infinity]] as const) $(`#${id}`).onclick = () => stepTimeline(delta);
-  main.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => b.onclick = () => {
-    const kind = b.dataset.kind as Kind;
-    board!.setKind(kind);
-    syncPieces();
+  main.querySelectorAll<HTMLButtonElement>('#piece-panel [data-kind]').forEach(b => {
+    b.onclick = () => board!.toggleKind(b.dataset.kind as Kind);
   });
   renderTable();
 }
@@ -287,17 +286,12 @@ function syncPieces() {
   const panel = main.querySelector<HTMLElement>('#piece-panel'); if (!panel || !timeline || !board) return;
   const display = page === 'sandbox' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
   panel.hidden = !display;
-  const who = actor(); const can = interactive();
-  const setting = boardSettings();
-  const rawState = currentState();
-  const state = (page === 'sandbox' || game?.status === 'finished') && timeline.current.flights?.length
-    ? settleFlights(rawState, setting, timeline.current.flights) : rawState;
-  const actualKind = board.selectedKind;
-  const opening = !!who && forcedPlacement(state, setting, who);
+  const table = board;
+  const can = interactive();
   panel.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => {
-    const k = b.dataset.kind as Kind;
-    b.setAttribute('aria-pressed',String(k===actualKind));
-    b.disabled = !can || !who || (k !== 'F' && opening) || (k === 'C' ? !state.reserves[who!]?.caps : k === 'S' && !setting.sides[who!]?.walls);
+    const kind = b.dataset.kind as Kind;
+    b.setAttribute('aria-pressed', String(kind === table.selectedKind));
+    b.disabled = !can || !table.canSelectKind(kind);
   });
 }
 function kungFuEnd(): number | undefined {
@@ -629,10 +623,10 @@ function setPrefs(next: Prefs, sync = true) {
   }
 }
 function showRules(s: Settings) {
-  const rows = ['Stones','Capstones','Carry','Clock','Walls','Roads','Board fill','Flat out','Snak','Duck','Void','Void caps','Fog'];
+  const rows = ['Stones','Capstones','Carry','Clock','Walls','Place on own stacks','Roads','Board fill','Flat out','Snak','Duck','Void','Void caps','Fog'];
   const columns = (c: Color) => {
     const v = s.sides[c];
-    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',v.walls,v.road,v.fill,v.flatOut,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));
+    return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',v.walls,v.placeOnOwnStacks ?? false,v.road,v.fill,v.flatOut,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));
   };
   const w=columns('W'), b=columns('B');
   const mainRules = `${s.size}x${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}${s.torus ? ' / Torus' : ''}`;
@@ -640,7 +634,7 @@ function showRules(s: Settings) {
   showDialog('Game rules',`<div class="dialog-body"><div><p class="muted">${esc(mainRules)}</p>${timing}</div><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
 }
 function help() {
-  showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
+  showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {

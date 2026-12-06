@@ -9,6 +9,7 @@ export type Side = {
   increment: number;
   carry: number;
   walls: boolean;
+  placeOnOwnStacks: boolean;
   road: 'on' | 'crossroads' | 'off';
   fill: boolean;
   flatOut: boolean;
@@ -119,6 +120,18 @@ function top(stack: Piece[] | undefined): Piece | undefined {
   return stack?.[stack.length - 1];
 }
 
+/** Check only the target stack. Control and the variant flag follow the actor, even in swap. */
+export function canPlaceOnStack(top: Piece, kind: Kind, actor: Color, settings: Settings): boolean {
+  return settings.sides[actor].placeOnOwnStacks === true && top.color === actor &&
+    (top.kind === 'F' || (top.kind === 'S' && kind === 'C'));
+}
+
+/** Append a legal hand, flattening the wall it covers without mutating the original stack. */
+function coverStack(stack: Piece[], pieces: Piece[]): Piece[] {
+  const target = top(stack);
+  return target?.kind === 'S' ? [...stack.slice(0, -1), { ...target, kind: 'F' }, ...pieces] : [...stack, ...pieces];
+}
+
 export function defaultSettings(size = 5): Settings {
   if (!Number.isInteger(size) || size < 3 || size > 9) throw new Error('Invalid board size');
   const side: Side = {
@@ -128,6 +141,7 @@ export function defaultSettings(size = 5): Settings {
     increment: 5,
     carry: size,
     walls: true,
+    placeOnOwnStacks: false,
     road: 'on',
     fill: true,
     flatOut: true,
@@ -212,6 +226,7 @@ export function normalizeSettings(input: unknown): Settings {
     s.increment = num(given.increment, s.increment, 'increment', 0, max / 1000, false);
     s.carry = num(given.carry, s.carry, 'carry limit', 1, 9);
     s.walls = bool(given.walls, s.walls, 'walls');
+    s.placeOnOwnStacks = bool(given.placeOnOwnStacks, s.placeOnOwnStacks, 'place on own stacks');
     s.road = choice(given.road, s.road, ['on', 'crossroads', 'off'], 'roads');
     s.fill = bool(given.fill, s.fill, 'board fill');
     s.flatOut = bool(given.flatOut, s.flatOut, 'flat out');
@@ -305,10 +320,7 @@ export function settleFlights(
       next = { ...next, reserves };
       continue;
     }
-    const target = next.board[k] ?? [];
-    const head = top(target);
-    const base = head?.kind === 'S' ? [...target.slice(0, -1), { ...head, kind: 'F' as const }] : target;
-    next = { ...next, board: { ...next.board, [k]: [...base, ...flight.pieces] } };
+    next = { ...next, board: { ...next.board, [k]: coverStack(next.board[k] ?? [], flight.pieces) } };
   }
   return next;
 }
@@ -526,12 +538,8 @@ function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor
     const stack = board[k] ?? [];
     const target = top(stack);
     if (target?.kind === 'C') return;
-    if (target?.kind === 'S') {
-      if (count !== 1 || remaining.length !== 0 || dropped[0].kind !== 'C') return;
-      board = { ...board, [k]: [...stack.slice(0, -1), { ...target, kind: 'F' }, ...dropped] };
-    } else {
-      board = { ...board, [k]: [...stack, ...dropped] };
-    }
+    if (target?.kind === 'S' && (count !== 1 || remaining.length !== 0 || dropped[0].kind !== 'C')) return;
+    board = { ...board, [k]: coverStack(stack, dropped) };
   }
   return { at: p, board, remaining, lost, direction, visited: [...cursor.visited, k] };
 }
@@ -598,14 +606,16 @@ export function applyAction(
       return next; // A blind probe into the hidden duck, like one into a hidden stack.
     }
     const pieces = placePieces(state, settings, actor, p, action.kind);
-    if (state.board[k]?.length) {
+    const stack = state.board[k] ?? [];
+    const target = top(stack);
+    if (target && !canPlaceOnStack(target, action.kind, actor, settings)) {
       if (!options.strictFog && settings.sides[actor].fog && !visibleSquares(state, settings, actor).has(k)) {
         return next; // A blind probe lost its turn, but its piece and duck stay where they were.
       }
       throw new Error('Square is occupied');
     }
     next = settleSwap(next, actor);
-    next.board = { ...state.board, [k]: pieces };
+    next.board = { ...state.board, [k]: coverStack(stack, pieces) };
     next.reserves = copyReserves(state.reserves);
     for (const piece of pieces) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']--;
   } else if (action.type === 'spread') {
@@ -812,8 +822,10 @@ export function hasLegalAction(state: State, settings: Settings, color: Color, b
   };
   if (canPie(state, settings, color) && allowed({ type: 'pie' })) return true;
   for (const p of squares(settings)) {
-    if (state.board[key(p)]?.length || duckAt(state, p)) continue;
+    if (duckAt(state, p)) continue;
+    const target = top(state.board[key(p)]);
     for (const kind of ['F', 'S', 'C'] as const) {
+      if (target && !canPlaceOnStack(target, kind, color, settings)) continue;
       if (test({ type: 'place', at: p, kind })) return true;
     }
   }

@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
+  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -95,8 +95,7 @@ export class Board {
   private vertical = false;
   private draft?: Draft;
   private pendingDuck?: { action: Action; state: State; targets: Set<string> };
-  private kind: Kind = 'F';
-  private pickedReserve = false;
+  private kind?: Kind; // An implicit flat on an empty square is not a reserve selection.
   private hover?: Pos;
   private focus?: Pos;
   private cells = new Map<string, HTMLButtonElement>();
@@ -134,18 +133,16 @@ export class Board {
     this.observer.observe(root);
   }
 
-  get selectedKind(): Kind { return this.kind; }
+  get selectedKind(): Kind | undefined { return this.kind; }
 
-  setKind(kind: Kind): void {
-    if (!this.canPlay()) return;
-    if (!this.canPlaceKind(kind)) {
-      this.status(`${KINDS[kind]} placement is unavailable.`);
-      return;
-    }
+  canSelectKind(kind: Kind): boolean { return this.canPlay() && this.canPlaceKind(kind); }
+
+  toggleKind(kind: Kind): void {
+    if (!this.canSelectKind(kind)) return;
+    if (this.kind === kind) { this.cancel(); return; }
     this.draft = undefined;
     this.pendingDuck = undefined;
     this.kind = kind;
-    this.pickedReserve = kind !== 'F';
     this.render();
     this.status(`${KINDS[kind]} selected.`, true);
   }
@@ -161,12 +158,12 @@ export class Board {
     const runtimeChanged = runtimeKey !== this.runtimeKey;
     const queued = new Set((options.runtime?.pending ?? []).map(p => actionId(p.action, options.settings)));
     for (const id of this.withdrawn) if (!queued.has(id)) this.withdrawn.delete(id);
-    const keepStatus = !!(this.draft || this.pendingDuck || this.pickedReserve);
+    const hadSelection = this.hasSelection;
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
       signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
     // Real time play keeps going while the board changes: keep the selected piece, and keep
     // a spread in hand unless the squares it uses changed under it.
-    if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearDraft();
+    if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearSelection();
     else if (stateChanged && this.draft && !this.draftSurvives(prev!.state, options.state)) this.draft = undefined;
     this.options = options;
     this.previousStateKey = stateKey;
@@ -176,10 +173,7 @@ export class Board {
       this.holes = new Set(options.settings.holes);
       this.allowedVisibility = options.visible ? new Set(options.visible) : undefined;
       if (this.draft && this.isFog(this.draft.from)) this.draft = undefined;
-      if ((this.kind !== 'F' || this.pickedReserve) && !this.canPlaceKind(this.kind)) {
-        this.kind = 'F';
-        this.pickedReserve = false;
-      }
+      if (this.kind && !this.canPlaceKind(this.kind)) this.kind = undefined;
       if (stateChanged && this.pendingDuck) this.refreshDuck();
       this.fit();
       this.render();
@@ -190,7 +184,7 @@ export class Board {
         this.startTimers();
       } else this.render();
     }
-    if (keepStatus && !this.draft && !this.pendingDuck && !this.pickedReserve) this.status('', true);
+    if (hadSelection && !this.hasSelection) this.status('', true);
   }
 
   destroy(): void {
@@ -209,12 +203,10 @@ export class Board {
   }
 
   cancel(): void {
-    const active = this.draft || this.pendingDuck || this.pickedReserve || this.kind !== 'F';
-    this.clearDraft();
-    if (active) {
-      this.render();
-      this.status('Selection cleared.');
-    }
+    if (!this.hasSelection) return;
+    this.clearSelection();
+    this.render();
+    this.status('Selection cleared.');
   }
 
   private get actor(): Color { return this.options!.actor ?? this.options!.state.turn; }
@@ -227,11 +219,12 @@ export class Board {
     return settings.order === 'simultak' || settings.order === 'kung-fu' || state.turn === this.actor;
   }
 
-  private clearDraft() {
+  private get hasSelection(): boolean { return !!(this.kind || this.draft || this.pendingDuck); }
+
+  private clearSelection() {
     this.draft = undefined;
     this.pendingDuck = undefined;
-    this.kind = 'F';
-    this.pickedReserve = false;
+    this.kind = undefined;
     this.lastStatus = '';
   }
 
@@ -279,9 +272,9 @@ export class Board {
   }
 
   private placementKind(alt: boolean): Kind | undefined {
-    if (this.pickedReserve) return this.canPlaceKind(this.kind) ? this.kind : undefined;
-    const kinds: Kind[] = alt ? ['C', 'S', 'F'] : ['F', 'S', 'C'];
-    return kinds.find(kind => this.canPlaceKind(kind));
+    if (alt) return (['C', 'S', 'F'] as const).find(k => this.canPlaceKind(k));
+    const kind = this.kind ?? 'F';
+    return this.canPlaceKind(kind) ? kind : undefined;
   }
 
   private boardStack(p: Pos): Piece[] {
@@ -294,10 +287,23 @@ export class Board {
       (this.isFog(p) || top(this.settledState.board[key(p)] ?? [])?.color === this.actor);
   }
 
-  private canPlaceAt(p: Pos): boolean {
-    if (this.isVoid(p) || this.boardStack(p).length || (!this.isFog(p) && this.settledState.board[key(p)]?.length) || sameOptional(this.duck, p)) return false;
+  /** Only an explicit left-click selection can turn an occupied square into a placement target. */
+  private placementAt(p: Pos, alt: boolean): Kind | undefined {
+    if (this.isVoid(p) || sameOptional(this.duck, p)) return;
     const n = this.settings.size - 1;
-    return !(this.settings.opening === 'noedge' && !this.settings.torus && this.actor === 'W' && this.openingSwap && (p.x === 0 || p.y === 0 || p.x === n || p.y === n));
+    if (this.settings.opening === 'noedge' && this.actor === 'W' && this.openingSwap &&
+        (p.x === 0 || p.y === 0 || p.x === n || p.y === n)) return;
+    if (!this.isFog(p)) {
+      // In a mid-flight replay, the clicked stack and the stack a branch starts from can differ.
+      const shown = this.options!.state.board[key(p)]?.at(-1);
+      const settled = this.settledState.board[key(p)]?.at(-1);
+      if (shown || settled) {
+        if (alt || !this.kind || !shown || !settled) return;
+        if (!canPlaceOnStack(shown, this.kind, this.actor, this.settings) ||
+            !canPlaceOnStack(settled, this.kind, this.actor, this.settings)) return;
+      }
+    }
+    return this.placementKind(alt);
   }
 
   private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
@@ -375,7 +381,7 @@ export class Board {
   }
 
   private pickup(at: Pos, how: DropCount) {
-    if (!this.canPick(at) || this.pickedReserve) return;
+    if (!this.canPick(at)) return;
     const stack = this.boardStack(at);
     const max = Math.min(this.carry, stack.length);
     let count = how === 'all' ? max : Math.min(max, Number(how));
@@ -385,6 +391,7 @@ export class Board {
       count = firstKept < 0 ? 0 : stack.length - firstKept - 1;
     }
     if (!count) return;
+    this.kind = undefined;
     this.draft = { from: at, held: stack.slice(-count), drops: [] };
     this.render();
     this.describeCarry();
@@ -533,6 +540,7 @@ export class Board {
       if (targets.size) {
         this.pendingDuck = { action, state, targets };
         this.draft = undefined;
+        this.kind = undefined;
         this.render();
         this.status('Choose an empty square for the duck.');
         return true;
@@ -552,7 +560,7 @@ export class Board {
 
   private submit(action: Action) {
     this.withdrawn.delete(actionId(action, this.settings));
-    this.clearDraft();
+    this.clearSelection();
     this.render();
     this.status('', true);
     this.onMove(action);
@@ -567,13 +575,11 @@ export class Board {
       return;
     }
     if (this.draft) { this.advance(at, alt); return; }
-    const queued = this.premoveClick(at, alt);
+    const kind = this.placementAt(at, alt);
+    const queued = this.premoveClick(at, kind);
     if (queued.cancels) { this.withdraw(queued.cancels); return; }
-    if (this.canPick(at) && !this.pickedReserve) { this.pickup(at, alt ? 1 : 'all'); return; }
-    if (!this.canPlaceAt(at)) return;
-    const kind = this.placementKind(alt);
     if (kind) this.propose({ type: 'place', at, kind });
-    else this.status('No pieces available to place.');
+    else if (alt || !this.kind) this.pickup(at, alt ? 1 : 'all');
   }
 
   /** This player's queued moves, as far as they are still shown. */
@@ -587,9 +593,8 @@ export class Board {
    * another placement replaces it. (A queued spread is canceled by lifting its stack and
    * putting it back down.)
    */
-  private premoveClick(at: Pos, alt: boolean): { cancels?: Premove; replaces?: Premove } {
+  private premoveClick(at: Pos, kind: Kind | undefined): { cancels?: Premove; replaces?: Premove } {
     const placement = this.premoves.find(p => p.action.type === 'place');
-    const kind = placement && this.canPlaceAt(at) ? this.placementKind(alt) : undefined;
     if (!placement || placement.action.type !== 'place' || !kind) return {};
     return same(placement.action.at, at) && placement.action.kind === kind ? { cancels: placement } : { replaces: placement };
   }
@@ -602,13 +607,9 @@ export class Board {
   }
 
   private selectReserve(kind: Kind, alt: boolean) {
-    if (!this.canPlay() || !this.canPlaceKind(kind)) return;
-    if (kind === 'C' && this.pickedReserve && this.kind === 'C') { this.cancel(); return; }
-    const next: Kind = kind !== 'F' || !this.canPlaceKind('S') ? kind :
-      this.pickedReserve && this.kind === 'S' ? 'F' : alt || this.pickedReserve && this.kind === 'F' ? 'S' : 'F';
-    this.setKind(next);
-    this.pickedReserve = true;
-    this.render();
+    // Flats and walls share a reserve pile; the dedicated sidebar buttons do not.
+    const wall = kind === 'F' && this.canPlaceKind('S') && this.kind !== 'S' && (alt || this.kind === 'F');
+    this.toggleKind(wall ? 'S' : kind);
   }
 
   /**
@@ -665,13 +666,13 @@ export class Board {
     const [type, a, b] = target.split(':');
     if (type === 'square') this.activate(position(a), alt);
     else if (type === 'reserve') this.selectReserve(b as Kind, alt);
-    else if (this.draft || this.pendingDuck || this.pickedReserve) this.cancel();
+    else if (this.hasSelection) this.cancel();
   }
 
   /** Mouse presses are handled by pointer events; a context menu key still drops or places the alternative. */
   private contextMenu = (event: MouseEvent) => {
     const target = this.targetOf(event.target);
-    if (target !== 'frame' || this.draft || this.pendingDuck || this.pickedReserve) event.preventDefault();
+    if (target !== 'frame' || this.hasSelection) event.preventDefault();
     if (!this.press && performance.now() - this.pressTime > 1000 && target) this.trigger(target, true);
   };
 
@@ -681,14 +682,14 @@ export class Board {
   }
 
   private outsideClick = (event: MouseEvent) => {
-    if ((this.draft || this.pendingDuck || this.pickedReserve) && !event.composedPath().includes(this.view) &&
+    if (this.hasSelection && !event.composedPath().includes(this.view) &&
         !(event.target instanceof Element && event.target.closest('button[data-kind]'))) this.cancel();
   };
 
   private handleKey = (event: KeyboardEvent) => {
     if (!this.canPlay() || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable],dialog[open]')) return;
-    if (event.key === 'Escape' && (this.draft || this.pendingDuck || this.pickedReserve)) {
+    if (event.key === 'Escape' && this.hasSelection) {
       event.preventDefault();
       this.cancel();
       return;
@@ -710,7 +711,7 @@ export class Board {
     if (how === undefined || (event.key === 'Enter' && !this.draft && event.target instanceof HTMLButtonElement)) return;
     if (!this.draft) {
       const at = this.hover ?? (onSquare ? this.focus : undefined);
-      if (!at || !this.canPick(at) || this.pickedReserve) return;
+      if (!at || !this.canPick(at)) return;
       event.preventDefault();
       this.pickup(at, how);
       return;
@@ -966,6 +967,12 @@ export class Board {
     for (const [id, cell] of this.cells) cell.tabIndex = id === key(p) ? 0 : -1;
   }
 
+  /** Keep a reserve ghost above the full-size part of its destination stack. */
+  private placementRise(at: Pos): number {
+    const stack = this.stackAt(at);
+    return SPACING * Math.min(stack.length, Math.max(1, this.carry));
+  }
+
   /** Ghosts preview what a click on the hovered square does, including to queued moves. */
   private renderHover() {
     if (!this.pieces || !this.options) return;
@@ -975,15 +982,17 @@ export class Board {
     const hovered = this.hover ?? (keyboard ? this.focus : undefined);
     const cell = hovered && this.cells.get(key(hovered));
     const live = !!cell && !!hovered && this.canPlay();
-    const click = live && !this.draft && !this.pendingDuck ? this.premoveClick(hovered, false) : {};
+    const kind = live && !this.pendingDuck && !this.draft ? this.placementAt(hovered, false) : undefined;
+    const click = kind ? this.premoveClick(hovered!, kind) : {};
     // On its own square the hover ghost shows what becomes of the queued placement.
     const queued = click.cancels ?? click.replaces;
     this.renderPremoves(queued?.action.type === 'place' && same(queued.action.at, hovered!) ? queued : undefined);
     if (!live || !cell.classList.contains('is-legal')) return;
     if (this.pendingDuck) this.put(this.pieces, this.piece('duck', { ghost: true }), this.point(hovered), 0, 40);
-    else if (!this.draft && !click.cancels && this.canPlaceAt(hovered)) {
-      const kind = this.placementKind(false);
-      if (kind) this.put(this.pieces, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), 0, 40);
+    else if (kind && !click.cancels) {
+      const piece = this.piece({ color: this.reserveColor, kind }, { ghost: true });
+      const z = Math.max(40, this.stackAt(hovered).length + 1);
+      this.put(this.pieces, piece, this.point(hovered), this.placementRise(hovered), z);
     }
   }
 
@@ -1052,7 +1061,7 @@ export class Board {
       const at = position(id);
       const legal = playing && (this.pendingDuck ? this.pendingDuck.targets.has(id) : this.draft ?
         same(this.current(this.draft), at) || moves.some(move => same(move.at, at)) :
-        !this.pickedReserve && this.canPick(at) || this.canPlaceAt(at) && !!this.placementKind(false));
+        !this.kind && this.canPick(at) || !!this.placementAt(at, false));
       cell.classList.toggle('is-legal', legal);
     }
 
@@ -1166,7 +1175,7 @@ export class Board {
         button.dataset.kind = kind;
         button.style.setProperty('--tak-zone', String(capZone));
         button.disabled = !this.canPlay() || !mine || !this.canPlaceKind(kind);
-        const selected = mine && this.pickedReserve && (kind === this.kind || kind === 'F' && this.kind === 'S');
+        const selected = mine && (kind === this.kind || kind === 'F' && this.kind === 'S');
         button.setAttribute('aria-pressed', String(selected));
         button.setAttribute('aria-label', `${COLORS[color]}: ${count} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
         button.title = kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
@@ -1220,7 +1229,7 @@ export class Board {
       const { action } = premove;
       if (action.type === 'place') {
         const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
-        this.put(layer, this.piece({ color, kind: action.kind }, { ghost: true }), this.point(action.at), 0, 1);
+        this.put(layer, this.piece({ color, kind: action.kind }, { ghost: true }), this.point(action.at), this.placementRise(action.at), 1);
         if (action.duck) this.put(layer, this.piece('duck', { ghost: true }), this.point(action.duck), 0, 1);
       } else if (action.type === 'spread') {
         // While its stack is in hand, the queued spread is about to be replaced or withdrawn.

@@ -1,6 +1,5 @@
 # Draft
 
-- add placing pieces on top of your own squares variant
 - possibly drawing in fog of war
 - add option: board holes are connectors (per color)
 - torus tak 2x2 sections or free pan infinite grid
