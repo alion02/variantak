@@ -90,7 +90,6 @@ export class Board {
   private options?: BoardOptions;
   private view = element('div', 'tak-board');
   private grid?: HTMLElement;
-  private pieces?: HTMLElement;
   private theme: BoardTheme = resolveTheme();
   private vertical = false;
   private draft?: Draft;
@@ -104,6 +103,7 @@ export class Board {
   private holes = new Set<string>();
   private flightLayer?: HTMLElement;
   private premoveLayer?: HTMLElement;
+  private hoverLayer?: HTMLElement;
   /** Premoves canceled here that the server has not dropped yet. */
   private withdrawn = new Set<string>();
   private frame = 0;
@@ -180,6 +180,7 @@ export class Board {
     } else if (runtimeChanged) {
       if (options.runtime) {
         this.renderFlights();
+        this.renderPremoves();
         this.renderHover();
         this.startTimers();
       } else this.render();
@@ -580,8 +581,8 @@ export class Board {
     }
     if (this.draft) { this.advance(at, alt); return; }
     const kind = this.placementAt(at, alt);
-    const queued = this.premoveClick(at, kind);
-    if (queued.cancels) { this.withdraw(queued.cancels); return; }
+    const queued = this.samePlacement(at, kind);
+    if (queued) { this.withdraw(queued); return; }
     if (kind) this.propose({ type: 'place', at, kind });
     else if (alt || !this.kind) this.pickup(at, alt ? 1 : 'all');
   }
@@ -592,19 +593,15 @@ export class Board {
     return pending.filter(p => p.actor === this.actor && !this.withdrawn.has(this.premoveId(p.actor, p.action)));
   }
 
-  /**
-   * What a click does to the queued placement: with its piece on its square it cancels it;
-   * another placement replaces it. (A queued spread is canceled by lifting its stack and
-   * putting it back down.)
-   */
-  private premoveClick(at: Pos, kind: Kind | undefined): { cancels?: Premove; replaces?: Premove } {
-    const placement = this.premoves.find(p => p.action.type === 'place');
-    if (!placement || placement.action.type !== 'place' || !kind) return {};
-    return same(placement.action.at, at) && placement.action.kind === kind ? { cancels: placement } : { replaces: placement };
+  /** A queued placement matching this square and piece; clicking it cancels the premove. */
+  private samePlacement(at: Pos, kind: Kind | undefined): Premove | undefined {
+    if (!kind) return;
+    return this.premoves.find(p => p.action.type === 'place' && same(p.action.at, at) && p.action.kind === kind);
   }
 
   private withdraw(premove: Premove) {
     this.withdrawn.add(this.premoveId(premove.actor, premove.action));
+    this.renderPremoves();
     this.renderHover();
     this.status(premove.action.type === 'spread' ? 'Queued spread canceled.' : 'Queued placement canceled.', true);
     this.onCancel?.(premove.action);
@@ -979,26 +976,24 @@ export class Board {
     return SPACING * Math.min(stack.length, Math.max(1, this.carry));
   }
 
-  /** Ghosts preview what a click on the hovered square does, including to queued moves. */
+  /** Ghosts preview what a click on the hovered square does. */
   private renderHover() {
-    if (!this.pieces || !this.options) return;
-    for (const previous of this.pieces.querySelectorAll('.is-ghost')) previous.remove();
+    const layer = this.hoverLayer;
+    if (!layer || !this.options) return;
+    layer.replaceChildren();
     // Keyboard focus stands in for the pointer; a square merely focused by a click does not.
     const keyboard = this.view.contains(document.activeElement) && document.activeElement!.matches(':focus-visible');
     const hovered = this.hover ?? (keyboard ? this.focus : undefined);
     const cell = hovered && this.cells.get(key(hovered));
-    const live = !!cell && !!hovered && this.canPlay();
-    const kind = live && !this.pendingDuck && !this.draft ? this.placementAt(hovered, false) : undefined;
-    const click = kind ? this.premoveClick(hovered!, kind) : {};
-    // On its own square the hover ghost shows what becomes of the queued placement.
-    const queued = click.cancels ?? click.replaces;
-    this.renderPremoves(queued?.action.type === 'place' && same(queued.action.at, hovered!) ? queued : undefined);
-    if (!live || !cell.classList.contains('is-legal')) return;
-    if (this.pendingDuck) this.put(this.pieces, this.piece('duck', { ghost: true }), this.point(hovered), 0, 40);
-    else if (kind && !click.cancels) {
-      const piece = this.piece({ color: this.reserveColor, kind }, { ghost: true });
-      const z = Math.max(40, this.stackAt(hovered).length + 1);
-      this.put(this.pieces, piece, this.point(hovered), this.placementRise(hovered), z);
+    if (!cell || !hovered || !this.canPlay() || !cell.classList.contains('is-legal')) return;
+    if (this.pendingDuck) {
+      this.put(layer, this.piece('duck', { ghost: true }), this.point(hovered), 0, 1);
+      return;
+    }
+    if (this.draft) return;
+    const kind = this.placementAt(hovered, false);
+    if (kind && !this.samePlacement(hovered, kind)) {
+      this.put(layer, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), this.placementRise(hovered), 1);
     }
   }
 
@@ -1072,7 +1067,7 @@ export class Board {
       cell.classList.toggle('is-legal', legal);
     }
 
-    const pieces = this.pieces = element('div', 'tak-pieces');
+    const pieces = element('div', 'tak-pieces');
     pieces.setAttribute('aria-hidden', 'true');
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const at = { x, y };
@@ -1083,11 +1078,13 @@ export class Board {
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
     this.premoveLayer = element('div', 'tak-premoves');
     this.premoveLayer.setAttribute('aria-hidden', 'true');
+    this.hoverLayer = element('div', 'tak-hover');
+    this.hoverLayer.setAttribute('aria-hidden', 'true');
     this.flightLayer = element('div', 'tak-flights');
     this.flightLayer.setAttribute('aria-hidden', 'true');
     this.countdown = element('div', 'tak-countdown');
     this.countdown.hidden = true;
-    grid.append(pieces, this.premoveLayer, this.flightLayer, this.countdown);
+    grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown);
 
     const parts: HTMLElement[] = [];
     if (prefs.turn !== false) parts.push(this.renderTurn());
@@ -1100,6 +1097,7 @@ export class Board {
     if (tab) tab.tabIndex = 0;
     if (this.restoreFocus && tab) tab.focus({ preventScroll: true });
     if (focusedReserve && focusedKind) this.reserveCards.get(focusedReserve as Color)?.querySelector<HTMLButtonElement>(`[data-kind="${focusedKind}"]`)?.focus({ preventScroll: true });
+    this.renderPremoves();
     this.renderHover();
     this.renderFlights();
     this.startTimers();
@@ -1209,7 +1207,7 @@ export class Board {
   }
 
   /** Queued moves as outlined ghosts (the piece to be placed and its duck) or a thin arrow along the spread. */
-  private renderPremoves(skip?: Premove) {
+  private renderPremoves() {
     const layer = this.premoveLayer;
     if (!layer) return;
     layer.replaceChildren();
@@ -1232,7 +1230,6 @@ export class Board {
       svg.append(arrow);
     };
     for (const premove of this.premoves) {
-      if (premove === skip) continue;
       const { action } = premove;
       if (action.type === 'place') {
         const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;

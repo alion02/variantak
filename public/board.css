@@ -112,7 +112,7 @@
 .tak-board[data-interactive=true] .tak-square.is-legal:hover .tak-hl-pick { opacity: 0.32; }
 .tak-square.is-selected .tak-hl-pick { opacity: 0.45; }
 .tak-board .tak-square.is-current .tak-hl-pick { opacity: 0.62; }
-.tak-square:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 8; box-shadow: inset 0 0 0 2px var(--q-color-primary), inset 0 0 0 3px var(--q-color-umbra); pointer-events: none; }
+.tak-square:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 9; box-shadow: inset 0 0 0 2px var(--q-color-primary), inset 0 0 0 3px var(--q-color-umbra); pointer-events: none; }
 
 /* Road links */
 .tak-road { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
@@ -130,15 +130,16 @@
 
 /* Fog and kung-fu cooldown */
 .tak-fog { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: repeating-linear-gradient(45deg, rgba(12, 14, 18, 0.88) 0 calc(var(--tak-sq) * 0.08), rgba(26, 30, 38, 0.88) calc(var(--tak-sq) * 0.08) calc(var(--tak-sq) * 0.16)); }
-.tak-cd { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; height: calc(var(--tak-cooldown, 0) * 100%); background: rgba(0, 0, 0, 0.45); border-top: 1px solid var(--q-color-primary); pointer-events: none; }
+.tak-cd { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; height: calc(var(--tak-cooldown, 0) * 100%); background: rgba(0, 0, 0, 0.45); border-top: 1px solid var(--q-color-primary); pointer-events: none; }
 .is-cooling > .tak-cd { display: block; }
 .tak-count { position: absolute; right: calc(var(--tak-inset) + 0.3em); bottom: calc(var(--tak-inset) + 0.25em); z-index: 5; font-size: min(0.16em, 14px); font-weight: 700; line-height: 1; pointer-events: none; }
 .tak-countdown { position: absolute; inset: 0; z-index: 40; width: 2.4em; height: 2.4em; margin: auto; display: grid; place-items: center; background: #111; border: 1px solid var(--q-color-primary); color: #eaeaea; font-size: calc(var(--tak-sq) * 0.5); font-weight: 700; pointer-events: none; }
 
 /* Pieces */
-.tak-pieces, .tak-flights, .tak-premoves { position: absolute; inset: 0; pointer-events: none; }
+.tak-pieces, .tak-flights, .tak-premoves, .tak-hover { position: absolute; inset: 0; pointer-events: none; }
 .tak-pieces { z-index: 4; }
 .tak-premoves { z-index: 6; }
+.tak-hover { z-index: 7; }
 .tak-premoves svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0.6; }
 .tak-premoves line, .tak-premoves polyline { fill: none; stroke: var(--q-color-primary); stroke-width: 0.045; stroke-linecap: round; stroke-linejoin: round; }
 /* Queued pieces are outlined so they are not mistaken for the hover preview. */
