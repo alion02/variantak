@@ -187,7 +187,7 @@ function renderSettings() {
       <section class="panel"><h2 class="panel-head">Account &amp; device sync</h2><div class="panel-body">
         <form id="name-form" class="field"><label for="name-input">Display name (unique)</label><div class="row"><input id="name-input" name="name" class="grow" value="${esc(current?.name ?? '')}" required maxlength="24" autocomplete="nickname"><button class="primary" type="submit">Set name</button></div><div class="form-error" role="alert"></div></form>
         <div class="field divided"><span class="label">Copy this account to another device</span><div class="row" id="transfer-owner"></div><p class="muted">Enter the code on the other device, then confirm here.</p></div>
-        <form id="claim-transfer" class="field divided"><label for="claim-input">Import account from another device</label><div class="row"><input id="claim-input" name="code" class="code-input" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" placeholder="code" autocomplete="one-time-code"><button class="primary" type="submit">Request link</button></div><div class="form-error" role="alert"></div></form>
+        <form id="claim-transfer" class="field divided"><label for="claim-input">Import account from another device</label><div class="row"><input id="claim-input" name="code" class="code-input" required minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" placeholder="CODE" autocomplete="one-time-code"><button class="primary" type="submit">Request link</button></div><div class="form-error" role="alert"></div></form>
       </div></section>
       <section class="panel"><h2 class="panel-head">Preview</h2><div class="preview-host" id="preview-host"></div></section>
     </div>
@@ -625,7 +625,7 @@ function setPrefs(next: Prefs, sync = true) {
 }
 function showRules(s: Settings) {
   const kung = s.order === 'kung-fu';
-  const rows = ['Stones','Capstones','Carry','Clock',...(kung ? ['Placement cooldown','Square cooldown','Travel per square'] : []),'Walls','Place on own stacks','Roads','Board fill','Flat out','Torus','Snak','Duck','Void','Void caps','Fog'];
+  const rows = ['Stones','Capstones','Carry','Clock',...(kung ? ['Placement cooldown','Stack cooldown','Travel per square'] : []),'Walls','Place on own stacks','Roads','Board fill','Flat out','Torus','Snak','Duck','Void','Void caps','Fog'];
   const columns = (c: Color) => {
     const v = s.sides[c];
     return [v.stones,v.caps,v.carry,v.base ? `${v.base}s + ${v.increment}s` : 'Untimed',...(kung ? [`${v.placementMs} ms`,`${v.movementMs} ms`,`${v.travelMs} ms`] : []),v.walls,v.placeOnOwnStacks ?? false,v.road,v.fill,v.flatOut,v.torus,v.snak,v.duck,v.void,v.voidCaps,v.fog].map(x=>typeof x==='boolean' ? (x ? 'On':'Off') : String(x).replace(/^[a-z]/,c=>c.toUpperCase()));

@@ -53,7 +53,7 @@ function bindSteppers(form: HTMLFormElement) {
 }
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
 const numSide: [keyof Side, string, number, number][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time (sec, 0 = off)', 0, 86400], ['increment', 'Increment (sec)', 0, 3600]];
-const kungSide: [keyof Side, string, number, number][] = [['placementMs', 'Placement cooldown (ms)', 0, 60000], ['movementMs', 'Square cooldown (ms)', 0, 60000], ['travelMs', 'Travel per square (ms)', 20, 10000]];
+const kungSide: [keyof Side, string, number, number][] = [['placementMs', 'Placement cooldown (ms)', 0, 60000], ['movementMs', 'Stack cooldown (ms)', 0, 60000], ['travelMs', 'Travel per square (ms)', 20, 10000]];
 const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['placeOnOwnStacks', 'Place on own stacks'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['torus', 'Torus (wraparound)'], ['duck', 'Duck'], ['voidCaps', 'Void capstones'], ['fog', 'Fog of war']];
 const enumsSide: [keyof Side, string, [string, string][]][] = [
   ['road', 'Roads', [['on', 'Enabled'], ['crossroads', 'Crossroads'], ['off', 'Disabled']]],
