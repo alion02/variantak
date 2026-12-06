@@ -53,7 +53,7 @@ function bindSteppers(form: HTMLFormElement) {
 }
 const check = (name: string, label: string, checked: boolean) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`);
 const numSide: [keyof Side, string, number, number][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time (sec, 0 = off)', 0, 86400], ['increment', 'Increment (sec)', 0, 3600]];
-const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['duck', 'Duck'], ['voidCaps', 'Capstones may be voided'], ['fog', 'Fog of war']];
+const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['duck', 'Duck'], ['voidCaps', 'Void capstones'], ['fog', 'Fog of war']];
 const enumsSide: [keyof Side, string, [string, string][]][] = [
   ['road', 'Roads', [['on', 'Enabled'], ['crossroads', 'Crossroads'], ['off', 'Disabled']]],
   ['snak', 'Snak spreads', [['off', 'Off'], ['full', 'Full'], ['snake', 'Snake'], ['unique', 'Unique'], ['stutterstep', 'Stutterstep']]],
