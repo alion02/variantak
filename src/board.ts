@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, swapPending,
+  actionId, applyAction, coord, flatCount, forcedPlacement, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -36,6 +36,8 @@ export interface BoardOptions {
     flights: { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[] }[];
     /** The viewer's own queued moves. */
     pending?: { actor: Color; action: Action }[];
+    /** Frozen timestamp for scrubbing: positions flights without live cooldowns or animation frames. */
+    at?: number;
   };
   banned?: Action[];
   /** The server's clock, which real time timestamps refer to. */
@@ -119,6 +121,7 @@ export class Board {
     private onCancel?: (action: Action) => void) {
     root.replaceChildren(this.view);
     this.view.addEventListener('pointerdown', this.pointerDown);
+    this.view.addEventListener('mousedown', this.mouseDown);
     this.view.addEventListener('contextmenu', this.contextMenu);
     document.addEventListener('pointerup', this.pointerUp);
     document.addEventListener('pointermove', this.pointerMove);
@@ -199,6 +202,7 @@ export class Board {
     document.removeEventListener('pointermove', this.pointerMove);
     document.removeEventListener('pointercancel', this.pointerCancel);
     this.view.removeEventListener('pointerdown', this.pointerDown);
+    this.view.removeEventListener('mousedown', this.mouseDown);
     this.view.removeEventListener('contextmenu', this.contextMenu);
     cancelAnimationFrame(this.frame);
     this.view.remove();
@@ -250,9 +254,13 @@ export class Board {
   private isFog(p: Pos): boolean { return !this.isVoid(p) && !!this.allowedVisibility && !this.allowedVisibility.has(key(p)); }
   private get side() { return this.settings.sides[this.actor]; }
   private get carry(): number { return this.side.carry; }
-  private get openingSwap(): boolean { return swapPending(this.options!.state, this.settings, this.actor); }
+  private get settledState(): State {
+    const { state, settings, runtime } = this.options!;
+    return runtime?.at !== undefined && runtime.flights.length ? settleFlights(state, settings, runtime.flights) : state;
+  }
+  private get openingSwap(): boolean { return swapPending(this.settledState, this.settings, this.actor); }
   private get reserveColor(): Color { return this.openingSwap ? opposite(this.actor) : this.actor; }
-  private get forcedFlat(): boolean { return forcedPlacement(this.options!.state, this.settings, this.actor); }
+  private get forcedFlat(): boolean { return forcedPlacement(this.settledState, this.settings, this.actor); }
   /** The duck as this player knows it: fog hides it unless its square is seen or they put it there. */
   private get duck(): Pos | undefined {
     const { duck, duckBy } = this.options!.state;
@@ -261,11 +269,12 @@ export class Board {
 
   private canPlaceKind(kind: Kind) {
     if (!this.options || this.forcedFlat && kind !== 'F') return false;
-    const reserve = this.options.state.reserves[this.reserveColor];
+    const state = this.settledState;
+    const reserve = state.reserves[this.reserveColor];
     if (kind === 'S' && !this.side.walls) return false;
     if (kind === 'C') return reserve.caps > 0;
     if (this.settings.opening === 'double' && this.actor === 'W' && this.openingSwap) return reserve.stones >= 2;
-    if (this.settings.opening === 'danish' && this.actor === 'W' && this.forcedFlat && this.options.state.reserves[opposite(this.actor)].stones === 0) return false;
+    if (this.settings.opening === 'danish' && this.actor === 'W' && this.forcedFlat && state.reserves[opposite(this.actor)].stones === 0) return false;
     return reserve.stones > 0;
   }
 
@@ -280,11 +289,13 @@ export class Board {
   }
 
   private canPick(p: Pos): boolean {
-    return this.carry > 0 && !this.isVoid(p) && !this.forcedFlat && !sameOptional(this.duck, p) && top(this.boardStack(p))?.color === this.actor;
+    return this.carry > 0 && !this.isVoid(p) && !this.forcedFlat && !sameOptional(this.duck, p) &&
+      top(this.boardStack(p))?.color === this.actor &&
+      (this.isFog(p) || top(this.settledState.board[key(p)] ?? [])?.color === this.actor);
   }
 
   private canPlaceAt(p: Pos): boolean {
-    if (this.isVoid(p) || this.boardStack(p).length || sameOptional(this.duck, p)) return false;
+    if (this.isVoid(p) || this.boardStack(p).length || (!this.isFog(p) && this.settledState.board[key(p)]?.length) || sameOptional(this.duck, p)) return false;
     const n = this.settings.size - 1;
     return !(this.settings.opening === 'noedge' && !this.settings.torus && this.actor === 'W' && this.openingSwap && (p.x === 0 || p.y === 0 || p.x === n || p.y === n));
   }
@@ -343,7 +354,7 @@ export class Board {
 
   private spreadSteps(draft: Draft) {
     const lift = draft.held.length + draft.drops.reduce((n, step) => n + step.count, 0);
-    return legalSpreadSteps(this.options!.state, this.settings, draft.from, lift, draft.drops, this.actor, this.allowedVisibility);
+    return legalSpreadSteps(this.settledState, this.settings, draft.from, lift, draft.drops, this.actor, this.allowedVisibility);
   }
 
   private candidates(draft: Draft, board = this.projection(draft)) {
@@ -476,7 +487,7 @@ export class Board {
 
   private preview(action: Action, skipDuck: boolean): { state?: State; error?: string } {
     try {
-      return { state: applyAction(this.options!.state, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility }) };
+      return { state: applyAction(this.settledState, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility }) };
     } catch (error) {
       return { error: error instanceof Error ? error.message : 'Illegal move.' };
     }
@@ -621,6 +632,14 @@ export class Board {
     this.press = target ? { target, button: event.button, pointer: event.pointerId } : undefined;
   };
 
+  /** Pointer presses do not move keyboard focus onto board buttons; blur any prior focus instead. */
+  private mouseDown = (event: MouseEvent) => {
+    event.preventDefault();
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
+  };
+
   private pointerCancel = () => { this.press = undefined; };
 
   /** Squares are redrawn under a resting pointer, so hover follows the pointer, not square elements. */
@@ -674,7 +693,8 @@ export class Board {
       this.cancel();
       return;
     }
-    const onSquare = event.target instanceof HTMLElement && this.view.contains(event.target) && event.target.matches('.tak-square');
+    const onSquare = event.target instanceof HTMLElement && this.view.contains(event.target) &&
+      event.target.matches('.tak-square:focus-visible');
     if (onSquare && event.key.startsWith('Arrow') && this.focus) {
       const vector = { ArrowRight: DIRS[0], ArrowUp: DIRS[1], ArrowLeft: DIRS[2], ArrowDown: DIRS[3] }[event.key];
       if (vector) {
@@ -933,6 +953,7 @@ export class Board {
     button.setAttribute('aria-label', `${button.dataset.coord}, ${description}`);
     button.addEventListener('click', event => this.keyClick(event, `square:${id}`));
     button.addEventListener('focus', () => {
+      if (!button.matches(':focus-visible')) return;
       this.focus = at;
       this.setTabStop(at);
       this.renderHover();
@@ -972,7 +993,9 @@ export class Board {
     const prefs = this.prefs;
     const { size } = settings;
     const playing = this.canPlay();
-    const focused = document.activeElement instanceof HTMLButtonElement && this.view.contains(document.activeElement) ? document.activeElement : undefined;
+    const focused = document.activeElement instanceof HTMLButtonElement &&
+      this.view.contains(document.activeElement) &&
+      document.activeElement.matches(':focus-visible') ? document.activeElement : undefined;
     const focusedReserve = focused?.closest<HTMLElement>('.tak-reserve')?.dataset.color;
     const focusedKind = focused?.dataset.kind;
     this.restoreFocus = !!focused?.dataset.key;
@@ -1222,7 +1245,7 @@ export class Board {
     const layer = this.flightLayer;
     if (!layer) return;
     layer.replaceChildren();
-    const flights = this.options!.runtime?.flights ?? [];
+    const flights = this.pendingDuck && this.options!.runtime?.at !== undefined ? [] : (this.options!.runtime?.flights ?? []);
     flights.forEach((flight, index) => {
       // An animated torus crossing exits one edge and enters the opposite edge.
       const delta = this.flightDelta(flight);
@@ -1262,21 +1285,23 @@ export class Board {
   private tick = () => {
     const runtime = this.options?.runtime;
     if (!runtime) return;
-    const now = this.options?.now?.() ?? Date.now();
-    let animate = runtime.startAt > now;
+    const frozen = runtime.at !== undefined;
+    const now = frozen ? runtime.at! : (this.options?.now?.() ?? Date.now());
+    let animate = !frozen && runtime.startAt > now;
     if (this.countdown) {
-      this.countdown.hidden = runtime.startAt <= now;
-      this.countdown.textContent = runtime.startAt > now ? String(Math.ceil((runtime.startAt - now) / 1000)) : '';
+      const showCountdown = !frozen && runtime.startAt > now;
+      this.countdown.hidden = !showCountdown;
+      this.countdown.textContent = showCountdown ? String(Math.ceil((runtime.startAt - now) / 1000)) : '';
     }
     const progress = (until: number, duration: number) => Math.max(0, Math.min(1, (until - now) / Math.max(1, duration)));
     for (const [id, cell] of this.cells) {
-      const until = runtime.squares[id] ?? 0;
+      const until = frozen ? 0 : (runtime.squares[id] ?? 0);
       animate ||= until > now;
       cell.classList.toggle('is-cooling', until > now);
       cell.style.setProperty('--tak-cooldown', String(progress(until, this.settings.movementMs)));
     }
     for (const [color, card] of this.reserveCards) {
-      const until = runtime.placements[color] ?? 0;
+      const until = frozen ? 0 : (runtime.placements[color] ?? 0);
       animate ||= until > now;
       card.classList.toggle('is-cooling', until > now);
       card.style.setProperty('--tak-cooldown', String(progress(until, this.settings.placementMs)));
@@ -1284,7 +1309,7 @@ export class Board {
     for (const node of this.flightLayer?.querySelectorAll<HTMLElement>('.tak-flight') ?? []) {
       const flight = runtime.flights[Number(node.dataset.index)];
       if (!flight) continue;
-      animate ||= now < flight.arrive;
+      animate ||= !frozen && now < flight.arrive;
       // A landed hand stays over its square until the update with the drop replaces it.
       const time = Math.max(0, Math.min(1, (now - flight.depart) / Math.max(1, flight.arrive - flight.depart)));
       const from = this.point(flight.from), d = this.flightDelta(flight);

@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../server.js';
-import { defaultSettings } from '../rules.js';
-import type { Action, Color, Settings, State } from '../rules.js';
+import { defaultSettings, settleFlights } from '../rules.js';
+import type { Action, Color, FlightView, Settings, State } from '../rules.js';
 
 function settings(overrides: Partial<Settings> = {}): Settings {
   const out = defaultSettings(5);
@@ -51,7 +51,8 @@ async function fixture(t: TestContext) {
 type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
 type View = { role: string; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
-  running: Color[]; banned?: Action[]; visible?: string[]; history: { action?: Action; actor?: Color; label?: string; state: State; visible?: string[] }[] };
+  running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
+  history: { action?: Action; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
 test('private challenge, account confirmation, persistence, and archive position', async t => {
@@ -430,4 +431,83 @@ test('a creator can remove an open room, but not a started one', async t => {
   const live = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
   await b(`/api/games/${live.id}/join`, 'POST', {});
   await a(`/api/games/${live.id}`, 'DELETE', undefined, 409);
+});
+
+test('simultak records single-move intermediate history and reveals adjacent simultaneous fog moves', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ order: 'simultak' });
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(1, 0) });
+  // Both players placed adjacent stones in the same round, so Black knows White's move even though White's entry is pre-Black.
+  const blackLive = await b<View>(game);
+  assert.deepEqual(blackLive.history[1].action, flat(0, 0));
+  await a(`${game}/resign`, 'POST', {});
+  const done = await a<View>(game);
+  assert.equal(done.history[1].actor, 'W');
+  assert.equal(done.history[1].state.ply, 1);
+  assert.deepEqual(Object.keys(done.history[1].state.board), ['0,0']);
+  assert.equal(done.history[2].actor, 'B');
+  assert.equal(done.history[2].state.ply, 2);
+  assert.deepEqual(Object.keys(done.history[2].state.board).sort(), ['0,0', '1,0']);
+});
+
+test('kung-fu history records timestamped flights, filters hidden takeoffs while live, and settles flights on fork', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const ks = settings({
+    order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2',
+    placementMs: 40, movementMs: 40, travelMs: 280,
+  });
+  ks.sides.W.fog = ks.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await delay(3050); // wait out 3s pre-game countdown
+
+  // White launches 3a1>111 across rank 1 (legs at +280ms, +560ms, +840ms), unseen by Black on an empty fog board.
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
+  });
+  await delay(380); // Leg 1 landed on b1; [WF, WC] is mid-air between b1 and c1!
+  // Black places a flat far away on e5 while White is in flight.
+  await b(`${game}/action`, 'POST', { action: flat(4, 4) });
+  const blackMid = await b<View>(game);
+  // Black cannot see rank 1 while live, so White's silent takeoff/leg frames and flights stay hidden from Black.
+  assert.equal(blackMid.history.every(h => !h.flights?.length), true);
+  const whiteMid = await a<View>(game);
+  assert.equal(whiteMid.history.some(h => h.flights?.length === 1), true);
+
+  // Resign while [WF, WC] is still airborne (before +560ms).
+  await b(`${game}/resign`, 'POST', {});
+  const finished = await b<View>(game);
+  assert.equal(finished.status, 'finished');
+  // Unmasked finished history exposes takeoff, leg 1, Black's placement (with White's flight!), and resignation.
+  const midPlaceIdx = finished.history.findIndex(h => h.actor === 'B' && h.action?.type === 'place');
+  assert.ok(midPlaceIdx > 0);
+  assert.equal(finished.history[midPlaceIdx].flights?.length, 1);
+
+  for (const h of finished.history) {
+    assert.equal(typeof h.at, 'number');
+    const settled = settleFlights(h.state, ks, h.flights);
+    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves.W.stones;
+    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves.W.caps;
+    assert.equal(whiteStones, 21);
+    assert.equal(whiteCaps, 1);
+  }
+
+  // Starting a new game from the mid-flight history entry settles [WF, WC] onto c1 without losing pieces.
+  const { id: forkId } = await a<{ id: string }>('/api/games', 'POST', {
+    settings: { ...ks, tps: '' }, source: { id, index: midPlaceIdx }, local: true,
+  }, 201);
+  const forked = await a<View>(`/api/games/${forkId}`);
+  const forkStones = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + forked.state.reserves.W.stones;
+  const forkCaps = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + forked.state.reserves.W.caps;
+  assert.equal(forkStones, 21);
+  assert.equal(forkCaps, 1);
+  assert.deepEqual(forked.state.board['2,0'], [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }]);
 });

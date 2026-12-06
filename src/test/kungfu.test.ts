@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, submitKungFu } from '../kungfu.js';
-import { defaultSettings, initialState } from '../rules.js';
+import { defaultSettings, initialState, settleFlights } from '../rules.js';
 import type { Action, Kind, Settings } from '../rules.js';
 
 const flatAt = (x: number, kind: Kind = 'F', y = 0): Action => ({ type: 'place', at: { x, y }, kind });
@@ -251,4 +251,31 @@ test('fog blind probes in kung-fu do not dodge the swap opening', () => {
   duckState = runKungFu(duckRun, duckState, duckS, 4800)[0].state;
   assert.equal(duckState.swap, undefined);
   assert.deepEqual(duckState.board['4,0'], [{ color: 'W', kind: 'F' }]);
+});
+
+test('every kung-fu change carries an atomic flights snapshot conserving stones and capstones', () => {
+  const s = settings('x5/x5/x5/x5/111C,x4 1 2');
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1, 2, 3), 'W', 4000);
+  submitKungFu(run, state, s, flatAt(4, 'F', 4), 'B', 4000);
+
+  const trace = [
+    ...runKungFu(run, state, s, 4000),
+  ];
+  state = trace.at(-1)!.state;
+  for (const t of [4100, 4200, 4300]) {
+    const step = runKungFu(run, state, s, t);
+    trace.push(...step);
+    state = step.at(-1)!.state;
+  }
+  assert.equal(trace.length, 5); // W takeoff, B placement, leg 1, leg 2, leg 3
+  assert.deepEqual(trace.map(e => e.flights.length), [1, 1, 1, 1, 0]);
+  for (const event of trace) {
+    const settled = settleFlights(event.state, s, event.flights);
+    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves.W.stones;
+    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves.W.caps;
+    assert.equal(whiteStones, 21);
+    assert.equal(whiteCaps, 1);
+  }
 });

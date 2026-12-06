@@ -51,6 +51,14 @@ export type State = {
   /** Players who still owe their opening placement. */
   swap?: Color[];
 };
+export type FlightView = {
+  actor: Color;
+  from: Pos;
+  to: Pos;
+  depart: number;
+  arrive: number;
+  pieces: Piece[];
+};
 export type ApplyOptions = {
   ignoreTurn?: boolean;
   deferEnd?: boolean;
@@ -278,6 +286,71 @@ export function parseTPS(tps: string, settings: Settings): State {
     if (x !== settings.size) throw new Error('Invalid TPS row width');
   }
   return state;
+}
+
+/** Put airborne kung-fu stacks down on their reserved squares in arrival and priority order. */
+export function settleFlights(
+  state: State, settings: Settings,
+  flights: readonly Pick<FlightView, 'actor' | 'to' | 'arrive' | 'pieces'>[] = [],
+): State {
+  if (!flights.length) return state;
+  const ordered = [...flights].sort((a, b) => a.arrive - b.arrive || (a.actor === b.actor ? 0 : a.actor === 'W' ? -1 : 1));
+  let next = state;
+  for (const flight of ordered) {
+    const k = key(flight.to);
+    if (!playable(flight.to, settings)) {
+      if (settings.sides[flight.actor].void !== 'return') continue;
+      const reserves = { W: { ...next.reserves.W }, B: { ...next.reserves.B } };
+      for (const piece of flight.pieces) reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
+      next = { ...next, reserves };
+      continue;
+    }
+    const target = next.board[k] ?? [];
+    const head = top(target);
+    const base = head?.kind === 'S' ? [...target.slice(0, -1), { ...head, kind: 'F' as const }] : target;
+    next = { ...next, board: { ...next.board, [k]: [...base, ...flight.pieces] } };
+  }
+  return next;
+}
+
+export function formatTPS(state: State, settings: Settings, flights?: readonly FlightView[]): string {
+  const settled = flights?.length ? settleFlights(state, settings, flights) : state;
+  const rows: string[] = [];
+  for (let y = settings.size - 1; y >= 0; y--) {
+    const cells: string[] = [];
+    let empty = 0;
+    const flush = () => {
+      if (!empty) return;
+      cells.push(empty === 1 ? 'x' : `x${empty}`);
+      empty = 0;
+    };
+    for (let x = 0; x < settings.size; x++) {
+      const k = `${x},${y}`;
+      if (settled.duck && settled.duck.x === x && settled.duck.y === y) {
+        flush();
+        cells.push('D');
+      } else if (settled.board[k]?.length) {
+        flush();
+        const stack = settled.board[k];
+        const head = stack[stack.length - 1].kind;
+        cells.push(stack.map(p => p.color === 'W' ? '1' : '2').join('') + (head === 'F' ? '' : head));
+      } else {
+        empty++;
+      }
+    }
+    flush();
+    rows.push(cells.join(','));
+  }
+  const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
+  const turn: Color = turnless && settled.ply === 1 && settled.swap?.length === 1 && settled.swap[0] === 'B'
+    ? 'B' : settled.turn;
+  let move = Math.max(1, Math.floor(settled.ply / 2) + 1);
+  if (move === 1) {
+    if (turn === 'W' && settled.ply > 0 && !settled.swap?.includes('W')) move = 2;
+    else if (turn === 'B' && !settled.swap?.includes('B') &&
+        (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge')) move = 2;
+  }
+  return `${rows.join('/')} ${turn === 'W' ? 1 : 2} ${move}`;
 }
 
 export function initialState(settings: Settings): State {

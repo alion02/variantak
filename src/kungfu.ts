@@ -1,5 +1,5 @@
-import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, visibleSquares } from './rules.js';
-import type { Action, Color, Piece, Pos, Settings, State } from './rules.js';
+import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, settleFlights, visibleSquares } from './rules.js';
+import type { Action, Color, FlightView, Piece, Pos, Settings, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
 type Spread = Extract<Action, { type: 'spread' }>;
@@ -16,9 +16,9 @@ export type KungFu = {
   pending: Pending[];
   serial: number;
 };
-export type KungFuChange = { state: State; actor: Color; action?: Action; label?: string };
+export type KungFuChange = { state: State; actor: Color; action?: Action; label?: string; flights: FlightView[] };
 export type KungFuView = Pick<KungFu, 'startAt' | 'placements' | 'squares'> & {
-  flights: Pick<Flight, 'actor' | 'from' | 'to' | 'depart' | 'arrive' | 'pieces'>[];
+  flights: FlightView[];
   /** The viewer's own queued moves. */
   pending: Pick<Pending, 'actor' | 'action'>[];
 };
@@ -141,7 +141,17 @@ function land(state: State, s: Settings, actor: Color, at: Pos, pieces: Piece[])
   return { ...state, board: { ...state.board, [k]: [...base, ...pieces] } };
 }
 
-function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: number): KungFuChange | undefined {
+function flightViews(run: KungFu): FlightView[] {
+  return [...run.flights].sort(arrivalOrder)
+    .map(({ actor, from, to, depart, arrive, pieces }) => ({ actor, from, to, depart, arrive, pieces }));
+}
+
+export function filterFlights(flights: readonly FlightView[], visible?: Set<string>, own?: Color): FlightView[] {
+  if (!visible) return [...flights];
+  return flights.filter(f => f.actor === own || (visible.has(key(f.from)) && visible.has(key(f.to))));
+}
+
+function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: number): Omit<KungFuChange, 'flights'> | undefined {
   const { actor, action } = cmd;
   if (action.type === 'place') {
     let next: State;
@@ -184,7 +194,7 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   return { state: next, actor };
 }
 
-function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: number): KungFuChange {
+function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: number): Omit<KungFuChange, 'flights'> {
   const { actor, action, to, landed } = flight;
   run.flights.splice(run.flights.indexOf(flight), 1);
   const drop = planned(flight);
@@ -216,7 +226,7 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
   const whitePlaced = new Set<string>();
   for (const item of due) {
     if (state.result) break;
-    let changed: KungFuChange | undefined;
+    let changed: Omit<KungFuChange, 'flights'> | undefined;
     if ('cmd' in item) {
       const cmd = item.cmd;
       if (!run.pending.includes(cmd)) continue; // Withdrawn by a previous event.
@@ -235,7 +245,7 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
     } else changed = arrive(run, state, settings, item.flight, time);
     if (changed) {
       state = changed.state;
-      events.push(changed);
+      events.push({ ...changed, flights: flightViews(run) });
       dropStale(run, state);
     }
   }
@@ -244,9 +254,7 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
 
 /** If the game ends during flights, put committed pieces down on their reserved squares. */
 export function settleKungFu(run: KungFu, state: State, settings: Settings): State {
-  for (const flight of [...run.flights].sort(arrivalOrder)) {
-    state = land(state, settings, flight.actor, flight.to, flight.pieces);
-  }
+  state = settleFlights(state, settings, flightViews(run));
   run.flights = [];
   run.pending = [];
   return state;
@@ -258,7 +266,6 @@ export function kungFuView(run: KungFu, visible?: Set<string>, own?: Color, mine
     startAt: run.startAt,
     placements: visible ? (own ? { [own]: run.placements[own] } : {}) : run.placements,
     squares: Object.fromEntries(Object.entries(run.squares).filter(([k]) => !visible || visible.has(k))),
-    flights: run.flights.filter(f => !visible || f.actor === own || (visible.has(key(f.from)) && visible.has(key(f.to))))
-      .map(({ actor, from, to, depart, arrive, pieces }) => ({ actor, from, to, depart, arrive, pieces })),
+    flights: filterFlights(flightViews(run), visible, own),
   };
 }

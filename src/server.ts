@@ -5,11 +5,11 @@ import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { KungFu } from './kungfu.js';
-import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
-import type { Action, Color, Pos, Settings, State } from './rules.js';
+import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
+import type { Action, Color, FlightView, Pos, Settings, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
-  normalizeSettings, opposite, visibleSquares, withOpeningDebt, duckKnown,
+  normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt, duckKnown,
 } from './rules.js';
 
 const colors = ['W', 'B'] as const;
@@ -22,7 +22,7 @@ type Preset = { name: string; settings: Settings };
 type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
 type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
-type History = { action?: Action; state: State; actor?: Color; label?: string };
+type History = { action?: Action; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[] };
 type Game = {
   id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
   created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
@@ -157,9 +157,15 @@ function record(game: Game, entry: Omit<History, 'state'> = {}): void {
 }
 function adjudicate(game: Game, winner: Color | null, reason: string, time: number): void {
   updateClock(game, time);
+  const flights = game.runtime ? kungFuView(game.runtime).flights : undefined;
+  if (game.history[0]?.at !== undefined && time < game.history[0].at) game.history[0].at = time;
   game.state = { ...game.state, result: { winner, reason } };
+  record(game, {
+    label: reason === 'time' ? 'Time' : 'Resignation',
+    actor: winner ? opposite(winner) : undefined,
+    ...(game.runtime ? { at: time, ...(flights?.length ? { flights } : {}) } : {}),
+  });
   endGame(game);
-  record(game, { label: reason === 'time' ? 'Time' : 'Resignation', actor: winner ? opposite(winner) : undefined });
 }
 
 /** Squares a player (or, without one, both players) can see, including the duck's square if they know it. */
@@ -171,13 +177,14 @@ function publicSquares(state: State, settings: Settings, actor?: Color): Set<str
   if (state.duck && known) out.add(key(state.duck));
   return out;
 }
-function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color): State {
+function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color, flights?: readonly FlightView[]): State {
   const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
   const reserves = {
     W: { stones: settings.sides.W.stones, caps: settings.sides.W.caps },
     B: { stones: settings.sides.B.stones, caps: settings.sides.B.caps }
   };
   for (const stack of Object.values(board)) for (const { color, kind } of stack) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
+  if (flights) for (const flight of flights) for (const { color, kind } of flight.pieces) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
   if (actor) reserves[actor] = state.reserves[actor];
   // Fog hides the duck too: placing onto it unseen is a blind probe.
   const duck = state.duck && visible.has(key(state.duck)) ? state.duck : undefined;
@@ -256,14 +263,17 @@ function resolveRound(game: Game): void {
   if (B.type !== 'pass') increment(game, 'B');
   game.bans = { W: [], B: [] };
   endGame(game);
-  record(game, { action: W, actor: 'W' });
+  game.history.push({ action: W, actor: 'W', state: white });
   record(game, { action: B, actor: 'B' });
   if (game.status === 'live') prepareRound(game);
 }
 
 function startGame(game: Game, now: number): void {
   game.status = 'live';
-  if (game.settings.order === 'kung-fu') game.runtime = createKungFu(now);
+  if (game.settings.order === 'kung-fu') {
+    game.runtime = createKungFu(now);
+    if (game.history[0]) game.history[0].at = game.runtime.startAt;
+  }
   if (colors.some(c => game.settings.sides[c].base > 0)) {
     const { W, B } = game.settings.sides;
     game.clocks = { W: Math.round(W.base * 1000), B: Math.round(B.base * 1000) };
@@ -287,11 +297,11 @@ function gameTick(game: Game, until: number, inclusive: boolean): boolean {
     }
     updateClock(game, at);
     for (const change of runKungFu(game.runtime!, game.state, game.settings, at)) {
-      const { state, ...entry } = change;
+      const { state, flights, ...entry } = change;
       game.state = state;
       if (entry.action) increment(game, entry.actor);
+      record(game, { ...entry, at, ...(flights.length ? { flights } : {}) });
       endGame(game);
-      if (entry.action || state.result) record(game, entry);
     }
   }
   return dirty;
@@ -313,7 +323,8 @@ function canView(game: Game, account: Account): boolean {
 function initialFrom(game: Game, settings: Settings, index: number): State {
   if (!Number.isInteger(index) || index < 0 || index >= game.history.length) return invalid('Unknown history position');
   if (game.settings.size !== settings.size) return invalid('Starting position requires the same board size');
-  const snapshot = game.history[index].state;
+  const entry = game.history[index];
+  const snapshot = settleFlights(entry.state, game.settings, entry.flights);
   if ([...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k => settings.holes.includes(k))) {
     return invalid('A starting piece or duck is on a hole');
   }
@@ -322,7 +333,11 @@ function initialFrom(game: Game, settings: Settings, index: number): State {
     reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
     if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
   }
-  return withOpeningDebt({ board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] }, settings);
+  const base: State = { board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] };
+  if (settings.opening === game.settings.opening && snapshot.ply <= 1) {
+    return snapshot.swap?.length ? { ...base, swap: [...snapshot.swap] } : base;
+  }
+  return withOpeningDebt(base, settings);
 }
 
 const mime: Record<string, string> = {
@@ -443,27 +458,44 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const masked = game.status !== 'finished' && isFog(game.settings) &&
       (actor ? game.settings.sides[actor].fog : role !== 'local');
     const visible = masked ? publicSquares(game.state, game.settings, actor) : undefined;
-    const state = visible ? maskState(game.state, game.settings, visible, actor) : game.state;
-    const history = masked ? game.history.map(({ state, action, actor: moved, label }, index) => {
+    const runtime = game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []);
+    const state = visible ? maskState(game.state, game.settings, visible, actor, runtime?.flights) : game.state;
+    const history = masked ? game.history.flatMap(({ state, action, actor: moved, label, at, flights }, index) => {
       const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
+      const paired = game.settings.order === 'simultak' && moved === 'W' && !label && game.history[index + 1]?.actor === 'B'
+        ? game.history[index + 1] : undefined;
+      const after = paired ? publicSquares(paired.state, game.settings, seat) : undefined;
+      const shownFlights = flights ? filterFlights(flights, seen, seat) : undefined;
+      if (index > 0 && !action && !label && moved !== seat && !shownFlights?.length &&
+          !state.last.some(p => seen.has(key(p)) || before.has(key(p)))) {
+        return [];
+      }
       // Where an unseen duck went stays hidden even when the rest of the move was seen.
       const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings)[0];
-      const shown = action && moved !== seat && duck && !seen.has(duck) ? { ...action, duck: undefined } : action;
+      const shown = action && moved !== seat && duck && !seen.has(duck) && !after?.has(duck) ? { ...action, duck: undefined } : action;
       const primary = shown?.type === 'place' ? impacted({ ...shown, duck: undefined }, game.settings)[0]
         : shown?.type === 'spread' ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings)[0] : undefined;
       // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
       const applied = !primary || state.last.some(p => key(p) === primary);
-      const known = shown && (moved === seat || (applied && impacted(shown, game.settings).every(k => seen.has(k) || before.has(k))));
-      return { state: maskState(state, game.settings, seen, seat), action: known ? shown : undefined, actor: moved, label, visible: [...seen] };
+      const known = shown && (moved === seat || (applied && impacted(shown, game.settings).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
+      return [{
+        state: maskState(state, game.settings, seen, seat, shownFlights),
+        action: known ? shown : undefined,
+        actor: moved,
+        label,
+        ...(at !== undefined ? { at } : {}),
+        ...(shownFlights?.length ? { flights: shownFlights } : {}),
+        visible: [...seen],
+      }];
     }) : game.history;
     const submitted = !!actor && !!game.choices?.[actor];
     return {
       ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime: game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []), spectators: game.spectators,
+      runtime, spectators: game.spectators,
       // Real time animations run on the server clock; the browser estimates its offset from this.
       now: Date.now()
     };

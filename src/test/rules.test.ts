@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  actionId, applyAction, defaultSettings, duckKnown, finish, flatCount, hasLegalAction, hasRoad, impacted, initialState,
-  inVoidRing, legalSpreadSteps, normalizeSettings, swapPending, visibleSquares,
+  actionId, applyAction, defaultSettings, duckKnown, finish, flatCount, formatTPS, hasLegalAction, hasRoad, impacted,
+  initialState, inVoidRing, legalSpreadSteps, normalizeSettings, settleFlights, swapPending, visibleSquares,
 } from '../rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from '../rules.js';
 
@@ -389,4 +389,36 @@ test('failed fog probes during swap or Danish openings do not clear the opening 
   const placed = applyAction(afterB, danish, place(0, 0));
   assert.deepEqual(placed.board['0,0'], [piece('B'), piece('W')]);
   assert.equal(placed.swap, undefined);
+});
+
+test('settleFlights and formatTPS round-trip stacks, duck, swap debt, wall crushes and void returns', () => {
+  const s = normalizeSettings({
+    size: 5, opening: 'swap', holes: ['c3'],
+    sides: { W: { duck: true, void: 'return', voidCaps: true }, B: { duck: true } },
+  });
+  const start = initialState(s);
+  const s1 = applyAction(start, s, { ...place(0, 0), duck: p(4, 4) });
+  const tps1 = formatTPS(s1, s);
+  const reparsed1 = initialState({ ...s, tps: tps1 });
+  assert.deepEqual(reparsed1.board, s1.board);
+  assert.deepEqual(reparsed1.duck, s1.duck);
+  assert.deepEqual(reparsed1.swap, ['B']);
+
+  // Airborne flights land in arrival then White-first priority, crushing walls and returning void drops.
+  const mid = {
+    ...active(s, { '1,0': [piece('B', 'S')] }),
+    reserves: { W: { stones: 18, caps: 0 }, B: { stones: 20, caps: 1 } },
+  };
+  const flights = [
+    { actor: 'B' as const, from: p(1, 1), to: p(1, 0), depart: 100, arrive: 300, pieces: [piece('B')] },
+    { actor: 'W' as const, from: p(0, 0), to: p(1, 0), depart: 100, arrive: 200, pieces: [piece('W', 'C')] },
+    { actor: 'W' as const, from: p(2, 1), to: p(2, 2), depart: 100, arrive: 250, pieces: [piece('W')] }, // into hole c3 -> returned
+  ];
+  // Wait: W's capstone arrives at 200 (flattening B's wall to [BF, WC]); B's flat at 300 lands on [BF, WC] in emergency settle.
+  const settled = settleFlights(mid, s, flights);
+  assert.deepEqual(settled.board['1,0'], [piece('B'), piece('W', 'C'), piece('B')]);
+  assert.equal(settled.reserves.W.stones, 19);
+  const tpsMid = formatTPS(mid, s, [flights[1], flights[2]]);
+  const roundTrip = initialState({ ...s, tps: tpsMid });
+  assert.deepEqual(roundTrip.board['1,0'], [piece('B'), piece('W', 'C')]);
 });

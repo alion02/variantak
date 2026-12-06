@@ -2,9 +2,9 @@ import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
 import { coalesceRefresh } from './refresh.js';
-import { applyAction, forcedPlacement, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
+import { applyAction, forcedPlacement, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
-import { notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
+import { entryLabel, isStepEntry, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
 
 type Prefs = BoardPrefs;
@@ -32,6 +32,7 @@ let board: Board | undefined;
 let preview: Board | undefined;
 let timeline: Timeline;
 let sandbox = new Timeline(openingDemo());
+const gameTimelines = new Map<string, Timeline>();
 let seed: {source?:GameSource; settings?:Settings} | undefined;
 let pending = false;
 let sending: Promise<void> = Promise.resolve();
@@ -64,6 +65,10 @@ let lastListKey = '';
 let accountReady: Promise<void> = Promise.resolve();
 
 function boardSettings(): Settings { return page === 'sandbox' ? sandboxSettings : game!.settings; }
+function currentState(): State {
+  const live = page === 'game' && !!game && game.status !== 'finished' && timeline.atLive;
+  return live ? game!.state : timeline.current.state;
+}
 function actor(): Color | undefined {
   if (page === 'sandbox') return timeline.current.state.turn;
   if (game?.status === 'finished') return analysisColor ?? timeline.current.state.turn;
@@ -73,7 +78,7 @@ function actor(): Color | undefined {
   return undefined;
 }
 function interactive(): boolean {
-  if (pending || timeline.current.state.result) return false;
+  if (pending || currentState().result) return false;
   if (page === 'sandbox' || game?.status === 'finished') return true;
   if (!game || !timeline.atLive || game.status !== 'live' || !actor() || game.submitted || game.ready === false) return false;
   return ['simultak','kung-fu'].includes(game.settings.order) || actor() === game.state.turn;
@@ -224,12 +229,12 @@ function setStatus(text: string) {
   syncPieces();
 }
 function defaultStatus() {
-  if (timeline?.current?.state.result) return 'Review with the move list';
+  if (timeline && currentState().result) return 'Review with the move list';
   if (game?.status === 'open') return 'Waiting for a player';
   if (game?.role === 'spectator' && game.status === 'live') return 'Spectating';
   if (game?.submitted) return 'Action locked in';
-  if (game?.settings.order === 'kung-fu') return 'Moves queue during cooldown';
-  if (game?.settings.order === 'simultak') return 'Actions are picked in secret';
+  if (game?.status === 'live' && game.settings.order === 'kung-fu') return 'Moves queue during cooldown';
+  if (game?.status === 'live' && game.settings.order === 'simultak') return 'Actions are picked in secret';
   return 'Click to place / Right-click for capstone or wall';
 }
 function shell() {
@@ -257,8 +262,15 @@ function shell() {
   if (isSandbox) $('#reset-board').onclick = resetSandbox;
   else $('#copy-room').onclick = () => void copyLocation();
   const range = $<HTMLInputElement>('#scrubber');
-  range.oninput = () => selectPosition(range.valueAsNumber);
-  for (const [id,delta] of [['first',-Infinity],['prev',-1],['next',1],['last',Infinity]] as const) $(`#${id}`).onclick = () => selectPosition(timeline.cursor + delta);
+  range.oninput = () => {
+    const tr = timeline.timeRange(kungFuEnd());
+    if (tr) scrubTime(tr.start + range.valueAsNumber, tr.end);
+    else {
+      const steps = timeline.stepIndices;
+      selectPosition(steps[range.valueAsNumber] ?? 0);
+    }
+  };
+  for (const [id,delta] of [['first',-Infinity],['prev',-1],['next',1],['last',Infinity]] as const) $(`#${id}`).onclick = () => stepTimeline(delta);
   main.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => b.onclick = () => {
     const kind = b.dataset.kind as Kind;
     board!.setKind(kind);
@@ -276,8 +288,10 @@ function syncPieces() {
   const display = page === 'sandbox' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
   panel.hidden = !display;
   const who = actor(); const can = interactive();
-  const state = timeline.current.state;
   const setting = boardSettings();
+  const rawState = currentState();
+  const state = (page === 'sandbox' || game?.status === 'finished') && timeline.current.flights?.length
+    ? settleFlights(rawState, setting, timeline.current.flights) : rawState;
   const actualKind = board.selectedKind;
   const opening = !!who && forcedPlacement(state, setting, who);
   panel.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => {
@@ -286,34 +300,85 @@ function syncPieces() {
     b.disabled = !can || !who || (k !== 'F' && opening) || (k === 'C' ? !state.reserves[who!]?.caps : k === 'S' && !setting.sides[who!]?.walls);
   });
 }
+function kungFuEnd(): number | undefined {
+  if (!game || game.settings.order !== 'kung-fu') return undefined;
+  const lastAt = timeline.entries.at(-1)?.at;
+  if (game.status !== 'live' || lastAt === undefined) return lastAt;
+  const flightEnd = Math.max(lastAt, ...(timeline.entries.at(-1)?.flights?.map(f => f.arrive) ?? []));
+  return flightEnd > lastAt ? Math.min(flightEnd, Math.max(lastAt, Math.round(serverNow()))) : lastAt;
+}
+function formatScrubTime(ms: number): string {
+  const clamped = Math.max(0, ms);
+  if (clamped < 60_000) return `${(clamped / 1000).toFixed(1)}s`;
+  const mins = Math.floor(clamped / 60_000);
+  const secs = ((clamped % 60_000) / 1000).toFixed(1).padStart(4, '0');
+  return `${mins}:${secs}`;
+}
 function selectPosition(index: number) {
-  const previous = timeline.cursor;
+  const prevCursor = timeline.cursor, prevTime = timeline.time;
   timeline.move(index);
-  if (previous !== timeline.cursor) { board?.cancel(); statusText = ''; }
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
+  renderTable();
+}
+function stepTimeline(delta: number) {
+  const prevCursor = timeline.cursor, prevTime = timeline.time;
+  timeline.stepBy(delta);
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
+  renderTable();
+}
+function scrubTime(at: number, endAt: number) {
+  const prevCursor = timeline.cursor, prevTime = timeline.time;
+  timeline.seekTime(at, endAt);
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
   renderTable();
 }
 function renderMoves(entries: Entry[]) {
-  const rows: {W?:number;B?:number}[] = [];
-  let row: {W?:number;B?:number} = {};
-  for (let i=1;i<entries.length;i++) {
-    const color = entries[i].actor ?? entries[i-1].state.turn;
-    if (row[color] || (color === 'W' && row.B)) { rows.push(row); row = {}; }
+  const settings = boardSettings();
+  const rows: { moveNum: number; W?: number; B?: number; span?: number }[] = [];
+  let row: { moveNum: number; W?: number; B?: number } | undefined;
+  const moveOf = (idx: number) => Math.floor(entries[idx - 1].state.ply / 2) + 1;
+  for (let i = 1; i < entries.length; i++) {
+    if (!isStepEntry(entries, i)) continue;
+    const entry = entries[i];
+    if (!entry.actor && entry.label) {
+      if (row) { rows.push(row); row = undefined; }
+      rows.push({ moveNum: moveOf(i), span: i });
+      continue;
+    }
+    const color = entry.actor ?? entries[i - 1].state.turn;
+    if (row && (row[color] !== undefined || (color === 'W' && row.B !== undefined))) {
+      rows.push(row);
+      row = undefined;
+    }
+    row ??= { moveNum: moveOf(i) };
     row[color] = i;
-    if (row.W && row.B) { rows.push(row); row = {}; }
+    if (row.W !== undefined && row.B !== undefined) {
+      rows.push(row);
+      row = undefined;
+    }
   }
-  if (row.W || row.B) rows.push(row);
-  const cell = (i?: number) => i === undefined ? '<td>-</td>' : `<td><button type="button" data-step="${i}"${timeline.cursor === i ? ' aria-current="step"' : ''}>${esc(entries[i].label ?? (entries[i].action ? notation(entries[i].action,boardSettings()) : 'Hidden move'))}</button></td>`;
-  const contents = `<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.length ? rows.map((r,i)=>`<tr><td>${i+1}.</td>${cell(r.W)}${cell(r.B)}</tr>`).join('') : '<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>'}</tbody></table>`;
+  if (row) rows.push(row);
+  const activeStep = timeline.activeStep;
+  const cell = (i?: number, span = false) => i === undefined ? '<td>-</td>'
+    : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${i}"${activeStep === i ? ' aria-current="step"' : ''}>${esc(entryLabel(entries[i], settings))}</button></td>`;
+  let prevNum = 0;
+  const body = rows.length ? rows.map(r => {
+    const label = r.moveNum !== prevNum ? `${r.moveNum}.` : '';
+    prevNum = r.moveNum;
+    return `<tr><td>${label}</td>${r.span !== undefined ? cell(r.span, true) : `${cell(r.W)}${cell(r.B)}`}</tr>`;
+  }).join('') : '<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>';
+  const contents = `<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${body}</tbody></table>`;
   const table = $('#move-table');
   if (contents !== replayHTML) {
     const oldScroll = table.scrollTop;
-    const focus = table.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.step : undefined;
+    const focus = table.contains(document.activeElement) && document.activeElement?.matches(':focus-visible')
+      ? (document.activeElement as HTMLElement).dataset.step : undefined;
     table.innerHTML = replayHTML = contents;
     table.scrollTop = oldScroll;
     if (focus) table.querySelector<HTMLButtonElement>(`[data-step="${focus}"]`)?.focus({preventScroll:true});
     table.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(b => b.onclick = () => selectPosition(Number(b.dataset.step)));
   }
-  const cursorKey = `${timeline.selected}:${timeline.cursor}:${entries.length}`;
+  const cursorKey = `${timeline.selected}:${activeStep}:${entries.length}`;
   if (cursorKey !== focusHistory) {
     focusHistory = cursorKey;
     const current = table.querySelector<HTMLElement>('[aria-current]');
@@ -321,46 +386,79 @@ function renderMoves(entries: Entry[]) {
       const diff = current.getBoundingClientRect().top - table.getBoundingClientRect().top;
       if (diff < 26) table.scrollTop += diff - 26;
       else if (diff + current.offsetHeight > table.clientHeight) table.scrollTop += diff + current.offsetHeight - table.clientHeight;
-    } else if (timeline.cursor === 0) table.scrollTop = 0;
+    } else if (activeStep === 0) table.scrollTop = 0;
   }
 }
 function renderTable() {
   if (!board || (page !== 'sandbox' && !game)) return;
   const isDemo = page === 'sandbox';
-  const { state } = timeline.current;
+  const viewLive = !isDemo && game!.status !== 'finished';
+  const reviewing = !timeline.atLive;
+  const live = !reviewing && viewLive;
+  const entry = timeline.current;
+  const state = live ? game!.state : entry.state;
   const who = actor();
   const entries = timeline.entries;
   const settings = boardSettings();
-  const reviewing = !timeline.atLive;
   const currentResult = state.result ?? (!reviewing ? game?.result : undefined);
-  const turn = state.turn;
+  const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
+  const turn = (game?.status === 'finished' || timeline.selected) && turnless && who ? who : state.turn;
   const prestart = game?.runtime && game.runtime.startAt > serverNow() && !reviewing && game.status === 'live';
+  const steps = timeline.stepIndices;
+  const stepPos = Math.max(0, steps.indexOf(timeline.activeStep));
   const name = currentResult ? resultText(currentResult, !game?.local ? game?.players : undefined)
     : game?.status === 'open' ? 'Waiting for opponent'
-    : reviewing && !isDemo && game?.status === 'live' ? `Reviewing position ${timeline.cursor}`
+    : reviewing && !isDemo && game?.status === 'live' ? `Reviewing move ${stepPos}`
     : settings.order === 'kung-fu' && game?.status === 'live' ? (prestart ? 'Starting shortly' : 'Both players active')
     : settings.order === 'simultak' && game?.status === 'live' ? (game.submitted ? 'Waiting for opponent' : game.local && who ? `${roles[who]} chooses a move` : 'Both players choose a move')
     : `${roles[turn]} to move`;
-  const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Sandbox' : game?.role === 'spectator' ? 'Spectating' : who && !['simultak','kung-fu'].includes(settings.order) && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
+  const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Sandbox' : game?.role === 'spectator' ? 'Spectating' : who && !turnless && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
   const turnHtml = `<div class="turn-name"><span class="turn-stone${turn==='B' ? ' black' : ''}"></span>${esc(name)}</div><span class="tag${badge === 'Your move' ? ' accent' : ''}">${badge}</span>`;
   const turnState = $('#turn-state'); if (turnState.innerHTML !== turnHtml) turnState.innerHTML = turnHtml;
   renderMoves(entries);
-  const range = $<HTMLInputElement>('#scrubber'); range.max = String(entries.length-1); range.value = String(timeline.cursor); range.disabled = entries.length < 2;
-  $('#scrub-count').textContent = `${timeline.cursor} / ${entries.length-1}`;
-  for (const id of ['first','prev']) $<HTMLButtonElement>(`#${id}`).disabled = timeline.cursor === 0;
-  for (const id of ['next','last']) $<HTMLButtonElement>(`#${id}`).disabled = timeline.cursor >= entries.length-1;
+  const range = $<HTMLInputElement>('#scrubber');
+  const tr = timeline.timeRange(kungFuEnd());
+  if (tr) {
+    const duration = tr.end - tr.start;
+    range.max = String(duration);
+    range.value = String(tr.current - tr.start);
+    range.disabled = duration <= 0;
+    $('#scrub-count').textContent = `${formatScrubTime(tr.current - tr.start)} / ${formatScrubTime(duration)}`;
+  } else {
+    const maxStep = Math.max(0, steps.length - 1);
+    range.max = String(maxStep);
+    range.value = String(stepPos);
+    range.disabled = steps.length < 2;
+    $('#scrub-count').textContent = `${stepPos} / ${maxStep}`;
+  }
+  const atStart = timeline.cursor === 0 && (!tr || tr.current <= tr.start);
+  const atEnd = timeline.index < 0 && timeline.time === undefined;
+  for (const id of ['first','prev']) $<HTMLButtonElement>(`#${id}`).disabled = atStart;
+  for (const id of ['next','last']) $<HTMLButtonElement>(`#${id}`).disabled = atEnd || entries.length < 2;
   const branch = $('#branch-manager'); branch.hidden = timeline.branches.length === 0;
   if (!branch.hidden) {
-    const inner = `<select id="branch-list" aria-label="Analysis branch"><option value="0">Main line</option>${timeline.branches.map(b=>`<option value="${b.id}">${esc(b.head)}</option>`).join('')}</select><button type="button" id="main-line"${timeline.selected ? '' : ' disabled'}>Main line</button>`;
+    const inner = `<select id="branch-list" aria-label="Analysis branch"><option value="0">Main line</option>${timeline.branches.map(b=>`<option value="${b.id}">${esc(b.head)}</option>`).join('')}</select><button type="button" id="main-line"${timeline.selected ? '' : ' disabled'}>Main line</button><button type="button" class="danger" id="delete-branch" title="Delete branch"${timeline.selected ? '' : ' disabled'}>Del</button>`;
     if (branch.dataset.content !== inner) {
       branch.innerHTML = inner; branch.dataset.content = inner;
       $('#main-line').onclick = () => pickBranch(0);
+      $('#delete-branch').onclick = () => deleteBranch(timeline.selected);
       $<HTMLSelectElement>('#branch-list').onchange = event => pickBranch(Number((event.currentTarget as HTMLSelectElement).value));
     }
     $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
   }
-  const viewLive = !isDemo && game!.status !== 'finished';
-  board.update({state,settings,actor:who,interactive:interactive(),prefs,names:game && !game.local ? game.players : undefined,visible:viewLive ? (timeline.current.visible ?? game?.visible) : undefined,runtime:!reviewing && viewLive ? game?.runtime : undefined,banned:!reviewing && viewLive ? game?.banned : undefined,now:serverNow});
+  const scrubAt = tr ? tr.current : entry.at;
+  const runtime = live ? game?.runtime
+    : entry.flights?.length && scrubAt !== undefined
+      ? { startAt: 0, placements: {}, squares: {}, flights: entry.flights, at: scrubAt }
+      : undefined;
+  board.update({
+    state, settings, actor: who, interactive: interactive(), prefs,
+    names: game && !game.local ? game.players : undefined,
+    visible: viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined,
+    runtime,
+    banned: live ? game?.banned : undefined,
+    now: serverNow,
+  });
   $('#toggle-coords').setAttribute('aria-pressed',String(prefs.coords !== false));
   $('#toggle-roads').setAttribute('aria-pressed',String(prefs.roads !== false));
   $('#flip-board').setAttribute('aria-pressed',String(!!prefs.flip));
@@ -370,6 +468,7 @@ function renderTable() {
   updateClocks();
 }
 function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText=''; renderTable(); }
+function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); statusText=''; renderTable(); }
 function updateClocks() {
   clearTimeout(clockJob);
   const element = main.querySelector<HTMLElement>('#clocks');
@@ -411,7 +510,7 @@ function renderMeta() {
     ${g.status==='open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
     ${g.status==='live' && g.settings.opening==='pie' && g.state.ply===1 && interactive() && actor()==='B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole==='W' ? 'Black' : 'White'}</button>`:''}
-    ${g.status==='finished' && !timeline.selected ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
+    ${g.status==='finished' ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
     <button type="button" id="room-rules">Rules</button>
     ${g.status==='live' && player ? '<button type="button" class="danger" id="resign">Resign</button>' : ''}`;
   const you = g.role === 'W' || g.role === 'B' ? `You: ${roles[g.role]}` : g.role === 'local' ? 'Local' : 'Spectator';
@@ -433,7 +532,25 @@ function renderMeta() {
     board?.cancel(); renderTable();
   });
   box.querySelector('#swap')?.addEventListener('click',()=>void submit({type:'pie'}));
-  box.querySelector('#reuse-position')?.addEventListener('click',()=>openCreate({id:g.id,index:timeline.cursor},g.settings));
+  box.querySelector('#reuse-position')?.addEventListener('click',()=>{
+    if (timeline.selected) {
+      const current = timeline.current;
+      const settled = settleFlights(current.state, g.settings, current.flights);
+      const sides = structuredClone(g.settings.sides);
+      for (const c of ['W', 'B'] as const) {
+        let stones = settled.reserves[c].stones, caps = settled.reserves[c].caps;
+        for (const stack of Object.values(settled.board)) for (const p of stack) {
+          if (p.color === c) { if (p.kind === 'C') caps++; else stones++; }
+        }
+        sides[c].stones = stones;
+        sides[c].caps = caps;
+      }
+      const branchSettings = { ...g.settings, sides };
+      openCreate(undefined, { ...branchSettings, tps: formatTPS(settled, branchSettings) });
+    } else {
+      openCreate({ id: g.id, index: timeline.cursor }, g.settings);
+    }
+  });
   box.querySelector('#room-rules')?.addEventListener('click',()=>showRules(g.settings));
   box.querySelector('#resign')?.addEventListener('click',()=>{
     showDialog('Resign this game?', `<form id="resign-form" class="dialog-body"><p>This ends the game immediately.</p><div class="row-between form-bottom"><p class="form-error" role="alert"></p><div class="row"><button type="button" id="cancel-resign">Cancel</button><button type="submit" class="danger">Resign</button></div></div></form>`);
@@ -447,8 +564,10 @@ async function submit(action: Action) {
   const settings = boardSettings();
   if (page==='sandbox' || game?.status==='finished') {
     try {
-      const state = applyAction(timeline.current.state, settings, action, c, {ignoreTurn:true, strictFog:true});
-      timeline.append({state,action,actor:c},notation(action,settings),page==='sandbox'); statusText=''; renderTable();
+      const current = timeline.current;
+      const base = settleFlights(current.state, settings, current.flights);
+      const state = applyAction(base, settings, action, c, {ignoreTurn:true, strictFog:true});
+      timeline.append({state,action,actor:c},notation(action,settings),page==='sandbox',settings); statusText=''; renderTable();
     } catch (err) { anError(err); }
     return;
   }
@@ -547,15 +666,22 @@ async function fetchGame(report = false) {
     applied = request;
     const previous = game;
     game = next;
-    const history = [...next.history];
-    if (!history.length) history.push({state:next.state,visible:next.visible});
-    else history[history.length - 1] = {...history.at(-1)!,state:next.state,visible:next.visible};
-    if (!previous || !board) { timeline = new Timeline(history); shell(); }
-    else {
-      if ((previous.role === 'spectator' && next.role !== previous.role) || (previous.status !== 'finished' && next.status === 'finished')) {
-        timeline.selected = 0; timeline.index = -1;
+    const history = next.history.length ? [...next.history] : [{state:next.state,visible:next.visible}];
+    if (!previous || !board) {
+      const saved = gameTimelines.get(id);
+      if (saved) { timeline = saved; timeline.syncMain(history, next.status === 'finished'); }
+      else {
+        if (gameTimelines.size >= 32) gameTimelines.delete(gameTimelines.keys().next().value!);
+        timeline = new Timeline(history);
+        gameTimelines.set(id, timeline);
       }
-      timeline.main = history; renderTable();
+      shell();
+    } else {
+      if (previous.role === 'spectator' && next.role !== previous.role) {
+        timeline.selected = 0; timeline.index = -1; timeline.time = undefined;
+      }
+      timeline.syncMain(history, previous.status !== 'finished' && next.status === 'finished');
+      renderTable();
     }
     updateHeader(); void adjustWake();
   } catch (err) {
@@ -628,7 +754,7 @@ document.addEventListener('visibilitychange',()=>{ void adjustWake(); if (!docum
 document.addEventListener('keydown',event=>{
   if (!board || dialog.open || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
   const delta: Record<string,number> = {ArrowLeft:-1,ArrowRight:1,Home:-Infinity,End:Infinity};
-  if (Object.hasOwn(delta,event.key)) { event.preventDefault(); selectPosition(timeline.cursor+delta[event.key]); }
+  if (Object.hasOwn(delta,event.key)) { event.preventDefault(); stepTimeline(delta[event.key]); }
 });
 const initialAccount = fetchBootstrap();
 accountReady = initialAccount;
