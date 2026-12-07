@@ -1,0 +1,367 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { createKungFu, runKungFu, submitKungFu } from '../kungfu.js';
+import { createApp } from '../server.js';
+import { defaultSettings, initialState } from '../rules.js';
+import { Store, type Game, type History } from '../store.js';
+import type { Action, Color, Settings, State } from '../rules.js';
+
+function testSettings(overrides: Partial<Settings> = {}): Settings {
+  const out = defaultSettings(5);
+  for (const side of Object.values(out.sides)) {
+    side.base = 0; side.road = 'off'; side.fill = side.flatOut = false;
+  }
+  return { ...out, opening: 'none', ...overrides };
+}
+
+async function startFixture(t: TestContext, setup?: (dir: string, file: string) => Promise<void>) {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-store-'));
+  const file = join(dir, 'store.json');
+  if (setup) await setup(dir, file);
+  let server: ReturnType<typeof createApp> | undefined;
+  let origin = '';
+  async function stop() {
+    if (server) await new Promise<void>((done, fail) => server!.close(err => err ? fail(err) : done()));
+    server = undefined;
+  }
+  async function start() {
+    server = createApp(file);
+    await new Promise<void>((done, fail) => server!.listen(0, '127.0.0.1', done).once('error', fail));
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    origin = `http://127.0.0.1:${address.port}`;
+  }
+  await start();
+  t.after(async () => { await stop(); await rm(dir, { recursive: true, force: true }); });
+  function browser(initialCookie?: string) {
+    let cookie = initialCookie;
+    return async function req<T>(path: string, method = 'GET', payload?: object, expected = 200): Promise<T> {
+      const res = await fetch(`${origin}${path}`, {
+        method,
+        headers: {
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(payload ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+      const body = await res.json();
+      assert.equal(res.status, expected, JSON.stringify(body));
+      return body as T;
+    };
+  }
+  return { dir, file, browser, restart: async () => { await stop(); await start(); }, stop, start };
+}
+
+const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
+
+test('migrates a legacy store.json once into SQLite and preserves subsequent updates across restarts', async t => {
+  const s = testSettings();
+  const st0 = initialState(s);
+  const st1: State = {
+    ...st0,
+    board: { '0,0': [{ color: 'W', kind: 'F' }] },
+    reserves: { W: { stones: 20, caps: 1 }, B: { stones: 21, caps: 1 } },
+    turn: 'B',
+    ply: 1,
+    last: [{ x: 0, y: 0 }],
+  };
+  const aliceId = 'AAAAAAAAAAAAAAAAAAAAAAAA';
+  const bobId = 'BBBBBBBBBBBBBBBBBBBBBBBB';
+  const aliceToken = '111111111111111111111111';
+  const bobToken = '222222222222222222222222';
+  const liveId = 'LLLLLLLLLLLLLLLLLLLLLLLL';
+  const finishedId = 'FFFFFFFFFFFFFFFFFFFFFFFF';
+
+  const legacy = {
+    accounts: {
+      [aliceId]: { id: aliceId, name: 'Alice', prefs: { flip: true }, presets: [{ name: 'P1', settings: s }] },
+      [bobId]: { id: bobId, name: 'Bob', prefs: {}, presets: [] },
+    },
+    sessions: { [aliceToken]: aliceId, [bobToken]: bobId },
+    transfers: {
+      ABCD: { owner: aliceId, starter: aliceToken, expires: Date.now() + 60_000 },
+    },
+    games: {
+      [liveId]: {
+        id: liveId, seats: { W: aliceId, B: bobId }, settings: s, status: 'live',
+        created: 1000, local: false, spectators: true, state: st1,
+        history: [{ state: st0, label: 'Start' }, { state: st1, action: flat(0, 0), actor: 'W' }],
+      },
+      [finishedId]: {
+        id: finishedId, seats: { W: aliceId, B: bobId }, settings: s, status: 'finished',
+        created: 900, local: false, spectators: true,
+        state: { ...st1, result: { winner: 'W', reason: 'resignation' } },
+        history: [
+          { state: st0, label: 'Start' },
+          { state: st1, action: flat(0, 0), actor: 'W' },
+          { state: { ...st1, result: { winner: 'W', reason: 'resignation' } }, actor: 'B', label: 'Resignation' },
+        ],
+      },
+    },
+  };
+
+  const f = await startFixture(t, async (_dir, file) => {
+    await writeFile(file, JSON.stringify(legacy), 'utf8');
+  });
+
+  const alice = f.browser(`variantak=${aliceToken}`);
+  const bob = f.browser(`variantak=${bobToken}`);
+
+  type Boot = { account: { name: string; prefs: Record<string, unknown>; transfer?: { code: string } }; active: { id: string }[]; finished: { id: string }[] };
+  const boot = await alice<Boot>('/api/bootstrap');
+  assert.equal(boot.account.name, 'Alice');
+  assert.deepEqual(boot.account.prefs, { flip: true });
+  assert.equal(boot.account.transfer?.code, 'ABCD');
+  assert.deepEqual(boot.active.map(g => g.id), [liveId]);
+  assert.deepEqual(boot.finished.map(g => g.id), [finishedId]);
+
+  // Play a move in the migrated live game and rename Bob, then restart.
+  await bob(`/api/games/${liveId}/action`, 'POST', { action: flat(1, 0) });
+  await bob('/api/account', 'PATCH', { name: 'Robert' });
+  await f.restart();
+
+  const afterLive = await alice<{ state: State; history: unknown[]; players: Partial<Record<Color, string>> }>(`/api/games/${liveId}`);
+  assert.equal(afterLive.history.length, 3);
+  assert.deepEqual(afterLive.state.board['1,0'], [{ color: 'B', kind: 'F' }]);
+  assert.equal(afterLive.players.B, 'Robert');
+});
+
+test('a migrated in-flight spread resumes with viewer-specific history deltas after a SQLite restart', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const settings = testSettings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
+  settings.sides.W.travelMs = 100;
+  settings.sides.B.fog = true; // Black sees a1 and b1, but not c1 or d1.
+  const start = initialState(settings), runtime = createKungFu(now - 3000);
+  const action: Action = { type: 'spread', from: { x: 0, y: 0 }, drops: [1, 2, 3].map(x => ({ at: { x, y: 0 }, count: 1 })) };
+  submitKungFu(runtime, start, settings, action, 'W', now);
+  const [launch] = runKungFu(runtime, start, settings, now);
+  const id = 'G'.repeat(24), W = 'W'.repeat(24), B = 'B'.repeat(24);
+  const game: Game = {
+    id, seats: { W, B }, settings, status: 'live', local: false, spectators: true, created: now - 3000,
+    state: launch.state, runtime, history: [{ state: start, label: 'Start', at: now }, { ...launch, at: now }],
+  };
+  const token = 'T'.repeat(24);
+  const f = await startFixture(t, async (_, file) => {
+    const account = (id: string) => ({ id, name: id, prefs: {}, presets: [] });
+    await writeFile(file, JSON.stringify({ accounts: { [W]: account(W), [B]: account(B) }, sessions: { [token]: B }, transfers: {}, games: { [id]: game } }));
+  });
+  const black = f.browser(`variantak=${token}`), room = `/api/games/${id}`;
+  type Page = { history: History[]; historyKey: string; historyFrom?: number };
+  const delta = (p: Page) => black<Page>(`${room}?historyKey=${encodeURIComponent(p.historyKey)}&historyFrom=${p.history.length}`);
+  const imported = await black<Page>(room);
+  const visibleLaunch = { id: 1, from: action.from, drops: [], to: action.drops[0].at, carry: 3 };
+  assert.deepEqual(imported.history[1].spread, visibleLaunch);
+
+  now += 101; // b1 landing is visible, but the leg to c1 is not.
+  const first = await delta(imported);
+  assert.equal(first.historyFrom, 2);
+  assert.equal(first.history.length, 1);
+  assert.equal(first.history[0].spread, undefined);
+  await f.restart();
+  const reset = await delta(imported);
+  assert.notEqual(reset.historyKey, imported.historyKey);
+  assert.equal(reset.historyFrom, undefined);
+  assert.deepEqual(reset.history, [...imported.history, ...first.history]);
+
+  now += 200; // Both remaining legs land after restart. Only the seen prefix may be repeated.
+  const last = await delta(reset);
+  assert.equal(last.historyFrom, reset.history.length);
+  assert.deepEqual(last.history.at(-1)?.spread, visibleLaunch);
+  assert.equal(last.history.at(-1)?.action, undefined);
+  assert.deepEqual([...reset.history, ...last.history], (await black<Page>(room)).history);
+  await black(`${room}/resign`, 'POST', {});
+  await f.restart();
+  const archive = await delta(reset);
+  assert.equal(archive.historyFrom, undefined);
+  const frames = archive.history.slice(1, -1);
+  assert.deepEqual(frames.map(h => [h.spread?.id, h.spread?.drops.length]), [[1, 0], [1, 1], [1, 2], [1, 3]]);
+  assert.deepEqual(frames.at(-1)?.action, action);
+});
+
+test('a malformed legacy snapshot neither commits partial rows nor prevents a repaired import', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-corrupt-'));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  const file = join(dir, 'store.json');
+  const account = { id: 'a', name: 'Alice', prefs: {}, presets: [] };
+  const source = { accounts: { a: account }, sessions: { token: 'a' }, transfers: {}, games: {} };
+  const open = () => new Store(file).close();
+  for (const malformed of ['{not-json', 'null', JSON.stringify({ ...source, games: [] })]) {
+    await writeFile(file, malformed);
+    assert.throws(open);
+  }
+  // Fail after a successful account insert, during the same import transaction.
+  await writeFile(file, JSON.stringify({ ...source, games: { invalid: {} } }));
+  assert.throws(open);
+  await writeFile(file, JSON.stringify(source));
+  const store = new Store(file);
+  try { assert.deepEqual(store.accountBySession('token'), account); }
+  finally { store.close(); }
+});
+
+test('paginates and filters /api/history and omits finished games on /api/bootstrap?finished=0', async t => {
+  const f = await startFixture(t);
+  const alice = f.browser(), bob = f.browser(), stranger = f.browser();
+  await alice('/api/account', 'PATCH', { name: 'Alice' });
+  await bob('/api/account', 'PATCH', { name: 'Bob' });
+
+  // The rows can share a creation timestamp; both pages must use the same stable tie-breaker.
+  const created = Date.now();
+  t.mock.method(Date, 'now', () => created);
+  const finishedIds: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const { id } = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', spectators: true }, 201);
+    await bob(`/api/games/${id}/join`, 'POST', {});
+    await bob(`/api/games/${id}/resign`, 'POST', {});
+    finishedIds.push(id);
+  }
+  // One private finished game (no spectators) and one local finished game.
+  const priv = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', spectators: false }, 201);
+  await bob(`/api/games/${priv.id}/join`, 'POST', {});
+  await bob(`/api/games/${priv.id}/resign`, 'POST', {});
+
+  const loc = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), local: true }, 201);
+  await alice(`/api/games/${loc.id}/resign`, 'POST', { actor: 'W' });
+
+  // bootstrap?finished=0 skips finished games.
+  const compact = await alice<{ finished: unknown[] }>('/api/bootstrap?finished=0');
+  assert.deepEqual(compact.finished, []);
+
+  // Stranger only sees the 4 public finished games, paginated.
+  type Hist = { games: { id: string }[]; total: number; hasMore: boolean };
+  const p1 = await stranger<Hist>('/api/history?limit=2&offset=0');
+  assert.equal(p1.total, 4);
+  assert.equal(p1.games.length, 2);
+  assert.equal(p1.hasMore, true);
+  const p2 = await stranger<Hist>('/api/history?limit=2&offset=2');
+  assert.equal(p2.total, 4);
+  assert.equal(p2.games.length, 2);
+  assert.equal(p2.hasMore, false);
+  assert.deepEqual([...p1.games, ...p2.games].map(g => g.id), finishedIds);
+
+  // Alice sees all 6 (4 public + 1 private + 1 local); mine=1 also returns all 6; query='bob' excludes local.
+  const aliceAll = await alice<Hist>('/api/history?limit=10&offset=0&mine=1');
+  assert.equal(aliceAll.total, 6);
+  const aliceBob = await alice<Hist>('/api/history?limit=10&offset=0&q=BOB');
+  assert.equal(aliceBob.total, 5);
+  assert.equal(aliceBob.games.some(g => g.id === loc.id), false);
+  const strangerMine = await stranger<Hist>('/api/history?limit=10&offset=0&mine=1');
+  assert.equal(strangerMine.total, 0);
+});
+
+test('pie swap and early kung-fu history[0].at updates persist cleanly across restart', async t => {
+  const f = await startFixture(t);
+  const a = f.browser(), b = f.browser();
+  const pieS = testSettings({ opening: 'pie' });
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: pieS, color: 'W' }, 201);
+  await b(`/api/games/${id}/join`, 'POST', {});
+  await a(`/api/games/${id}/action`, 'POST', { action: flat(0, 0) });
+  await b(`/api/games/${id}/action`, 'POST', { action: { type: 'pie' } });
+  await f.restart();
+  const viewA = await a<{ role: string; state: State }>(`/api/games/${id}`);
+  const viewB = await b<{ role: string; state: State }>(`/api/games/${id}`);
+  assert.equal(viewA.role, 'B');
+  assert.equal(viewB.role, 'W');
+
+  // Early resignation during 3s kung-fu countdown updates history[0].at and persists it.
+  const kfS = testSettings({ order: 'kung-fu' });
+  const kf = await a<{ id: string }>('/api/games', 'POST', { settings: kfS, local: true }, 201);
+  await a(`/api/games/${kf.id}/resign`, 'POST', { actor: 'W' });
+  const beforeRestart = await a<{ history: { at?: number }[] }>(`/api/games/${kf.id}`);
+  await f.restart();
+  const afterRestart = await a<{ history: { at?: number }[] }>(`/api/games/${kf.id}`);
+  assert.deepEqual(afterRestart.history.map(h => h.at), beforeRestart.history.map(h => h.at));
+  assert.equal(afterRestart.history[0].at, afterRestart.history[1].at);
+});
+
+test('hot paths remain fast with hundreds of large finished games and 1,000 accounts', async t => {
+  const f = await startFixture(t);
+  const alice = f.browser(), bob = f.browser();
+  await alice('/api/account', 'PATCH', { name: 'Alice' });
+  await bob('/api/account', 'PATCH', { name: 'Bob' });
+
+  // Create one live game before seeding the archive.
+  const live = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W' }, 201);
+  await bob(`/api/games/${live.id}/join`, 'POST', {});
+
+  // Stop server, bulk-seed 1,000 accounts and 250 large finished games (25,000 history rows) directly into SQLite.
+  await f.stop();
+  const dbPath = join(f.dir, 'store.sqlite');
+  const db = new DatabaseSync(dbPath);
+  const s = testSettings({ size: 8 });
+  const sJson = JSON.stringify(s);
+  const board: State['board'] = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [
+    `${i % 8},${Math.floor(i / 8)}`,
+    [{ color: (i % 2 ? 'B' : 'W') as Color, kind: 'F' as const }],
+  ]));
+  const st: State = { board, turn: 'W', ply: 50, reserves: { W: { stones: 38, caps: 2 }, B: { stones: 38, caps: 2 } }, last: [{ x: 0, y: 0 }] };
+  const finSt: State = { ...st, result: { winner: 'W', reason: 'road' } };
+  const entryJson = JSON.stringify({ state: st, action: flat(0, 0), actor: 'W' });
+  const finStJson = JSON.stringify(finSt);
+  const resultJson = JSON.stringify(finSt.result);
+
+  db.exec('BEGIN');
+  const insAcc = db.prepare('INSERT INTO accounts (id, name, name_key, data) VALUES (?, ?, ?, ?)');
+  const insGame = db.prepare(`
+    INSERT INTO games (id, status, created, local, spectators, invite, seat_w, seat_b, pie_at, result, settings, state)
+    VALUES (?, 'finished', ?, 0, 1, NULL, ?, ?, NULL, ?, ?, ?)
+  `);
+  const insHist = db.prepare('INSERT INTO game_history (game_id, seq, entry) VALUES (?, ?, ?)');
+  for (let i = 0; i < 1000; i++) {
+    const aid = `ACCT${String(i).padStart(20, '0')}`;
+    insAcc.run(aid, `Player${i}`, `player${i}`, '{"prefs":{},"presets":[]}');
+  }
+  const sampleArchiveId = 'ARCH00000000000000000000';
+  for (let g = 0; g < 250; g++) {
+    const gid = `ARCH${String(g).padStart(20, '0')}`;
+    const w = `ACCT${String(g % 1000).padStart(20, '0')}`;
+    const b = `ACCT${String((g + 1) % 1000).padStart(20, '0')}`;
+    insGame.run(gid, 1_000_000 + g, w, b, resultJson, sJson, finStJson);
+    for (let h = 0; h < 100; h++) insHist.run(gid, h, entryJson);
+  }
+  db.exec('COMMIT');
+  db.close();
+
+  // Restart on the large store and measure hot-path operations.
+  const tStart = performance.now();
+  await f.start();
+  const startMs = performance.now() - tStart;
+
+  const tMoves = performance.now();
+  for (let i = 0; i < 10; i++) {
+    const player = i % 2 === 0 ? alice : bob;
+    await player(`/api/games/${live.id}/action`, 'POST', { action: flat(i % 5, Math.floor(i / 5)) });
+    await player(`/api/games/${live.id}`);
+    await player('/api/bootstrap?finished=0');
+  }
+  const movesMs = performance.now() - tMoves;
+
+  const tHist = performance.now();
+  const hist = await alice<{ games: { id: string }[]; total: number; hasMore: boolean }>('/api/history?limit=20&offset=0');
+  const histMs = performance.now() - tHist;
+  assert.equal(hist.total, 250);
+  assert.equal(hist.games.length, 20);
+  assert.equal(hist.hasMore, true);
+
+  // Forking a single position from an archived game reads only that history entry.
+  const tFork = performance.now();
+  const forked = await alice<{ id: string }>('/api/games', 'POST', {
+    settings: s,
+    source: { id: sampleArchiveId, index: 50 },
+    local: true,
+  }, 201);
+  const forkMs = performance.now() - tFork;
+  assert.ok(forked.id);
+
+  // Generous upper bounds that catch any O(store_size) regression while avoiding CI flakiness.
+  assert.ok(startMs < 2000, `startup took ${startMs.toFixed(1)}ms`);
+  assert.ok(movesMs < 3000, `10 moves + views + bootstraps took ${movesMs.toFixed(1)}ms`);
+  assert.ok(histMs < 1000, `paginated history took ${histMs.toFixed(1)}ms`);
+  assert.ok(forkMs < 1000, `archive fork took ${forkMs.toFixed(1)}ms`);
+});

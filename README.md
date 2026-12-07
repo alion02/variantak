@@ -4,7 +4,7 @@ Variantak is a small, framework-free Tak server and browser client. The top bar 
 
 ## Run
 
-Requires Node 22+ and pnpm.
+Requires Node 22.13+ (with built-in SQLite) and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -32,7 +32,7 @@ For busy kung-fu rooms, see [Diagnosing kung-fu lag](OPERATIONS.md#diagnosing-ku
 ## Structure
 
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.
-- `src/server.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
+- `src/server.ts`, `src/store.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
 - `src/client.ts`, `src/create.ts`, `src/board.ts`, `src/themes.ts` and `src/timeline.ts`: pages, game setup, board rendering and input, board themes, and review.
 
 The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. The board themes follow its color model; the interface uses the system monospace font.

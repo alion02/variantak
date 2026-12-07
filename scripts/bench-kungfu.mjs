@@ -1,4 +1,4 @@
-// Run from any directory, Node 22+, with dependencies already installed (no downloads).
+// Run from any directory, Node 22.13+, with dependencies already installed (no downloads).
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,7 +18,7 @@ if (args.help) {
   console.log(`Usage: node scripts/bench-kungfu.mjs [--ref HEAD] [--runs 3] [--fog] [--limited] [--against before.json]
 
 Without --ref, copy/build current src and public, including uncommitted changes.
-With --ref, archive/build exactly that git revision. Requires Node 22+, git, tar,
+With --ref, archive/build exactly that git revision. Requires Node 22.13+, git, tar,
 installed project dev dependencies, and local Chrome/Chromium/Edge (BENCH_CHROME
 can point to the executable). Binds only to 127.0.0.1. Uses the reserved
 PASEO_PORT3 when set, otherwise BENCH_PORT or an OS-assigned free port.

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,7 +19,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
 }
 async function fixture(t: TestContext) {
   const path = await mkdtemp(join(tmpdir(), 'variantak-'));
-  const file = join(path, 'store.json');
+  const file = join(path, 'store.sqlite');
   let server: ReturnType<typeof createApp> | undefined;
   let origin: string;
   async function stop() {
@@ -400,7 +401,7 @@ test('a mixed tick names only visible rooms; move updates skip lists but finishe
   } finally { await reader.cancel(); }
 });
 
-test('long live kung-fu history, queue and in-flight position survive atomic snapshot rewrites and restart', async t => {
+test('long live kung-fu history, queue and in-flight position survive incremental saves and restart', async t => {
   const f = await fixture(t);
   const a = f.browser();
   let now = Date.now();
@@ -455,7 +456,9 @@ test('serves all browser modules and resolves clocks without a client move', asy
   assert.deepEqual((await a<View>(game)).running, ['W']);
   await delay(320);
   // The autonomous timer persists the result, even without a read to trigger catch-up.
-  assert.equal(JSON.parse(await readFile(f.file, 'utf8')).games[id].status, 'finished');
+  const db = new DatabaseSync(f.file, { readOnly: true });
+  try { assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(id)?.status, 'finished'); }
+  finally { db.close(); }
   const ended = await a<View>(game);
   assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
   assert.equal(ended.status, 'finished');

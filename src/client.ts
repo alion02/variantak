@@ -11,7 +11,8 @@ type Prefs = BoardPrefs;
 type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
 type GameView = GameSummary & HistoryPage<Entry> & {state:State; role:Color|'spectator'|'local'; actor?:Color; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean; now?:number};
 type Account = {name:string; prefs?:Prefs; presets?:Preset[]; setup?:Setup; transfer?:{code:string;claimed:boolean}};
-type Bootstrap = {account:Account; open:GameSummary[]; active:GameSummary[]; finished:GameSummary[]};
+type Bootstrap = {account:Account; open:GameSummary[]; active:GameSummary[]};
+type ArchivePage = {games:GameSummary[]; total:number; hasMore:boolean};
 type Page = 'lobby'|'new'|'history'|'sandbox'|'settings'|'game';
 const roles: Record<Color,string> = {W:'White',B:'Black'};
 const orderLabels: Record<Settings['order'],string> = {alternating:'Alternating',doubled:'Doubled','thue-morse':'Thue-Morse',simultak:'Simultak','kung-fu':'Kung-fu'};
@@ -44,6 +45,8 @@ let focusHistory = '';
 let replayHTML = '';
 let historyQuery = '';
 let historyMine = false;
+const historyPageSize = 50;
+let refreshHistory: (() => Promise<void>) | undefined;
 let clockJob: ReturnType<typeof setTimeout> | undefined;
 let wakeLock: WakeLockSentinel | undefined;
 let wakePending = false;
@@ -137,20 +140,59 @@ async function removeRoom(id: string) {
   if (page === 'lobby') renderLobby(); else navigate('/');
   updateHeader(); void fetchBootstrap();
 }
-function renderHistory(force = false) {
-  const games = bootstrap?.finished ?? [];
-  const nextKey = page + JSON.stringify([!!bootstrap,games]);
-  if (!force && lastListKey === nextKey) return;
-  lastListKey = nextKey;
-  if (!main.querySelector('#history-list')) {
-    main.innerHTML = `<div class="page-wrap"><div class="row"><input id="history-filter" type="text" placeholder="Filter player..." aria-label="Filter by player" value="${esc(historyQuery)}"><label class="check"><input type="checkbox" id="history-mine"${historyMine ? ' checked' : ''}>My games only</label></div><section class="panel"><h2 class="panel-head" id="history-head"></h2><div id="history-list"></div></section></div>`;
-    $<HTMLInputElement>('#history-filter').oninput = event => { historyQuery = (event.currentTarget as HTMLInputElement).value; renderHistory(true); };
-    $<HTMLInputElement>('#history-mine').onchange = event => { historyMine = (event.currentTarget as HTMLInputElement).checked; renderHistory(true); };
+function mountHistory() {
+  const version = routeVersion;
+  let selection = 0;
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  main.innerHTML = `<div class="page-wrap"><div class="row"><input id="history-filter" type="text" maxlength="64" placeholder="Filter player..." aria-label="Filter by player" value="${esc(historyQuery)}"><label class="check"><input type="checkbox" id="history-mine"${historyMine ? ' checked' : ''}>My games only</label></div><section class="panel"><h2 class="panel-head" id="history-head"></h2><div id="history-list"></div></section></div>`;
+  const head = $('#history-head'), list = $('#history-list');
+  $<HTMLInputElement>('#history-filter').oninput = event => {
+    historyQuery = (event.currentTarget as HTMLInputElement).value;
+    selectPage(0, true);
+  };
+  $<HTMLInputElement>('#history-mine').onchange = event => {
+    historyMine = (event.currentTarget as HTMLInputElement).checked;
+    selectPage(0);
+  };
+  function showResult({games,total,hasMore}: ArchivePage, offset: number) {
+    head.textContent = `Finished games (${total})`;
+    const pages = offset || hasMore ? `<div class="panel-body row"><button type="button" id="history-prev"${offset ? '' : ' disabled'}>Previous</button><span>${offset + 1}–${offset + games.length} of ${total}</span><button type="button" id="history-next"${hasMore ? '' : ' disabled'}>Next</button></div>` : '';
+    list.innerHTML = games.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>White</th><th>Black</th><th>Result</th><th>Variants</th><th></th></tr></thead><tbody>${games.map(g=>`<tr><td class="nowrap">${new Date(g.created).toISOString().slice(0,10)}</td><td>${esc(g.local ? 'Local' : g.players.W ?? '-')}</td><td>${esc(g.local ? 'Local' : g.players.B ?? '-')}</td><td>${esc(resultText(g.result, g.local ? undefined : g.players))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,'Review')}</td></tr>`).join('')}</tbody></table></div>${pages}` : empty(historyMine || historyQuery.trim() ? 'No games match.' : 'No finished games yet.');
+    list.querySelector('#history-prev')?.addEventListener('click', () => selectPage(offset - historyPageSize));
+    list.querySelector('#history-next')?.addEventListener('click', () => selectPage(offset + historyPageSize));
   }
-  const query = historyQuery.trim().toLowerCase();
-  const shown = games.filter(g => (!historyMine || g.mine) && (!query || Object.values(g.players).some(name => name.toLowerCase().includes(query))));
-  $('#history-head').textContent = `Finished games (${shown.length})`;
-  $('#history-list').innerHTML = shown.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>White</th><th>Black</th><th>Result</th><th>Variants</th><th></th></tr></thead><tbody>${shown.map(g=>`<tr><td class="nowrap">${new Date(g.created).toISOString().slice(0,10)}</td><td>${esc(g.local ? 'Local' : g.players.W ?? '-')}</td><td>${esc(g.local ? 'Local' : g.players.B ?? '-')}</td><td>${esc(resultText(g.result, g.local ? undefined : g.players))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,'Review')}</td></tr>`).join('')}</tbody></table></div>` : empty(!bootstrap ? 'Loading...' : games.length ? 'No games match.' : 'No finished games yet.');
+  // Refresh a single offset window, not an ever-growing prefix assembled from different snapshots.
+  function selectPage(offset: number, delay = false) {
+    clearTimeout(debounce);
+    const id = ++selection;
+    const current = () => version === routeVersion && id === selection;
+    const params = new URLSearchParams({limit:String(historyPageSize), offset:String(offset)});
+    if (historyMine) params.set('mine', '1');
+    if (historyQuery.trim()) params.set('q', historyQuery.trim());
+    head.textContent = 'Finished games'; list.innerHTML = empty('Loading...');
+    let lastKey = '';
+    const read = coalesceRefresh(async () => {
+      await accountReady;
+      if (!current()) return;
+      try {
+        const next = await api<ArchivePage>(`history?${params}`);
+        if (!current()) return;
+        if (offset && offset >= next.total) {
+          const lastPage = Math.max(0, Math.ceil(next.total / historyPageSize) - 1);
+          selectPage(lastPage * historyPageSize);
+          return;
+        }
+        const key = JSON.stringify(next);
+        if (key !== lastKey) { showResult(next, offset); lastKey = key; }
+      } catch {
+        if (current() && !lastKey) list.innerHTML = empty('Could not load history. Retrying...');
+      }
+    });
+    const start = () => { if (current()) { refreshHistory = read; void read(); } };
+    refreshHistory = undefined; // Invalidate the old query immediately, even during the debounce.
+    if (delay) debounce = setTimeout(start, 150); else start();
+  }
+  selectPage(0);
 }
 function transferHTML(transfer: Account['transfer']) {
   return `${transfer ? `<span class="transfer-code">${esc(transfer.code)}</span>` : ''}<button type="button" id="new-transfer">${transfer ? 'New code' : 'Generate code'}</button><button type="button" class="primary" id="confirm-transfer"${transfer?.claimed ? '' : ' hidden'}>Confirm transfer</button>`;
@@ -614,12 +656,11 @@ function help() {
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {
-    const next = await api<Bootstrap>('bootstrap');
+    const next = await api<Bootstrap>('bootstrap?finished=0');
     bootstrap = next;
     setPrefs({...defaultPrefs,...(next.account.prefs ?? {})},false);
     updateHeader();
     if (page==='lobby') renderLobby();
-    if (page==='history') renderHistory();
     if (page==='settings') showTransfer();
   } catch { /* SSE or the safety poll will retry. */ }
 });
@@ -676,7 +717,9 @@ async function loadGame(id: string, version: number, report: boolean) {
 function refresh(update: { games?: string[]; lists?: boolean } = {}) {
   const targets = refreshTargets(update, page === 'game' ? gameId : undefined);
   if (targets.room) void fetchGame();
-  if (targets.lists && !listJob) listJob = setTimeout(() => { listJob = undefined; void fetchBootstrap(); }, 100);
+  if (targets.lists && !listJob) listJob = setTimeout(() => {
+    listJob = undefined; void fetchBootstrap(); void refreshHistory?.();
+  }, 100);
 }
 function onUpdate(event: MessageEvent) {
   let update;
@@ -696,6 +739,7 @@ async function adjustWake() {
 }
 function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
+  refreshHistory = undefined;
   game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++routeVersion; clearTimeout(clockJob);
   const path = location.pathname.replace(/\/+$/,'') || '/';
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
@@ -708,7 +752,7 @@ function route() {
   else if (path === '/sandbox') { page='sandbox'; timeline=sandbox; shell(); }
   else if (path === '/new') { page='new'; loading('Loading...'); void accountReady.then(() => { if (page === 'new') renderCreate(); }); }
   else if (path === '/settings') { page='settings'; loading('Loading...'); void accountReady.then(() => { if (page === 'settings') renderSettings(); }); }
-  else if (path === '/history' || path === '/archive') { page='history'; main.innerHTML=''; renderHistory(true); }
+  else if (path === '/history' || path === '/archive') { page='history'; mountHistory(); }
   else { page='lobby'; renderLobby(true); }
   if (page !== 'new') seed = undefined;
   updateHeader(); void adjustWake();

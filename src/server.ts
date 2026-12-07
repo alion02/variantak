@@ -1,43 +1,32 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
-import { dirname, extname, resolve, sep } from 'node:path';
+import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { KungFu } from './kungfu.js';
 import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
 import type { Action, Color, FlightView, Pos, Settings, SpreadView, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
   normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt, duckKnown,
 } from './rules.js';
+import { normalizeName, Store } from './store.js';
+import type { Account, Game, GameSummaryRow, GameUpdate, History, Input, Setup } from './store.js';
 
 const colors = ['W', 'B'] as const;
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cookieName = 'variantak';
 const maxBody = 128 * 1024;
 const transferLife = 5 * 60_000;
-type Input = Record<string, unknown>;
-type Preset = { name: string; settings: Settings };
-type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
-type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
-type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
-type History = { action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[] };
-type Game = {
-  id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
-  created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
-  state: State; history: History[]; clocks?: Record<Color, number>; clockAt?: number;
-  choices?: Partial<Record<Color, Action>>; bans?: Record<Color, Action[]>; runtime?: KungFu;
-};
-type Data = { accounts: Record<string, Account>; sessions: Record<string, string>; transfers: Record<string, Transfer>; games: Record<string, Game> };
 type Access = Color | 'spectator' | 'local';
+type GameAccess = Pick<Game, 'local' | 'seats' | 'status' | 'invite' | 'spectators'>;
 
 class RequestError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 const invalid = (message: string): never => { throw new RequestError(message); };
 const id = () => randomBytes(18).toString('base64url');
-const byName = (name: string) => name.normalize('NFKC').toLowerCase();
+const byName = normalizeName;
 const isColor = (v: unknown): v is Color => v === 'W' || v === 'B';
 const isFog = (s: Settings) => s.sides.W.fog || s.sides.B.fog;
 
@@ -303,23 +292,22 @@ function gameTick(game: Game, until: number, inclusive: boolean): boolean {
   return dirty;
 }
 
-function gameRole(game: Game, account: Account): Access {
+function gameRole(game: GameAccess, account: Account): Access {
   if (game.local && game.seats.W === account.id) return 'local';
   return colors.find(c => game.seats[c] === account.id) ?? 'spectator';
 }
-function isPublic(game: Game): boolean {
+function isPublic(game: GameAccess): boolean {
   // A named challenge reserves the open seat, not the audience after the game starts.
   return !game.local && (game.status === 'open' ? !game.invite : game.spectators);
 }
-function canView(game: Game, account: Account): boolean {
+function canView(game: GameAccess, account: Account): boolean {
   return isPublic(game) || gameRole(game, account) !== 'spectator' ||
     (game.status === 'open' && game.invite === account.id);
 }
 
-function initialFrom(game: Game, settings: Settings, index: number): State {
-  if (!Number.isInteger(index) || index < 0 || index >= game.history.length) return invalid('Unknown history position');
+function initialFrom(game: Pick<Game, 'settings'>, entry: History | undefined, settings: Settings): State {
+  if (!entry) return invalid('Unknown history position');
   if (game.settings.size !== settings.size) return invalid('Starting position requires the same board size');
-  const entry = game.history[index];
   const snapshot = settleFlights(entry.state, game.settings, entry.flights);
   if ([...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k => settings.holes.includes(k))) {
     return invalid('A starting piece or duck is on a hole');
@@ -361,51 +349,22 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
 }
 
 export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(root, 'data'), 'store.json')) {
-  let data: Data;
-  try { data = JSON.parse(readFileSync(dataFile, 'utf8')) as Data; }
-  catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    data = { accounts: {}, sessions: {}, transfers: {}, games: {} };
-  }
-  mkdirSync(dirname(dataFile), { recursive: true, mode: 0o700 });
-  const listeners = new Map<ServerResponse, string>();
+  const store = new Store(dataFile);
+  const liveGames = new Map<string, Game>();
+  const listeners = new Map<ServerResponse, { token: string; accountId: string }>();
   const rate = new Map<string, { count: number; until: number }>();
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
-  // The store remains one atomically replaced JSON document. On a busy table, most
-  // of the cost of producing it is repeatedly serializing old boards and flights.
-  // Archive frames after Start are immutable. Keep a serialized prefix only for
-  // long live real-time games, releasing it as soon as the game is archived.
-  const encodedHistory = new WeakMap<History[], { next: number; tail: string }>();
-  function encodeGame(game: Game): string {
-    if (game.status !== 'live' || !game.runtime || game.history.length < 32) {
-      encodedHistory.delete(game.history);
-      return JSON.stringify(game);
-    }
-    const { history, ...fields } = game;
-    const prefix = encodedHistory.get(history) ?? { next: 1, tail: '' };
-    for (; prefix.next < history.length; prefix.next++) prefix.tail += ',' + JSON.stringify(history[prefix.next]);
-    encodedHistory.set(history, prefix);
-    // Start can be retimed (join or an early resignation); never cache it.
-    return `${JSON.stringify(fields).slice(0, -1)},"history":[${JSON.stringify(history[0])}${prefix.tail}]}`;
-  }
-  function save(): void {
-    const pending = `${dataFile}.tmp`;
-    const { games, ...metadata } = data;
-    const rooms = Object.entries(games).map(([id, game]) => `${JSON.stringify(id)}:${encodeGame(game)}`);
-    const snapshot = `${JSON.stringify(metadata).slice(0, -1)},"games":{${rooms.join(',')}}}`;
-    writeFileSync(pending, snapshot, { mode: 0o600 });
-    renameSync(pending, dataFile);
-  }
+
   /** Room-only updates don't invalidate the lobby or archive summaries. */
   function notify(recipients?: Set<string>, games?: string[], roomOnly = false): void {
     const message = `event: update\ndata: ${JSON.stringify({ games, ...(roomOnly ? { lists: false } : {}) })}\n\n`;
-    for (const [res, token] of listeners) {
-      if (recipients && !recipients.has(data.sessions[token])) continue;
+    for (const [res, listener] of listeners) {
+      if (recipients && !recipients.has(listener.accountId)) continue;
       if (!res.writableEnded && res.writableLength < 8192) res.write(message);
     }
   }
-  function gameAudience(game: Game): Set<string> | undefined {
+  function gameAudience(game: GameAccess): Set<string> | undefined {
     return isPublic(game) ? undefined : new Set([
       ...Object.values(game.seats), ...(game.status === 'open' && game.invite ? [game.invite] : [])
     ]);
@@ -415,6 +374,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   const deadlines = new Map<Game, number>();
   let nextAt = Infinity;
   function track(game: Game): boolean {
+    if (game.status === 'live') liveGames.set(game.id, game);
+    else liveGames.delete(game.id);
     const at = game.status === 'live' ? Math.min(clockExpiry(game), game.runtime ? kungFuAt(game.runtime) : Infinity) : Infinity;
     if (at === (deadlines.get(game) ?? Infinity)) return false;
     if (Number.isFinite(at)) deadlines.set(game, at);
@@ -444,13 +405,14 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (now <= nextAt) return; // Leave exactly-equal submissions to player priority.
     // Batch only rooms with the same audience, never union private IDs into a public broadcast.
     const batches = new Map<string, { recipients?: Set<string>; games: string[]; roomOnly: boolean }>();
-    let dirty = false;
+    const dirty: GameUpdate[] = [];
     for (const [game, at] of deadlines) {
       if (at >= now) continue;
       const historyLength = game.history.length;
+      const prevStartAt = game.history[0]?.at;
       const queued = listeners.size && game.runtime?.pending.length ? game.runtime.pending.slice() : undefined;
       if (!gameTick(game, now, false)) continue;
-      dirty = true;
+      dirty.push({ game, prevHistoryLen: historyLength, prevStartAt });
       track(game);
       if (!listeners.size) continue;
       let recipients = gameAudience(game);
@@ -467,37 +429,45 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       batches.set(k, batch);
     }
     schedule();
-    if (dirty) save();
+    store.updateGamesBatch(dirty);
     for (const b of batches.values()) notify(b.recipients, b.games, b.roomOnly);
   }
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
-    const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) && data.accounts[data.sessions[cookie]];
+    const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) ? store.accountBySession(cookie) : undefined;
     if (cookie && previous) return { account: previous, token: cookie };
     const token = id();
     let name: string;
     do { name = `Guest-${randomBytes(4).toString('hex')}`; }
-    while (Object.values(data.accounts).some(a => byName(a.name) === byName(name)));
-    const account = { id: id(), name, prefs: {}, presets: [] };
-    data.accounts[account.id] = account;
-    data.sessions[token] = account.id;
+    while (store.accountIdByName(byName(name)) !== undefined);
+    const account: Account = { id: id(), name, prefs: {}, presets: [] };
+    store.createGuest(account, token);
     const secure = req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
     res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
-    save();
     return { account, token };
   }
   function accountView(account: Account, token: string) {
-    const transfer = Object.entries(data.transfers).find(([, t]) => t.starter === token && t.expires > Date.now());
+    const transfer = store.activeTransferForStarter(token, Date.now());
     return {
       name: account.name, prefs: account.prefs, presets: account.presets, setup: account.setup,
-      transfer: transfer ? { code: transfer[0], claimed: !!transfer[1].claimant } : undefined
+      transfer
+    };
+  }
+  function summaryFromRow(row: GameSummaryRow, account?: Account) {
+    const settings = row.status !== 'finished' && isFog(row.settings) ? { ...row.settings, tps: '' } : row.settings;
+    return {
+      id: row.id, players: row.players, settings, status: row.status, result: row.result, created: row.created, local: row.local,
+      mine: !!account && gameRole(row, account) !== 'spectator', invited: !!account && row.invite === account.id
     };
   }
   function summary(game: Game, account?: Account) {
     const players: Partial<Record<Color, string>> = {};
     for (const c of colors) {
       const seat = game.seats[c];
-      if (seat && data.accounts[seat]) players[c] = data.accounts[seat].name;
+      if (seat) {
+        const name = store.accountName(seat);
+        if (name !== undefined) players[c] = name;
+      }
     }
     const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
     return {
@@ -590,9 +560,20 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     };
   }
   function gameFor(gameId: string, account: Account): Game {
-    const game = /^[A-Za-z0-9_-]{24}$/.test(gameId) && data.games[gameId];
+    const game = /^[A-Za-z0-9_-]{24}$/.test(gameId) ? (liveGames.get(gameId) ?? store.getGame(gameId)) : undefined;
     if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
     return game;
+  }
+  function gameMetaFor(gameId: string, account: Account): { game: Omit<Game, 'history'>; historyLength: number; live?: Game } {
+    if (!/^[A-Za-z0-9_-]{24}$/.test(gameId)) throw new RequestError('Game not found', 404);
+    const live = liveGames.get(gameId);
+    if (live) {
+      if (!canView(live, account)) throw new RequestError('Game not found', 404);
+      return { game: live, historyLength: live.history.length, live };
+    }
+    const meta = store.getGameMeta(gameId);
+    if (!meta || !canView(meta.game, account)) throw new RequestError('Game not found', 404);
+    return meta;
   }
   function create(input: Input, account: Account, now: number): Game {
     const settings = normalizeSettings(input.settings);
@@ -602,7 +583,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (input.opponent !== undefined && input.opponent !== '') {
       if (local) return invalid('Local games do not have invitations');
       const name = byName(text(input.opponent, 24, 'opponent name'));
-      invite = Object.values(data.accounts).find(a => byName(a.name) === name)?.id;
+      invite = store.accountIdByName(name);
       if (!invite) throw new RequestError('Opponent not found', 404);
       if (invite === account.id) return invalid('Choose another account or local play');
     }
@@ -612,10 +593,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (input.source !== undefined) {
       if (settings.tps) return invalid('Choose either a source game or TPS');
       const source = object(input.source, 'source');
-      const game = gameFor(String(source.id), account);
-      if (game.status !== 'finished' && (isFog(game.settings) || game.runtime)) return invalid('This position is available after the game ends');
+      const meta = gameMetaFor(String(source.id), account);
+      if (meta.game.status !== 'finished' && (isFog(meta.game.settings) || meta.game.runtime)) return invalid('This position is available after the game ends');
       if (typeof source.index !== 'number') return invalid('Invalid history position');
-      state = initialFrom(game, settings, source.index);
+      if (!Number.isInteger(source.index) || source.index < 0 || source.index >= meta.historyLength) return invalid('Unknown history position');
+      const entry = meta.live ? meta.live.history[source.index] : store.getHistoryEntry(meta.game.id, source.index);
+      state = initialFrom(meta.game, entry, settings);
     }
     const game: Game = {
       id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
@@ -633,14 +616,13 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     return actor;
   }
   function transfer(operation: string, input: Input, token: string, account: Account, req: IncomingMessage, now: number): unknown {
-    for (const [code, t] of Object.entries(data.transfers)) if (t.expires <= now) delete data.transfers[code];
+    store.pruneTransfers(now);
     if (operation === 'start') {
-      for (const [code, t] of Object.entries(data.transfers)) if (t.starter === token) delete data.transfers[code];
       const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
       let code: string;
-      do { code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (data.transfers[code]);
-      data.transfers[code] = { owner: account.id, starter: token, expires: now + transferLife };
-      save(); notify(new Set([account.id]));
+      do { code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (store.hasTransfer(code));
+      store.replaceStarterTransfer(token, code, { owner: account.id, starter: token, expires: now + transferLife });
+      notify(new Set([account.id]));
       return { code };
     }
     const code = text(input.code, 4, 'transfer code').toUpperCase();
@@ -652,20 +634,22 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (++entry.count > 30) throw new RequestError('Too many attempts; try again later', 429);
       rate.set(peer, entry);
     }
-    const t = data.transfers[code];
+    const t = store.getTransfer(code);
     if (!t) throw new RequestError('Unknown or expired transfer code', 404);
     if (operation === 'claim') {
       if (t.owner === account.id) return invalid('Open the claim on another device or browser');
       if (t.claimant && t.claimant !== token) throw new RequestError('This code has already been claimed', 409);
-      t.claimant = token;
-      save(); notify(new Set([t.owner]));
+      store.claimTransfer(code, token);
+      notify(new Set([t.owner]));
       return { ok: true };
     }
     if (t.starter !== token || t.owner !== account.id) throw new RequestError('Confirm the claim on the device that created the code', 403);
     if (!t.claimant) return invalid('No claim to confirm');
-    data.sessions[t.claimant] = account.id;
-    delete data.transfers[code];
-    save(); notify(new Set([account.id]));
+    store.confirmTransfer(code, t.claimant, account.id);
+    for (const listener of listeners.values()) {
+      if (listener.token === t.claimant) listener.accountId = account.id;
+    }
+    notify(new Set([account.id]));
     return { ok: true };
   }
 
@@ -696,21 +680,38 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           'X-Accel-Buffering': 'no', Connection: 'keep-alive'
         });
         res.write('retry: 1000\n\nevent: update\ndata: {}\n\n');
-        listeners.set(res, token);
+        listeners.set(res, { token, accountId: account.id });
         const heartbeat = setInterval(() => { if (res.writableLength < 8192) res.write(': ping\n\n'); }, 15000);
         heartbeat.unref();
         res.on('close', () => { clearInterval(heartbeat); listeners.delete(res); });
         return;
       }
       if (method === 'GET' && path === '/api/bootstrap') {
-        const games = Object.values(data.games).filter(g => canView(g, account)).sort((a, b) => b.created - a.created);
-        const list = (status: Game['status']) => games.filter(g => g.status === status).map(g => summary(g, account));
-        json({ account: accountView(account, token), open: list('open'), active: list('live'), finished: list('finished') });
+        const includeFinished = url.searchParams.get('finished') !== '0';
+        const open = store.listOpen(account.id).map(g => summaryFromRow(g, account));
+        const active = store.listLive(account.id).map(g => summaryFromRow(g, account));
+        const finished = includeFinished ? store.listFinished(account.id).map(g => summaryFromRow(g, account)) : [];
+        json({ account: accountView(account, token), open, active, finished });
+        return;
+      }
+      if (method === 'GET' && path === '/api/history') {
+        const rawLimit = Number(url.searchParams.get('limit') ?? 50);
+        const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(200, rawLimit) : 50;
+        const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+        const mine = url.searchParams.get('mine') === '1' || url.searchParams.get('mine') === 'true';
+        const q = (url.searchParams.get('q') ?? '').slice(0, 64);
+        const page = store.queryFinished(account.id, { limit, offset, mine, query: q });
+        json({
+          games: page.games.map(g => summaryFromRow(g, account)),
+          total: page.total,
+          hasMore: page.hasMore,
+        });
         return;
       }
       if (method === 'PATCH' && path === '/api/account') {
         const name = input.name === undefined ? account.name : text(input.name, 24, 'name');
-        if (Object.values(data.accounts).some(a => a.id !== account.id && byName(a.name) === byName(name))) {
+        if (byName(name) !== byName(account.name) && store.accountIdByName(byName(name), account.id) !== undefined) {
           throw new RequestError('This name is taken', 409);
         }
         const prefs = input.prefs === undefined ? account.prefs : { ...account.prefs, ...object(input.prefs, 'preferences') };
@@ -726,7 +727,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         const renamed = name !== account.name;
         const setup = input.setup === undefined ? account.setup : inputSetup(input.setup);
         Object.assign(account, { name, prefs, presets, setup });
-        save(); notify(renamed ? undefined : new Set([account.id]));
+        store.updateAccount(account);
+        notify(renamed ? undefined : new Set([account.id]));
         json(accountView(account, token));
         return;
       }
@@ -734,27 +736,28 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (method === 'POST' && transferPath) { json(transfer(transferPath[1], input, token, account, req, now)); return; }
       if (method === 'POST' && path === '/api/games') {
         const game = create(input, account, now);
-        data.games[game.id] = game;
+        store.insertGame(game);
         reschedule(game);
-        save(); notify(gameAudience(game));
+        notify(gameAudience(game));
         json({ id: game.id }, 201);
         return;
       }
       const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|cancel|resign))?$/.exec(path);
       if (gamePath) {
-        const game = gameFor(gamePath[1], account);
         const actionPath = gamePath[2];
-        if (method === 'GET' && !actionPath) { json(view(game, account, url.searchParams)); return; }
         if (method === 'DELETE' && !actionPath) {
+          const { game } = gameMetaFor(gamePath[1], account);
           // An open room can be withdrawn by its creator until somebody joins.
           if (gameRole(game, account) === 'spectator') throw new RequestError('Only the creator can remove this room', 403);
           if (game.status !== 'open') throw new RequestError('Only open rooms can be removed', 409);
           const audience = gameAudience(game);
-          delete data.games[game.id];
-          save(); notify(audience, [game.id]);
+          store.deleteGame(game.id);
+          notify(audience, [game.id]);
           json({ ok: true });
           return;
         }
+        const game = gameFor(gamePath[1], account);
+        if (method === 'GET' && !actionPath) { json(view(game, account, url.searchParams)); return; }
         if (method === 'POST' && actionPath) {
           if (actionPath === 'join') {
             if (gameRole(game, account) !== 'spectator') { json({ id: game.id }); return; }
@@ -762,25 +765,33 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             const seat = colors.find(c => !game.seats[c]);
             if (!seat) throw new RequestError('Room is full', 409);
             const wasPublic = isPublic(game);
+            const prevHistoryLen = game.history.length;
+            const prevStartAt = game.history[0]?.at;
             game.seats[seat] = account.id;
             startGame(game, now);
+            store.updateGame({ game, prevHistoryLen, prevStartAt });
             reschedule(game);
             // Everyone who could see the open room needs to remove it from the lobby.
-            save(); notify(wasPublic ? undefined : gameAudience(game), [game.id]);
+            notify(wasPublic ? undefined : gameAudience(game), [game.id]);
             json({ id: game.id });
             return;
           }
           if (game.status !== 'live') throw new RequestError('Game is not live', 409);
           // At a clock deadline, the clock is authoritative even before the timer callback.
           if (clockExpiry(game) <= now) {
+            const prevHistoryLen = game.history.length;
+            const prevStartAt = game.history[0]?.at;
             gameTick(game, now, true);
+            store.updateGame({ game, prevHistoryLen, prevStartAt });
             reschedule(game);
-            save(); notify(gameAudience(game), [game.id]);
+            notify(gameAudience(game), [game.id]);
             throw new RequestError('Time has expired', 409);
           }
           const actor = useActor(game, account, input);
           const pieAt = game.pieAt;
           let audience = gameAudience(game);
+          const prevHistoryLen = game.history.length;
+          const prevStartAt = game.history[0]?.at;
           if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
           else if (actionPath === 'cancel') {
             if (!game.runtime) return invalid('Only queued real time moves can be canceled');
@@ -815,8 +826,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               record(game, { action, actor });
             }
           }
+          store.updateGame({ game, prevHistoryLen, prevStartAt });
           reschedule(game);
-          save(); notify(audience, [game.id], game.status === 'live' && game.pieAt === pieAt);
+          notify(audience, [game.id], game.status === 'live' && game.pieAt === pieAt);
           json({ id: game.id });
           return;
         }
@@ -830,8 +842,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     }
   });
   server.requestTimeout = 30_000;
-  server.on('close', () => { closed = true; clearTimeout(timer); });
-  for (const game of Object.values(data.games)) track(game);
+  server.on('close', () => { closed = true; clearTimeout(timer); store.close(); });
+  for (const game of store.loadLiveGames()) track(game);
   schedule();
   return server;
 }
