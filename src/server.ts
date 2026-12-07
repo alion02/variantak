@@ -334,7 +334,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   const fileRoot = resolve(root, built ? 'dist' : 'public');
   const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
   if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|clock|rules|ui|create|refresh|timeline|themes)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|clock|rules|ui|create|refresh|timeline|themes|network)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
   const ext = extname(path);
   let content: Buffer;
   let type = mime[ext];
@@ -669,6 +669,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       catch { return invalid('Invalid request path'); }
       if (!path.startsWith('/api/')) { staticFile(req, res, path); return; }
       const method = req.method;
+      // Keep latency probes independent of sessions, database reads and game ticks.
+      if (method === 'GET' && path === '/api/ping') {
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
       if (method !== 'GET') checkOrigin(req);
       const input = method === 'POST' || method === 'PATCH' ? await body(req) : {};
       const now = Date.now();

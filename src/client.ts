@@ -1,13 +1,14 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
+import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, moveRows, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
-import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
+import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
-type Prefs = BoardPrefs;
+type Prefs = BoardPrefs & {networkStats: boolean};
 type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
 type GameView = GameSummary & HistoryPage<Entry> & {state:State; role:Color|'spectator'|'local'; actor?:Color; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean; now?:number};
 type Account = {name:string; prefs?:Prefs; presets?:Preset[]; setup?:Setup; transfer?:{code:string;claimed:boolean}};
@@ -18,8 +19,8 @@ const roles: Record<Color,string> = {W:'White',B:'Black'};
 const orderLabels: Record<Settings['order'],string> = {alternating:'Alternating',doubled:'Doubled','thue-morse':'Thue-Morse',simultak:'Simultak','kung-fu':'Kung-fu'};
 const openingLabels: Record<Settings['opening'],string> = {swap:'Swap opening',none:'No swap',double:'Double black stack',danish:'Danish sandwich',noedge:'No edge',pie:'Pie rule'};
 const openingTags: Record<Settings['opening'],string> = {swap:'swap',none:'no-swap',double:'double',danish:'danish',noedge:'no-edge',pie:'pie'};
-const defaultPrefs: Prefs = {theme:'aaron',style:'',rounded:false,coords:true,lastMove:true,reserves:true,flatDiff:true,flip:false,turn:true,counts:true,roads:true,moveNumber:true};
-const toggles: [keyof Prefs,string][] = [['turn','Turn indicator'],['flatDiff','Flat counts'],['reserves','Piece reserves'],['coords','Coordinates'],['counts','Stack counts'],['roads','Road connections'],['lastMove','Last move highlight'],['moveNumber','Move number'],['rounded','Rounded corners'],['flip','Flip board']];
+const defaultPrefs: Prefs = {theme:'aaron',style:'',rounded:false,coords:true,lastMove:true,reserves:true,flatDiff:true,flip:false,turn:true,counts:true,roads:true,moveNumber:true,networkStats:false};
+const toggles: [keyof BoardPrefs,string][] = [['turn','Turn indicator'],['flatDiff','Flat counts'],['reserves','Piece reserves'],['coords','Coordinates'],['counts','Stack counts'],['roads','Road connections'],['lastMove','Last move highlight'],['moveNumber','Move number'],['rounded','Rounded corners'],['flip','Flip board']];
 const tool = (id:string, name:string, svg:string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
 const empty = (text:string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
@@ -38,6 +39,9 @@ let seed: {source?:GameSource; settings?:Settings} | undefined;
 let pending = false;
 let sending: Promise<void> = Promise.resolve();
 let online = false;
+let pingStats = summarizePings([]);
+let roomTiming: ApiTiming | undefined;
+let moveTiming: number | undefined;
 let localKungColor: Color = 'W';
 let analysisColor: Color | undefined;
 let statusText = '';
@@ -235,6 +239,7 @@ function renderSettings() {
       <div class="field-inline"><label for="theme-select">Theme</label><select id="theme-select">${THEMES.map(t=>`<option value="${t.id}"${t.id===theme ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
       <div class="field-inline"><label for="style-select">Board style</label><select id="style-select"><option value="">Theme default</option>${BOARD_STYLES.map(s=>`<option value="${s}"${s===prefs.style ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
       <div class="toggle-grid divided">${toggles.map(([key,label])=>`<label class="check"><input type="checkbox" data-pref="${key}"${prefs[key] ? ' checked' : ''}>${label}</label>`).join('')}</div>
+      <div class="network-setting divided"><label class="check"><input type="checkbox" data-pref="networkStats" aria-describedby="network-help"${prefs.networkStats === true ? ' checked' : ''}>Extended network statistics</label><p id="network-help" class="muted">Show average ping, jitter, failed probes, and room, server, and move timings above the board in live online games.</p></div>
     </div></section>
   </div></div>`;
   showTransfer();
@@ -285,6 +290,14 @@ function shell() {
   main.innerHTML = `<div class="game-layout">
     <section class="board-stage" aria-label="Tak table"><div class="board-host" id="board-host"></div>
       <div class="board-tools"><button type="button" class="sm" id="flip-board" title="Flip board">Flip</button><button type="button" class="sm" id="toggle-coords" title="Coordinates">XY</button><button type="button" class="sm" id="toggle-roads" title="Road connections">Rd</button>${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : '<button type="button" class="sm" id="copy-room" title="Copy room link">Link</button>'}</div>
+      <dl class="board-network" id="board-network" aria-label="Extended network statistics" hidden>
+        <div><dt>Avg<span class="visually-hidden"> ping</span></dt><dd data-stat="average">—</dd></div>
+        <div><dt>Jitter</dt><dd data-stat="jitter">—</dd></div>
+        <div><dt>Failed<span class="visually-hidden"> probes</span></dt><dd data-stat="failed">—</dd></div>
+        <div><dt>Room<span class="visually-hidden"> request</span></dt><dd data-stat="room">—</dd></div>
+        <div><dt>Server<span class="visually-hidden"> processing</span></dt><dd data-stat="server">—</dd></div>
+        <div><dt>Move<span class="visually-hidden"> acknowledgement</span></dt><dd data-stat="move">—</dd></div>
+      </dl>
     </section>
     <aside class="sidebar" aria-label="Table information">
       <div class="sidebar-section turn-state" id="turn-state"></div>
@@ -463,6 +476,7 @@ function renderTable() {
     : entry.flights?.length && scrubAt !== undefined
       ? { startAt: 0, placements: {}, squares: {}, flights: entry.flights, at: scrubAt }
       : undefined;
+  renderBoardNetwork();
   board.update({
     state, settings, actor: who, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
@@ -583,18 +597,22 @@ async function submit(action: Action) {
     } catch (err) { anError(err); }
     return;
   }
-  const id = game!.id;
+  const id = game!.id, version = routeVersion;
+  const onTiming = !game!.local && prefs.networkStats === true ? ({elapsed}: ApiTiming) => {
+    if (version === routeVersion) { moveTiming = elapsed; renderBoardNetwork(); }
+  } : undefined;
+  const send = () => api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c},onTiming);
   if (game!.settings.order === 'kung-fu') {
     // Real time play does not wait for the server: later input stays live and is sent in order.
     sending = sending.then(async () => {
-      try { await api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c}); if (page==='game' && gameId===id) void fetchGame(true); }
+      try { await send(); if (page==='game' && gameId===id) void fetchGame(true); }
       catch (err) { anError(err); }
     });
     return;
   }
   pending = true;
   syncPieces();
-  try { await api(`games/${encodeURIComponent(id)}/action`,'POST',{action,actor:c}); if (page==='game' && gameId===id) await fetchGame(true); }
+  try { await send(); if (page==='game' && gameId===id) await fetchGame(true); }
   catch (err) { anError(err); }
   finally { if (page==='game' && gameId===id) { pending=false; renderTable(); } }
 }
@@ -612,6 +630,24 @@ async function copyLocation() {
   catch { showDialog('Room link',`<div class="dialog-body"><input type="text" class="grow" aria-label="Room URL" readonly value="${esc(location.href)}"></div>`); $<HTMLInputElement>('[aria-label="Room URL"]').select(); }
 }
 
+const formatMs = (ms: number | null | undefined) => ms == null ? '—' : ms > 0 && ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`;
+function renderBoardNetwork() {
+  const panel = main.querySelector<HTMLElement>('#board-network');
+  if (!panel) return;
+  const show = page === 'game' && game?.status === 'live' && !game.local && prefs.networkStats === true;
+  panel.toggleAttribute('hidden', !show);
+  if (!show) return;
+  const {average, jitter, failed, probes} = pingStats;
+  const values = {
+    average: formatMs(average), jitter: formatMs(jitter), failed: probes ? `${failed}/${probes}` : '—',
+    room: formatMs(roomTiming?.elapsed), server: formatMs(roomTiming?.server), move: formatMs(moveTiming),
+  };
+  for (const [key,value] of Object.entries(values)) {
+    const cell = $(`[data-stat="${key}"]`,panel);
+    if (cell.textContent !== value) cell.textContent = value;
+  }
+}
+
 function updateHeader() {
   const account = bootstrap?.account;
   const pill = $('#account-button');
@@ -620,6 +656,7 @@ function updateHeader() {
   const dot = $('#link-dot');
   dot.classList.toggle('online', online);
   dot.title = online ? 'Connected' : 'Reconnecting';
+  dot.setAttribute('aria-label', dot.title);
   const mine = [...(bootstrap?.active ?? []), ...(bootstrap?.open ?? [])].filter(g => g.mine).slice(0,4);
   const label = (g: GameSummary) => g.local ? 'Local' : g.status === 'open' ? 'Waiting' : `vs ${(g.players.W === account?.name ? g.players.B : g.players.W) ?? '-'}`;
   const tabs = mine.map(g=>`<a class="nav-btn" href="/game/${encodeURIComponent(g.id)}" data-link data-game="${esc(g.id)}">${esc(label(g))}</a>`).join('');
@@ -634,6 +671,8 @@ function updateHeader() {
 function setPrefs(next: Prefs, sync = true) {
   const changed = JSON.stringify(prefs) !== JSON.stringify(next);
   prefs = {...next};
+  const networkToggle = main.querySelector<HTMLInputElement>('[data-pref="networkStats"]');
+  if (networkToggle) networkToggle.checked = prefs.networkStats === true;
   if (changed) { renderTable(); showPreview(); }
   if (sync) {
     if (bootstrap) bootstrap.account.prefs = prefs;
@@ -677,13 +716,16 @@ function roomRefresher(id: string, version: number) {
 async function loadGame(id: string, version: number, report: boolean) {
   try {
     const previous = game;
+    let timing: ApiTiming | undefined;
+    const onTiming = prefs.networkStats === true && !previous?.local ? (sample: ApiTiming) => { timing = sample; } : undefined;
     const next = await readRoom(async query => {
       const sent = Date.now();
-      const view = await api<GameView>(`games/${encodeURIComponent(id)}${query}`);
+      const view = await api<GameView>(`games/${encodeURIComponent(id)}${query}`, 'GET', undefined, onTiming);
       if (version === routeVersion) sampleClock(view.now, sent, Date.now());
       return view;
     }, previous);
     if (version !== routeVersion) return;
+    roomTiming = timing;
     game = next;
     const history = next.history.length ? next.history : [{state:next.state,visible:next.visible}];
     if (!previous || !board) {
@@ -741,6 +783,7 @@ function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
   refreshHistory = undefined;
   game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++routeVersion; clearTimeout(clockJob);
+  roomTiming = moveTiming = undefined;
   const path = location.pathname.replace(/\/+$/,'') || '/';
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
   const loading = (text: string) => { main.innerHTML = `<div class="page-wrap muted" role="status">${text}</div>`; };
@@ -777,6 +820,11 @@ document.addEventListener('keydown',event=>{
 const initialAccount = fetchBootstrap();
 accountReady = initialAccount;
 route();
+monitorPing(stats => {
+  pingStats = stats;
+  $('#link-ping').textContent = stats.ping === null ? '— ms' : formatMs(stats.ping);
+  renderBoardNetwork();
+});
 void initialAccount.then(() => {
   const events = new EventSource('/api/events');
   const link = (state: boolean) => () => { online = state; updateHeader(); refresh(); };

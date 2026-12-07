@@ -56,10 +56,20 @@ type View = { role: string; historyKey?: string; historyFrom?: number; actor?: C
   history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
+test('ping replies without a cacheable body or an account session', async t => {
+  const f = await fixture(t);
+  const res = await fetch(`${f.origin()}/api/ping`);
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.has('set-cookie'), false);
+  assert.equal(await res.text(), '');
+});
+
 test('private challenge, account confirmation, persistence, and archive position', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), stranger = f.browser();
   await a('/api/account', 'PATCH', { name: 'Alice', prefs: { coords: false }, presets: [{ name: 'Classic', settings: settings() }] });
+  await a('/api/account', 'PATCH', { prefs: { networkStats: true } });
   await b('/api/account', 'PATCH', { name: 'Bob' });
   await stranger('/api/account', 'PATCH', { name: 'ALICE' }, 409);
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W' }, 201);
@@ -79,7 +89,7 @@ test('private challenge, account confirmation, persistence, and archive position
   await a('/api/transfer/confirm', 'POST', { code });
   await f.restart();
   assert.equal((await stranger<Bootstrap>('/api/bootstrap')).account.name, 'Alice');
-  assert.deepEqual((await stranger<Bootstrap>('/api/bootstrap')).account.prefs, { coords: false });
+  assert.deepEqual((await stranger<Bootstrap>('/api/bootstrap')).account.prefs, { coords: false, networkStats: true });
   assert.equal((await stranger<View>(game)).role, 'W');
   await b(`${game}/resign`, 'POST', {});
   assert.equal((await a<View>(game)).state.result?.winner, 'W');
@@ -439,7 +449,7 @@ test('long live kung-fu history, queue and in-flight position survive incrementa
 test('serves all browser modules and resolves clocks without a client move', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
-  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/refresh.js', '/dist/timeline.js']) {
+  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/refresh.js', '/dist/timeline.js', '/dist/network.js']) {
     const res = await fetch(`${f.origin()}${path}`);
     await res.arrayBuffer();
     assert.equal(res.status, 200, path);

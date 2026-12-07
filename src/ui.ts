@@ -28,10 +28,17 @@ export function notify(text: string, error = false) {
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
-export async function api<T = unknown>(path: string, method = 'GET', value?: unknown): Promise<T> {
+export type ApiTiming = { elapsed: number; server?: number };
+export async function api<T = unknown>(path: string, method = 'GET', value?: unknown, onTiming?: (timing: ApiTiming) => void): Promise<T> {
+  const started = onTiming ? performance.now() : 0;
   const response = await fetch(`/api/${path}`, { method, headers: value === undefined ? {} : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value), cache: 'no-store' });
   const payload = await response.json();
   if (!response.ok) throw new ApiError(payload.error || `Request failed (${response.status})`, response.status);
+  if (onTiming) {
+    const elapsed = performance.now() - started;
+    const app = response.headers.get('Server-Timing')?.match(/(?:^|,)\s*app;dur=(\d+(?:\.\d+)?)(?=[;,]|\s*$)/);
+    onTiming({ elapsed, server: app ? Number(app[1]) : undefined });
+  }
   return payload as T;
 }
 export const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);

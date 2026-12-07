@@ -24,6 +24,7 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 - A void spread may leave the board by one square only. The ring of void squares appears around the board while a stack is in hand.
 - In kung-fu, a move made during a cooldown is queued and shown as an outlined ghost piece (with its duck) or a thin arrow. Click the queued placement's square with the same piece to cancel it; another placement replaces it. Lift a queued spread's stack and put it all back down to cancel the spread; it is also canceled when that stack changes.
 - Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
+- The number next to the connection indicator is your round-trip time to Variantak. Turn on **Extended network statistics** in **Settings** to see recent average ping, jitter, failed probes, and room, server, and move timings on live online boards, including when spectating.
 
 ## Performance
 
