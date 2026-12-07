@@ -88,10 +88,6 @@ function inputSetup(value: unknown): Setup {
   const local = yesNo(raw.local, false, 'local play');
   return { settings: normalizeSettings(raw.settings), color: raw.color, spectators: !local && yesNo(raw.spectators, true, 'spectators'), local };
 }
-function json(res: ServerResponse, data: unknown, status = 200): void {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(data));
-}
 async function body(req: IncomingMessage): Promise<Input> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -376,14 +372,34 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   const rate = new Map<string, { count: number; until: number }>();
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
+  // The store remains one atomically replaced JSON document. On a busy table, most
+  // of the cost of producing it is repeatedly serializing old boards and flights.
+  // Archive frames after Start are immutable. Keep a serialized prefix only for
+  // long live real-time games, releasing it as soon as the game is archived.
+  const encodedHistory = new WeakMap<History[], { next: number; tail: string }>();
+  function encodeGame(game: Game): string {
+    if (game.status !== 'live' || !game.runtime || game.history.length < 32) {
+      encodedHistory.delete(game.history);
+      return JSON.stringify(game);
+    }
+    const { history, ...fields } = game;
+    const prefix = encodedHistory.get(history) ?? { next: 1, tail: '' };
+    for (; prefix.next < history.length; prefix.next++) prefix.tail += ',' + JSON.stringify(history[prefix.next]);
+    encodedHistory.set(history, prefix);
+    // Start can be retimed (join or an early resignation); never cache it.
+    return `${JSON.stringify(fields).slice(0, -1)},"history":[${JSON.stringify(history[0])}${prefix.tail}]}`;
+  }
   function save(): void {
     const pending = `${dataFile}.tmp`;
-    writeFileSync(pending, JSON.stringify(data), { mode: 0o600 });
+    const { games, ...metadata } = data;
+    const rooms = Object.entries(games).map(([id, game]) => `${JSON.stringify(id)}:${encodeGame(game)}`);
+    const snapshot = `${JSON.stringify(metadata).slice(0, -1)},"games":{${rooms.join(',')}}}`;
+    writeFileSync(pending, snapshot, { mode: 0o600 });
     renameSync(pending, dataFile);
   }
-  /** Tell browsers to refresh. Naming the changed games lets a table fetch its room right away. */
-  function notify(recipients?: Set<string>, games?: string[]): void {
-    const message = `event: update\ndata: ${JSON.stringify(games ? { games } : {})}\n\n`;
+  /** Room-only updates don't invalidate the lobby or archive summaries. */
+  function notify(recipients?: Set<string>, games?: string[], roomOnly = false): void {
+    const message = `event: update\ndata: ${JSON.stringify({ games, ...(roomOnly ? { lists: false } : {}) })}\n\n`;
     for (const [res, token] of listeners) {
       if (recipients && !recipients.has(data.sessions[token])) continue;
       if (!res.writableEnded && res.writableLength < 8192) res.write(message);
@@ -394,28 +410,65 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       ...Object.values(game.seats), ...(game.status === 'open' && game.invite ? [game.invite] : [])
     ]);
   }
+  // No timer work for archived rooms or live games without a clock, queue or flight.
+  // Reads only compare against the earliest deadline; they don't rebuild the timer.
+  const deadlines = new Map<Game, number>();
+  let nextAt = Infinity;
+  function track(game: Game): boolean {
+    const at = game.status === 'live' ? Math.min(clockExpiry(game), game.runtime ? kungFuAt(game.runtime) : Infinity) : Infinity;
+    if (at === (deadlines.get(game) ?? Infinity)) return false;
+    if (Number.isFinite(at)) deadlines.set(game, at);
+    else deadlines.delete(game);
+    return true;
+  }
   function schedule(): void {
-    clearTimeout(timer);
     if (closed) return;
     let event = Infinity;
-    for (const game of Object.values(data.games)) if (game.status === 'live') {
-      event = Math.min(event, clockExpiry(game) + 1, game.runtime ? kungFuAt(game.runtime) + 1 : Infinity);
-    }
-    if (!Number.isFinite(event)) return;
+    for (const at of deadlines.values()) event = Math.min(event, at);
+    if (event === nextAt && (timer || event === Infinity)) return;
+    clearTimeout(timer);
+    nextAt = event;
+    if (event === Infinity) { timer = undefined; return; }
     timer = setTimeout(() => {
-      try { tick(Date.now(), false); }
+      timer = undefined;
+      try { tick(Date.now()); }
       catch (err) { console.error('Could not persist game events:', err); }
-      schedule();
-    }, Math.min(2_147_483_647, Math.max(1, event - Date.now())));
+      if (!timer && nextAt !== Infinity) schedule(); // Very distant deadlines hit the timer delay limit.
+    }, Math.min(2_147_483_647, Math.max(1, event + 1 - Date.now())));
     timer.unref();
   }
-  function tick(now: number, inclusive: boolean): void {
-    const dirty: Game[] = [];
-    for (const game of Object.values(data.games)) if (gameTick(game, now, inclusive)) dirty.push(game);
-    if (!dirty.length) return;
-    save();
-    const audiences = dirty.map(gameAudience);
-    notify(audiences.some(audience => !audience) ? undefined : new Set(audiences.flatMap(audience => [...audience!])), dirty.map(game => game.id));
+  function reschedule(game: Game): void {
+    if (track(game)) schedule();
+  }
+  function tick(now: number): void {
+    if (now <= nextAt) return; // Leave exactly-equal submissions to player priority.
+    // Batch only rooms with the same audience, never union private IDs into a public broadcast.
+    const batches = new Map<string, { recipients?: Set<string>; games: string[]; roomOnly: boolean }>();
+    let dirty = false;
+    for (const [game, at] of deadlines) {
+      if (at >= now) continue;
+      const historyLength = game.history.length;
+      const queued = listeners.size && game.runtime?.pending.length ? game.runtime.pending.slice() : undefined;
+      if (!gameTick(game, now, false)) continue;
+      dirty = true;
+      track(game);
+      if (!listeners.size) continue;
+      let recipients = gameAudience(game);
+      if (queued && game.history.length === historyLength) {
+        // Only a premove expired (no board/flight/result change). As at submit/cancel,
+        // only its owner needs a refresh; don't announce an opponent's failed queue.
+        const remaining = new Set(game.runtime!.pending);
+        recipients = new Set(queued.filter(cmd => !remaining.has(cmd)).map(cmd => game.seats[cmd.actor]!));
+      }
+      const k = recipients ? [...recipients].sort().join(',') : '*';
+      const batch = batches.get(k) ?? { recipients, games: [], roomOnly: true };
+      batch.games.push(game.id);
+      if (game.status === 'finished') batch.roomOnly = false;
+      batches.set(k, batch);
+    }
+    schedule();
+    if (dirty) save();
+    for (const b of batches.values()) notify(b.recipients, b.games, b.roomOnly);
   }
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -452,7 +505,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id
     };
   }
-  function view(game: Game, account: Account) {
+  // A cursor counts entries that this viewer was actually sent, never hidden flight frames.
+  // Keep only raw indices (not copies of positions) to seek into a masked live replay.
+  const historyEpoch = id();
+  type FogIndex = { scanned: number; visible: number[] };
+  const fogIndices = new WeakMap<Game, Partial<Record<Access, FogIndex>>>();
+  function view(game: Game, account: Account, query: URLSearchParams) {
     const role = gameRole(game, account);
     const actor = role === 'local' ? localActor(game) : isColor(role) ? role : undefined;
     const masked = game.status !== 'finished' && isFog(game.settings) &&
@@ -460,7 +518,27 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const visible = masked ? publicSquares(game.state, game.settings, actor) : undefined;
     const runtime = game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []);
     const state = visible ? maskState(game.state, game.settings, visible, actor, runtime?.flights) : game.state;
-    const history = masked ? game.history.flatMap(({ state, action, actor: moved, label, at, flights }, index) => {
+    // Kung-fu history is append-only within a role and status. Finishing a fog game
+    // must replace the masked prefix with the revealed archive, not just append to it.
+    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}` : undefined;
+    if (game.status === 'finished') fogIndices.delete(game);
+    let fogIndex: FogIndex | undefined;
+    if (historyKey && masked) {
+      const indices = fogIndices.get(game) ?? {};
+      fogIndex = indices[role] ??= { scanned: 0, visible: [] };
+      fogIndices.set(game, indices);
+    }
+    let historyFrom: number | undefined;
+    const from = query.get('historyFrom');
+    if (historyKey && query.get('historyKey') === historyKey && from && /^\d+$/.test(from)) {
+      const index = Number(from);
+      if (index <= (fogIndex?.visible.length ?? game.history.length)) historyFrom = index;
+    }
+    const rawFrom = historyFrom === undefined ? 0 : fogIndex
+      ? (fogIndex.visible[historyFrom] ?? fogIndex.scanned) : historyFrom;
+    const suffix = rawFrom ? game.history.slice(rawFrom) : game.history;
+    const history = masked ? suffix.flatMap(({ state, action, actor: moved, label, at, flights }, offset) => {
+      const index = rawFrom + offset;
       const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
@@ -481,6 +559,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
       const applied = !primary || state.last.some(p => key(p) === primary);
       const known = shown && (moved === seat || (applied && impacted(shown, game.settings, mover).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
+      if (fogIndex && index >= fogIndex.scanned) fogIndex.visible.push(index);
       return [{
         state: maskState(state, game.settings, seen, seat, shownFlights),
         action: known ? shown : undefined,
@@ -490,10 +569,11 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         ...(shownFlights?.length ? { flights: shownFlights } : {}),
         visible: [...seen],
       }];
-    }) : game.history;
+    }) : suffix;
+    if (fogIndex) fogIndex.scanned = game.history.length;
     const submitted = !!actor && !!game.choices?.[actor];
     return {
-      ...summary(game, account), state, role, history, clocks: game.clocks, clockAt: game.clockAt,
+      ...summary(game, account), state, role, history, historyKey, historyFrom, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
       runtime, spectators: game.spectators,
@@ -582,18 +662,25 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   }
 
   const server = createServer(async (req, res) => {
+    const started = performance.now();
+    function json(data: unknown, status = 200): void {
+      const payload = JSON.stringify(data);
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+        'Server-Timing': `app;dur=${(performance.now() - started).toFixed(1)}` });
+      res.end(payload);
+    }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     try {
-      let path: string;
-      try { path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname); }
+      let url: URL, path: string;
+      try { url = new URL(req.url ?? '/', 'http://localhost'); path = decodeURIComponent(url.pathname); }
       catch { return invalid('Invalid request path'); }
       if (!path.startsWith('/api/')) { staticFile(req, res, path); return; }
       const method = req.method;
       if (method !== 'GET') checkOrigin(req);
       const input = method === 'POST' || method === 'PATCH' ? await body(req) : {};
       const now = Date.now();
-      tick(now, false);
+      tick(now);
       const { account, token } = accountFor(req, res);
       if (method === 'GET' && path === '/api/events') {
         res.writeHead(200, {
@@ -610,7 +697,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (method === 'GET' && path === '/api/bootstrap') {
         const games = Object.values(data.games).filter(g => canView(g, account)).sort((a, b) => b.created - a.created);
         const list = (status: Game['status']) => games.filter(g => g.status === status).map(g => summary(g, account));
-        json(res, { account: accountView(account, token), open: list('open'), active: list('live'), finished: list('finished') });
+        json({ account: accountView(account, token), open: list('open'), active: list('live'), finished: list('finished') });
         return;
       }
       if (method === 'PATCH' && path === '/api/account') {
@@ -632,23 +719,24 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         const setup = input.setup === undefined ? account.setup : inputSetup(input.setup);
         Object.assign(account, { name, prefs, presets, setup });
         save(); notify(renamed ? undefined : new Set([account.id]));
-        json(res, accountView(account, token));
+        json(accountView(account, token));
         return;
       }
       const transferPath = /^\/api\/transfer\/(start|claim|confirm)$/.exec(path);
-      if (method === 'POST' && transferPath) { json(res, transfer(transferPath[1], input, token, account, req, now)); return; }
+      if (method === 'POST' && transferPath) { json(transfer(transferPath[1], input, token, account, req, now)); return; }
       if (method === 'POST' && path === '/api/games') {
         const game = create(input, account, now);
         data.games[game.id] = game;
+        reschedule(game);
         save(); notify(gameAudience(game));
-        json(res, { id: game.id }, 201);
+        json({ id: game.id }, 201);
         return;
       }
       const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|cancel|resign))?$/.exec(path);
       if (gamePath) {
         const game = gameFor(gamePath[1], account);
         const actionPath = gamePath[2];
-        if (method === 'GET' && !actionPath) { json(res, view(game, account)); return; }
+        if (method === 'GET' && !actionPath) { json(view(game, account, url.searchParams)); return; }
         if (method === 'DELETE' && !actionPath) {
           // An open room can be withdrawn by its creator until somebody joins.
           if (gameRole(game, account) === 'spectator') throw new RequestError('Only the creator can remove this room', 403);
@@ -656,37 +744,40 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           const audience = gameAudience(game);
           delete data.games[game.id];
           save(); notify(audience, [game.id]);
-          json(res, { ok: true });
+          json({ ok: true });
           return;
         }
         if (method === 'POST' && actionPath) {
           if (actionPath === 'join') {
-            if (gameRole(game, account) !== 'spectator') { json(res, { id: game.id }); return; }
+            if (gameRole(game, account) !== 'spectator') { json({ id: game.id }); return; }
             if (game.status !== 'open') throw new RequestError('Game is not open', 409);
             const seat = colors.find(c => !game.seats[c]);
             if (!seat) throw new RequestError('Room is full', 409);
             const wasPublic = isPublic(game);
             game.seats[seat] = account.id;
             startGame(game, now);
+            reschedule(game);
             // Everyone who could see the open room needs to remove it from the lobby.
             save(); notify(wasPublic ? undefined : gameAudience(game), [game.id]);
-            json(res, { id: game.id });
+            json({ id: game.id });
             return;
           }
           if (game.status !== 'live') throw new RequestError('Game is not live', 409);
           // At a clock deadline, the clock is authoritative even before the timer callback.
           if (clockExpiry(game) <= now) {
             gameTick(game, now, true);
+            reschedule(game);
             save(); notify(gameAudience(game), [game.id]);
             throw new RequestError('Time has expired', 409);
           }
           const actor = useActor(game, account, input);
+          const pieAt = game.pieAt;
           let audience = gameAudience(game);
           if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
           else if (actionPath === 'cancel') {
             if (!game.runtime) return invalid('Only queued real time moves can be canceled');
             // A move that already started cannot be taken back; then there is nothing to do.
-            cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor);
+            if (!cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor)) { json({ id: game.id }); return; }
             audience = new Set([account.id]);
           } else {
             const action = inputAction(input.action);
@@ -716,21 +807,23 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               record(game, { action, actor });
             }
           }
-          save(); notify(audience, [game.id]);
-          json(res, { id: game.id });
+          reschedule(game);
+          save(); notify(audience, [game.id], game.status === 'live' && game.pieAt === pieAt);
+          json({ id: game.id });
           return;
         }
       }
       throw new RequestError('Not found', 404);
     } catch (error) {
       if (res.headersSent) { res.end(); return; }
-      if (error instanceof RequestError) json(res, { error: error.message }, error.status);
-      else if (error instanceof Error && !('code' in error)) json(res, { error: error.message }, 400);
-      else { console.error(error); json(res, { error: 'Server error' }, 500); }
-    } finally { schedule(); }
+      if (error instanceof RequestError) json({ error: error.message }, error.status);
+      else if (error instanceof Error && !('code' in error)) json({ error: error.message }, 400);
+      else { console.error(error); json({ error: 'Server error' }, 500); }
+    }
   });
   server.requestTimeout = 30_000;
   server.on('close', () => { closed = true; clearTimeout(timer); });
+  for (const game of Object.values(data.games)) track(game);
   schedule();
   return server;
 }

@@ -217,6 +217,21 @@ test('queued moves are shown only to their owner and can be withdrawn before the
   assert.deepEqual(runKungFu(run, state, s, 4000), []);
 });
 
+test('a validated spread still rechecks opening debt at launch', () => {
+  const s = settings('x5/x5/x5/x5/1,x4 1 1');
+  s.opening = 'swap';
+  const run = createKungFu(1000);
+  const state = initialState(s);
+  // White may move its stone while Black has no spare flat for the swap.
+  state.reserves.B.stones = 0;
+  submitKungFu(run, state, s, spread(0, 1), 'W', 3000);
+  // A returned void piece before takeoff makes the opening placement compulsory again.
+  const returned = { ...state, reserves: { ...state.reserves, B: { ...state.reserves.B, stones: 1 } } };
+  assert.deepEqual(runKungFu(run, returned, s, 4000), []);
+  assert.deepEqual(run.flights, []);
+  assert.deepEqual(run.pending, []);
+});
+
 test('a queued spread is withdrawn when its origin stack changes', () => {
   const s = settings('x5/x5/x5/x5/1,2,x3 1 1');
   const run = createKungFu(1000);

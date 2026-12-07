@@ -98,7 +98,11 @@ export class Board {
   private hover?: Pos;
   private focus?: Pos;
   private cells = new Map<string, HTMLButtonElement>();
+  /** Appearance of in-board squares in the last render, excluding legality and timers. */
+  private squareLooks = new Map<string, string>();
+  private reserveLook = '';
   private shown?: Record<string, Piece[]>;
+  private replaySettled?: State;
   private allowedVisibility?: Set<string>;
   private holes = new Set<string>();
   private flightLayer?: HTMLElement;
@@ -107,6 +111,8 @@ export class Board {
   /** Premoves canceled here that the server has not dropped yet. */
   private withdrawn = new Set<string>();
   private frame = 0;
+  private cooldowns = new Map<HTMLElement, { meter: HTMLElement; until: number; duration: number }>();
+  private moving: { node: HTMLElement; flight: Flight; from: Pos; delta: Pos; time?: number }[] = [];
   private layoutKey = '';
   private runtimeKey = '';
   private previousStateKey = '';
@@ -129,7 +135,7 @@ export class Board {
     document.addEventListener('click', this.outsideClick);
     document.addEventListener('contextmenu', this.outsideClick);
     // The board is sized in pixels from its host, so every part can be laid out in squares.
-    this.observer = new ResizeObserver(() => { if (this.options && this.fit()) this.render(); });
+    this.observer = new ResizeObserver(() => { if (this.options && this.fit()) this.render(true); });
     this.observer.observe(root);
   }
 
@@ -166,6 +172,7 @@ export class Board {
     if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearSelection();
     else if (stateChanged && this.draft && !this.draftSurvives(prev!.state, options.state)) this.draft = undefined;
     this.options = options;
+    this.replaySettled = undefined;
     this.previousStateKey = stateKey;
     this.layoutKey = layoutKey;
     this.runtimeKey = runtimeKey;
@@ -175,8 +182,8 @@ export class Board {
       if (this.draft && this.isFog(this.draft.from)) this.draft = undefined;
       if (this.kind && !this.canPlaceKind(this.kind)) this.kind = undefined;
       if (stateChanged && this.pendingDuck) this.refreshDuck();
-      this.fit();
-      this.render();
+      if (layoutChanged) this.fit();
+      this.render(layoutChanged);
     } else if (runtimeChanged) {
       if (options.runtime) {
         this.renderFlights();
@@ -250,7 +257,8 @@ export class Board {
   private get carry(): number { return this.side.carry; }
   private get settledState(): State {
     const { state, settings, runtime } = this.options!;
-    return runtime?.at !== undefined && runtime.flights.length ? settleFlights(state, settings, runtime.flights) : state;
+    // Every legality/hover check on a paused frame branches from the same landed board.
+    return runtime?.at !== undefined && runtime.flights.length ? (this.replaySettled ??= settleFlights(state, settings, runtime.flights)) : state;
   }
   private get openingSwap(): boolean { return swapPending(this.settledState, this.settings, this.actor); }
   private get reserveColor(): Color { return this.openingSwap ? opposite(this.actor) : this.actor; }
@@ -564,9 +572,13 @@ export class Board {
   }
 
   private submit(action: Action) {
-    this.withdrawn.delete(this.premoveId(this.actor, action));
+    const revealed = this.withdrawn.delete(this.premoveId(this.actor, action));
+    const redraw = this.hasSelection;
     this.clearSelection();
-    this.render();
+    // An implicit flat (or right-click special) changes no local board state. In
+    // real time play do not rebuild the board before handing that press to the client.
+    if (redraw) this.render();
+    else if (revealed) { this.renderPremoves(); this.renderHover(); }
     this.status('', true);
     this.onMove(action);
   }
@@ -901,7 +913,7 @@ export class Board {
     return isDarkColor(base) ? colors.textLight : colors.textDark;
   }
 
-  private square(at: Pos, external: boolean, last: Set<string>, primary: Pos | undefined, roads: ReturnType<Board['roads']>): HTMLButtonElement {
+  private square(grid: HTMLElement, at: Pos, external: boolean, last: Set<string>, primary: Pos | undefined, roads: ReturnType<Board['roads']>) {
     const id = key(at);
     const { size } = this.settings;
     const where = this.point(at);
@@ -912,6 +924,20 @@ export class Board {
     const current = !!draft && same(this.current(draft), at);
     const isLast = !external && !fog && last.has(id);
     const isMain = isLast && sameOptional(primary, at);
+    const road = roads.get(id);
+    const hasDuck = !this.pendingDuck && sameOptional(this.duck, at);
+    const selected = current || sameOptional(draft?.from, at) || !!draft?.drops.some(drop => same(drop.at, at));
+    const number = current && draft ? String(draft.held.length) : this.prefs.counts !== false && pieces.length > 1 ? String(pieces.length) : '';
+    const description = hasDuck ? 'duck' : fog ? 'hidden' : external ? (current ? 'current square' : 'drop into void') : isHole ? 'void' : pieces.length ?
+      `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
+    const old = this.cells.get(id);
+    if (this.options!.runtime) {
+      // Layout changes (theme, orientation, visibility, etc.) clear the grid. For a
+      // position-only patch the dynamic contents below depend just on this look.
+      const look = JSON.stringify([isLast, isMain, current, selected, description, number, road]);
+      if (old && this.squareLooks.get(id) === look) return;
+      this.squareLooks.set(id, look);
+    }
     const button = element('button', `tak-square ${(at.x + at.y) % 2 === 0 ? 'is-dark' : 'is-light'}`);
     button.type = 'button';
     button.dataset.key = id;
@@ -925,11 +951,10 @@ export class Board {
     button.classList.toggle('is-last', isLast);
     button.classList.toggle('is-last-main', isMain);
     button.classList.toggle('is-current', current);
-    button.classList.toggle('is-selected', current || sameOptional(draft?.from, at) || !!draft?.drops.some(drop => same(drop.at, at)));
+    button.classList.toggle('is-selected', selected);
     const ring = external || isHole ? 0 : this.ringOf(at);
     if (ring) button.append(element('span', `tak-hl tak-ring ring${ring}`));
     button.append(element('span', 'tak-hl tak-hl-last'), element('span', 'tak-hl tak-hl-pick'));
-    const road = roads.get(id);
     if (road && (this.prefs.roads !== false || road.win)) {
       button.classList.add(`p${PLAYER[road.color]}`);
       const layer = element('span', 'tak-road');
@@ -944,16 +969,11 @@ export class Board {
     }
     if (fog) button.append(element('span', 'tak-fog'));
     if (!external && !isHole) button.append(element('span', 'tak-cd'));
-    const duck = this.pendingDuck ? undefined : this.duck;
-    const hasDuck = sameOptional(duck, at);
-    const number = current && draft ? String(draft.held.length) : this.prefs.counts !== false && pieces.length > 1 ? String(pieces.length) : '';
     if (number) {
       const label = element('span', 'tak-count', number);
       label.style.color = this.inkOn(at, ring, isLast, isMain);
       button.append(label);
     }
-    const description = hasDuck ? 'duck' : fog ? 'hidden' : external ? (current ? 'current square' : 'drop into void') : isHole ? 'void' : pieces.length ?
-      `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
     button.setAttribute('aria-label', `${button.dataset.coord}, ${description}`);
     button.addEventListener('click', event => this.keyClick(event, `square:${id}`));
     button.addEventListener('focus', () => {
@@ -963,11 +983,16 @@ export class Board {
       this.renderHover();
     });
     this.cells.set(id, button);
-    return button;
+    if (old) old.replaceWith(button);
+    else grid.append(button);
   }
 
   private setTabStop(p: Pos) {
-    for (const [id, cell] of this.cells) cell.tabIndex = id === key(p) ? 0 : -1;
+    const target = key(p);
+    for (const [id, cell] of this.cells) {
+      const index = id === target ? 0 : -1;
+      if (cell.tabIndex !== index) cell.tabIndex = index;
+    }
   }
 
   /** Keep a reserve ghost above the full-size part of its destination stack. */
@@ -997,11 +1022,15 @@ export class Board {
     }
   }
 
-  private render() {
+  private render(layoutChanged = false) {
     if (!this.options) return;
-    const { state, settings } = this.options;
+    const { state, settings, runtime } = this.options;
     const prefs = this.prefs;
     const { size } = settings;
+    // Keep the grid and overlays attached while input and live snapshots change the
+    // position. A draft that can enter the external void ring changes the grid itself.
+    const patch = !layoutChanged && settings.order === 'kung-fu' && !!runtime && runtime.at === undefined &&
+      this.cells.size === size * size && !(this.draft && !this.side.torus && this.side.void !== 'off');
     const playing = this.canPlay();
     const focused = document.activeElement instanceof HTMLButtonElement &&
       this.view.contains(document.activeElement) &&
@@ -1012,44 +1041,49 @@ export class Board {
     const last = new Set(prefs.lastMove !== false ? state.last.map(key) : []);
     const projected = this.draft ? this.projection(this.draft) : undefined;
     this.shown = this.pendingDuck?.state.board ?? projected ?? state.board;
-    this.cells.clear();
-    this.reserveCards.clear();
-    const style = BOARD_STYLES.find(candidate => candidate === prefs.style) as BoardStyle | undefined;
-    const theme = this.theme = resolveTheme(prefs.theme, style && { boardStyle: style });
+    if (!patch) {
+      this.cells.clear();
+      this.squareLooks.clear();
+      this.reserveCards.clear();
+    }
     const showReserves = prefs.reserves !== false;
     const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
     const view = this.view;
+    if (!patch) {
+      const style = BOARD_STYLES.find(candidate => candidate === prefs.style) as BoardStyle | undefined;
+      const theme = this.theme = resolveTheme(prefs.theme, style && { boardStyle: style });
+      view.style.setProperty('--tak-size', String(size));
+      for (const [name, value] of Object.entries(theme.colors)) view.style.setProperty(`--q-color-${name}`, value);
+      view.style.setProperty('--piece-border-width', String(theme.vars['piece-border-width']));
+      view.style.setProperty('--rings-opacity', String(theme.vars['rings-opacity']));
+      view.style.setProperty('--p1-text', theme.player1Dark ? theme.colors.textLight : theme.colors.textDark);
+      view.style.setProperty('--p2-text', theme.player2Dark ? theme.colors.textLight : theme.colors.textDark);
+      view.style.setProperty('--axis-text', theme.secondaryDark ? theme.colors.textLight : theme.colors.textDark);
+      this.root.style.setProperty('--tak-backdrop', theme.colors.secondary);
+    }
+    const theme = this.theme;
     const isTorus = this.options.actor ? this.side.torus : settings.sides.W.torus || settings.sides.B.torus;
     view.className = ['tak-board', theme.boardStyle, theme.boardChecker ? 'checker' : '', this.vertical ? 'vertical' : 'horizontal',
       showReserves ? 'has-reserves' : '', prefs.rounded ? 'is-rounded' : '', isTorus ? 'is-torus' : '',
       state.result ? 'is-over' : turnless ? 'turn-both' : `turn-${PLAYER[state.turn]}`].filter(Boolean).join(' ');
     view.dataset.phase = this.pendingDuck ? 'duck' : this.draft ? 'spread' : 'place';
     view.dataset.interactive = String(playing);
-    view.style.setProperty('--tak-size', String(size));
-    for (const [name, value] of Object.entries(theme.colors)) view.style.setProperty(`--q-color-${name}`, value);
-    view.style.setProperty('--piece-border-width', String(theme.vars['piece-border-width']));
-    view.style.setProperty('--rings-opacity', String(theme.vars['rings-opacity']));
-    view.style.setProperty('--p1-text', theme.player1Dark ? theme.colors.textLight : theme.colors.textDark);
-    view.style.setProperty('--p2-text', theme.player2Dark ? theme.colors.textLight : theme.colors.textDark);
-    view.style.setProperty('--axis-text', theme.secondaryDark ? theme.colors.textLight : theme.colors.textDark);
-    // The table around the board takes the theme's backdrop.
-    this.root.style.setProperty('--tak-backdrop', theme.colors.secondary);
 
-    const grid = this.grid = element('div', 'tak-grid');
+    const grid = patch ? this.grid! : (this.grid = element('div', 'tak-grid'));
     grid.setAttribute('role', 'group');
     grid.setAttribute('aria-label', `${size} by ${size} Tak board${settings.order === 'kung-fu' ? ', real time' : settings.order === 'simultak' ? ', simultaneous turns' : `, ${COLORS[state.turn]} to move`}`);
     const roads = this.roads();
-    const rows = element('div', 'tak-ranks');
-    const cols = element('div', 'tak-files');
-    rows.setAttribute('aria-hidden', 'true');
-    cols.setAttribute('aria-hidden', 'true');
+    const rows = !patch && prefs.coords !== false ? element('div', 'tak-ranks') : undefined;
+    const cols = !patch && prefs.coords !== false ? element('div', 'tak-files') : undefined;
+    rows?.setAttribute('aria-hidden', 'true');
+    cols?.setAttribute('aria-hidden', 'true');
     for (let row = 0; row < size; row++) {
       const y = prefs.flip ? row : size - 1 - row;
-      rows.append(element('span', '', String(y + 1)));
+      rows?.append(element('span', '', String(y + 1)));
       for (let col = 0; col < size; col++) {
         const x = prefs.flip ? size - 1 - col : col;
-        if (!row) cols.append(element('span', '', coord({ x, y: 0 })[0]));
-        grid.append(this.square({ x, y }, false, last, top(state.last), roads));
+        if (!row) cols?.append(element('span', '', coord({ x, y: 0 })[0]));
+        this.square(grid, { x, y }, false, last, top(state.last), roads);
       }
     }
     // The void is a ring of squares around the board, shown only where the hand can go.
@@ -1058,7 +1092,7 @@ export class Board {
     const outside = new Map<string, Pos>();
     if (current && !this.inside(current)) outside.set(key(current), current);
     for (const { at } of moves) if (!this.inside(at)) outside.set(key(at), at);
-    for (const at of outside.values()) grid.append(this.square(at, true, last, undefined, roads));
+    for (const at of outside.values()) this.square(grid, at, true, last, undefined, roads);
     for (const [id, cell] of this.cells) {
       const at = position(id);
       const legal = playing && (this.pendingDuck ? this.pendingDuck.targets.has(id) : this.draft ?
@@ -1076,26 +1110,39 @@ export class Board {
     if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
     const duck = this.pendingDuck ? undefined : this.duck;
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
-    this.premoveLayer = element('div', 'tak-premoves');
-    this.premoveLayer.setAttribute('aria-hidden', 'true');
-    this.hoverLayer = element('div', 'tak-hover');
-    this.hoverLayer.setAttribute('aria-hidden', 'true');
-    this.flightLayer = element('div', 'tak-flights');
-    this.flightLayer.setAttribute('aria-hidden', 'true');
-    this.countdown = element('div', 'tak-countdown');
-    this.countdown.hidden = true;
-    grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown);
+    const reserveLook = showReserves && runtime ? JSON.stringify([(this.pendingDuck?.state ?? state).reserves, this.kind,
+      this.reserveColor, playing, this.canPlaceKind('F'), this.canPlaceKind('S'), this.canPlaceKind('C')]) : '';
+    const moveNumber = `${Math.floor(state.ply / 2) + 1}.`;
+    if (patch) {
+      grid.querySelector('.tak-pieces')!.replaceWith(pieces);
+      view.querySelector('.tak-turn')?.replaceWith(this.renderTurn());
+      const number = view.querySelector('.tak-move-number');
+      if (number && number.textContent !== moveNumber) number.textContent = moveNumber;
+      if (reserveLook !== this.reserveLook) view.querySelector('.tak-reserves')!.replaceWith(this.renderReserves());
+    } else {
+      this.premoveLayer = element('div', 'tak-premoves');
+      this.hoverLayer = element('div', 'tak-hover');
+      this.flightLayer = element('div', 'tak-flights');
+      for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer]) layer.setAttribute('aria-hidden', 'true');
+      this.countdown = element('div', 'tak-countdown');
+      this.countdown.hidden = true;
+      grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown);
 
-    const parts: HTMLElement[] = [];
-    if (prefs.turn !== false) parts.push(this.renderTurn());
-    if (prefs.moveNumber !== false && showReserves && !this.vertical) parts.push(element('div', 'tak-move-number', `${Math.floor(state.ply / 2) + 1}.`));
-    if (prefs.coords !== false) parts.push(rows, cols);
-    parts.push(grid);
-    if (showReserves) parts.push(this.renderReserves());
-    view.replaceChildren(...parts);
+      const parts: HTMLElement[] = [];
+      if (prefs.turn !== false) parts.push(this.renderTurn());
+      if (prefs.moveNumber !== false && showReserves && !this.vertical) parts.push(element('div', 'tak-move-number', moveNumber));
+      if (rows && cols) parts.push(rows, cols);
+      parts.push(grid);
+      if (showReserves) parts.push(this.renderReserves());
+      view.replaceChildren(...parts);
+    }
+    this.reserveLook = reserveLook;
     const tab = (this.focus && this.cells.get(key(this.focus))) || [...this.cells.values()].find(cell => cell.classList.contains('is-legal')) || this.cells.values().next().value;
-    if (tab) tab.tabIndex = 0;
-    if (this.restoreFocus && tab) tab.focus({ preventScroll: true });
+    if (tab) {
+      if (patch) this.setTabStop(position(tab.dataset.key!));
+      else tab.tabIndex = 0;
+      if (this.restoreFocus && document.activeElement !== tab) tab.focus({ preventScroll: true });
+    }
     if (focusedReserve && focusedKind) this.reserveCards.get(focusedReserve as Color)?.querySelector<HTMLButtonElement>(`[data-kind="${focusedKind}"]`)?.focus({ preventScroll: true });
     this.renderPremoves();
     this.renderHover();
@@ -1259,7 +1306,8 @@ export class Board {
     if (!layer) return;
     layer.replaceChildren();
     const flights = this.pendingDuck && this.options!.runtime?.at !== undefined ? [] : (this.options!.runtime?.flights ?? []);
-    flights.forEach((flight, index) => {
+    this.moving = [];
+    flights.forEach(flight => {
       // An animated torus crossing exits one edge and enters the opposite edge.
       const delta = this.flightDelta(flight);
       const raw = this.point(flight.to);
@@ -1274,9 +1322,7 @@ export class Board {
           stone.style.zIndex = String(i + 1);
           node.append(stone);
         });
-        node.dataset.index = String(index);
-        node.dataset.x = String(offset.x);
-        node.dataset.y = String(offset.y);
+        this.moving.push({ node, flight, from: plus(from, offset), delta });
         node.dataset.actor = flight.actor;
         layer.append(node);
       }
@@ -1293,7 +1339,31 @@ export class Board {
 
   private startTimers() {
     cancelAnimationFrame(this.frame);
-    if (this.options?.runtime) this.tick();
+    const runtime = this.options!.runtime;
+    // Build the work list at snapshot time. A single flight shouldn't cause style
+    // writes to every idle square and reserve on every animation frame.
+    for (const [host, { meter }] of this.cooldowns) {
+      host.classList.toggle('is-cooling', false);
+      meter.style.height = '';
+    }
+    this.cooldowns.clear();
+    if (!runtime) return;
+    if (runtime.at === undefined) {
+      const now = this.options!.now?.() ?? Date.now();
+      const start = (host: HTMLElement | undefined, until: number, duration: number) => {
+        if (!host || until <= now) return;
+        const meter = host.querySelector<HTMLElement>('.tak-cd');
+        if (!meter) return;
+        host.classList.add('is-cooling');
+        this.cooldowns.set(host, { meter, until, duration: Math.max(1, duration) });
+      };
+      for (const [id, until] of Object.entries(runtime.squares)) {
+        const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
+        start(this.cells.get(id), until, this.settings.sides[owner].movementMs);
+      }
+      for (const [color, card] of this.reserveCards) start(card, runtime.placements[color] ?? 0, this.settings.sides[color].placementMs);
+    }
+    this.tick();
   }
 
   private tick = () => {
@@ -1303,34 +1373,31 @@ export class Board {
     const now = frozen ? runtime.at! : (this.options?.now?.() ?? Date.now());
     let animate = !frozen && runtime.startAt > now;
     if (this.countdown) {
-      const showCountdown = !frozen && runtime.startAt > now;
-      this.countdown.hidden = !showCountdown;
-      this.countdown.textContent = showCountdown ? String(Math.ceil((runtime.startAt - now) / 1000)) : '';
+      const hidden = !animate;
+      const text = hidden ? '' : String(Math.ceil((runtime.startAt - now) / 1000));
+      if (this.countdown.hidden !== hidden) this.countdown.hidden = hidden;
+      if (this.countdown.textContent !== text) this.countdown.textContent = text;
     }
-    const progress = (until: number, duration: number) => Math.max(0, Math.min(1, (until - now) / Math.max(1, duration)));
-    for (const [id, cell] of this.cells) {
-      const until = frozen ? 0 : (runtime.squares[id] ?? 0);
-      animate ||= until > now;
-      cell.classList.toggle('is-cooling', until > now);
-      const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
-      cell.style.setProperty('--tak-cooldown', String(progress(until, this.settings.sides[owner].movementMs)));
+    for (const [host, { meter, until, duration }] of this.cooldowns) {
+      if (until <= now) {
+        host.classList.toggle('is-cooling', false);
+        meter.style.height = '';
+        this.cooldowns.delete(host);
+      } else {
+        meter.style.height = `${100 * Math.min(1, (until - now) / duration)}%`;
+        animate = true;
+      }
     }
-    for (const [color, card] of this.reserveCards) {
-      const until = frozen ? 0 : (runtime.placements[color] ?? 0);
-      animate ||= until > now;
-      card.classList.toggle('is-cooling', until > now);
-      card.style.setProperty('--tak-cooldown', String(progress(until, this.settings.sides[color].placementMs)));
-    }
-    for (const node of this.flightLayer?.querySelectorAll<HTMLElement>('.tak-flight') ?? []) {
-      const flight = runtime.flights[Number(node.dataset.index)];
-      if (!flight) continue;
+    for (const hand of this.moving) {
+      const { node, flight, from, delta } = hand;
       animate ||= !frozen && now < flight.arrive;
       // A landed hand stays over its square until the update with the drop replaces it.
       const time = Math.max(0, Math.min(1, (now - flight.depart) / Math.max(1, flight.arrive - flight.depart)));
-      const from = this.point(flight.from), d = this.flightDelta(flight);
+      if (hand.time === time) continue;
       const unit = 100 / this.settings.size;
-      node.style.left = `${(from.x + d.x * time + Number(node.dataset.x)) * unit}%`;
-      node.style.top = `${(from.y + d.y * time + Number(node.dataset.y)) * unit}%`;
+      if (hand.time === undefined || delta.x) node.style.left = `${(from.x + delta.x * time) * unit}%`;
+      if (hand.time === undefined || delta.y) node.style.top = `${(from.y + delta.y * time) * unit}%`;
+      hand.time = time;
     }
     if (animate) this.frame = requestAnimationFrame(this.tick);
   };

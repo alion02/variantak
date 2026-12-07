@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -46,11 +46,11 @@ async function fixture(t: TestContext) {
       return body as T;
     };
   }
-  return { browser, restart: async () => { await stop(); await start(); }, origin: () => origin };
+  return { file, browser, restart: async () => { await stop(); await start(); }, origin: () => origin };
 }
 type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
-type View = { role: string; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
+type View = { role: string; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
   running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
   history: { action?: Action; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
@@ -365,6 +365,76 @@ test('local simultak alternates secret submissions, then bans and clears collisi
   assert.equal(resolved.state.board['2,0'][0].color, 'B');
 });
 
+test('a mixed tick names only visible rooms; move updates skip lists but finishes invalidate them', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ order: 'kung-fu' });
+  const publicGame = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  await b(`/api/games/${publicGame.id}/join`, 'POST', {});
+  const privateGame = await a<{ id: string }>('/api/games', 'POST', { settings: s, local: true }, 201);
+
+  const res = await fetch(`${f.origin()}/api/events`, { signal: AbortSignal.timeout(5000) });
+  const reader = res.body!.getReader();
+  try {
+    for (const { id } of [publicGame, privateGame]) await a(`/api/games/${id}/action`, 'POST', { action: flat(0) });
+    now += 3001;
+    await a('/api/bootstrap'); // Advance both due placements together.
+    // Black's queued placement expires on an occupied square without a public change.
+    await b(`/api/games/${publicGame.id}/action`, 'POST', { action: flat(0) });
+    now++;
+    await a(`/api/games/${publicGame.id}/resign`, 'POST', {});
+    // Send a final public list invalidation as a delimiter rather than sleeping to test silence.
+    await a('/api/account', 'PATCH', { name: 'Renamed' });
+    let log = '';
+    const decoder = new TextDecoder();
+    while (log.split('data: {}\n\n').length < 3) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      log += decoder.decode(value, { stream: true });
+    }
+    assert.deepEqual([...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])), [
+      {}, { games: [publicGame.id], lists: false }, { games: [publicGame.id] }, {},
+    ]);
+  } finally { await reader.cancel(); }
+});
+
+test('long live kung-fu history, queue and in-flight position survive atomic snapshot rewrites and restart', async t => {
+  const f = await fixture(t);
+  const a = f.browser();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/1,x4 1 2' });
+  s.sides.W.travelMs = s.sides.W.movementMs = 100;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, local: true }, 201);
+  const game = `/api/games/${id}`;
+  for (let i = 0; i <= 16; i++) {
+    now += 5000;
+    await a(`${game}/action`, 'POST', { actor: 'W', action: { type: 'spread', from: { x: i % 2, y: 0 },
+      drops: [{ at: { x: 1 - i % 2, y: 0 }, count: 1 }] } });
+  }
+  const queued = await a<View>(game);
+  assert.equal(queued.history.length, 33);
+  await f.restart();
+  const restoredQueue = await a<View>(game);
+  assert.deepEqual(restoredQueue.runtime, queued.runtime);
+  assert.deepEqual(restoredQueue.history, queued.history);
+  now += 1;
+  const airborne = await a<View>(game);
+  assert.equal(airborne.runtime?.flights.length, 1);
+  assert.equal(airborne.history.length, 34);
+  await f.restart();
+  const restoredFlight = await a<View>(game);
+  assert.deepEqual(restoredFlight.runtime, airborne.runtime);
+  assert.deepEqual(restoredFlight.history, airborne.history);
+  now += 100;
+  const landed = await a<View>(game);
+  assert.deepEqual(landed.state.board, { '1,0': [{ color: 'W', kind: 'F' }] });
+  assert.deepEqual(landed.history.slice(0, -1), airborne.history);
+  assert.equal(landed.history.length, 35);
+});
+
 test('serves all browser modules and resolves clocks without a client move', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
@@ -374,6 +444,9 @@ test('serves all browser modules and resolves clocks without a client move', asy
     assert.equal(res.status, 200, path);
   }
   assert.equal((await fetch(`${f.origin()}/dist/server.js`)).status, 404);
+  const api = await fetch(`${f.origin()}/api/bootstrap`);
+  assert.match(api.headers.get('server-timing') ?? '', /^app;dur=\d+\.\d$/);
+  await api.json();
   const s = settings();
   s.sides.W.base = 0.25;
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -381,6 +454,8 @@ test('serves all browser modules and resolves clocks without a client move', asy
   await b(`${game}/join`, 'POST', {});
   assert.deepEqual((await a<View>(game)).running, ['W']);
   await delay(320);
+  // The autonomous timer persists the result, even without a read to trigger catch-up.
+  assert.equal(JSON.parse(await readFile(f.file, 'utf8')).games[id].status, 'finished');
   const ended = await a<View>(game);
   assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
   assert.equal(ended.status, 'finished');
@@ -512,6 +587,51 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   assert.equal(forkStones, 21);
   assert.equal(forkCaps, 1);
   assert.deepEqual(forked.state.board['2,0'], [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }]);
+});
+
+test('kung-fu refresh cursors count visible replay entries and reset on role, finish or restart', async t => {
+  const f = await fixture(t);
+  const white = f.browser(), black = f.browser(), spectator = f.browser();
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
+  // White gets the unmasked fast path; Black and spectators cannot see the takeoff.
+  s.sides.B.fog = true; s.sides.W.travelMs = 100;
+  const { id } = await white<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const room = `/api/games/${id}`;
+  await black(`${room}/join`, 'POST', {});
+  const cursor = (v: View, from = v.history.length) => `${room}?historyKey=${v.historyKey}&historyFrom=${from}`;
+  const clients = [white, black, spectator];
+  const starts = await Promise.all(clients.map(c => c<View>(room)));
+  now += 3001;
+  await white(`${room}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] } });
+  now++;
+  const launches = await Promise.all(clients.map((c, i) => c<View>(cursor(starts[i]))));
+  assert.deepEqual(launches.map(v => v.historyFrom), [1, 1, 1]);
+  assert.deepEqual(launches.map(v => v.history.length), [1, 0, 0]);
+  assert.deepEqual(launches.map(v => v.runtime?.flights.length), [1, 0, 0]);
+  assert.equal((await black<View>(cursor(starts[0]))).historyFrom, undefined); // wrong role: full, still masked
+  now += 101;
+  for (const [i, client] of clients.entries()) {
+    const known = starts[i].history.concat(launches[i].history);
+    const landed = await client<View>(cursor(starts[i], known.length));
+    const full = await client<View>(room);
+    assert.equal(landed.historyFrom, known.length);
+    assert.deepEqual(known.concat(landed.history), full.history);
+    assert.deepEqual((await client<View>(cursor(starts[i]))).history, full.history.slice(1)); // lagging reader
+    assert.deepEqual((await client<View>(cursor(full))).history, []);
+    const invalid = await client<View>(cursor(full, full.history.length + 100));
+    assert.equal(invalid.historyFrom, undefined);
+    assert.deepEqual(invalid.history, full.history);
+  }
+  await f.restart();
+  const reset = await black<View>(cursor(starts[1]));
+  assert.equal(reset.historyFrom, undefined);
+  await black(`${room}/resign`, 'POST', {});
+  const archive = await black<View>(cursor(reset));
+  assert.equal(archive.historyFrom, undefined);
+  assert.equal(archive.status, 'finished');
+  assert.deepEqual(archive.history, (await white<View>(room)).history);
 });
 
 test('simultak and presets support split torus and split kung-fu timing', async t => {

@@ -9,7 +9,8 @@
     "dev": "pnpm build && node dist/server.js",
     "start": "node dist/server.js",
     "test": "pnpm build && node --test dist/test/*.test.js",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "bench:kungfu": "node scripts/bench-kungfu.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

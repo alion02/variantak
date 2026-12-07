@@ -49,13 +49,12 @@ export function kungFuAt(run: KungFu): number {
   return at;
 }
 
-function checkSpread(state: State, s: Settings, action: Spread, actor: Color): Piece[] {
+function checkSpread(state: State, s: Settings, action: Spread, actor: Color): void {
   const stack = state.board[key(action.from)];
   if (!stack) throw new Error('You do not control the starting stack');
   // Geometry, pickup and void rules are immutable for a flight. The actual
   // board, duck and other reservations are checked separately at each leg.
   applyAction({ ...state, board: { [key(action.from)]: stack }, duck: undefined }, s, action, actor, options);
-  return stack.slice(-action.drops.reduce((total, d) => total + d.count, 0));
 }
 
 export function submitKungFu(run: KungFu, state: State, settings: Settings, input: Action, actor: Color, now: number): void {
@@ -81,7 +80,7 @@ export function submitKungFu(run: KungFu, state: State, settings: Settings, inpu
 }
 
 const sameStack = (a: Piece[] = [], b: Piece[] = []) =>
-  a.length === b.length && a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind);
+  a === b || (a.length === b.length && a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind));
 
 /** A queued spread is withdrawn once its origin stack changes: it was planned for other stones. */
 function dropStale(run: KungFu, state: State): void {
@@ -180,8 +179,12 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
     return { state: finish(next, s, actor), actor, action };
   }
 
-  const pieces = checkSpread(state, s, action, actor);
   const k = key(action.from);
+  // Submission already simulated all drops against this exact immutable origin and
+  // the game's fixed geometry. Opening debt can change as voided pieces return.
+  // Restored premoves have no shared object identity: validate those normally.
+  if (!cmd.stack || cmd.stack !== state.board[k] || forcedPlacement(state, s, actor)) checkSpread(state, s, action, actor);
+  const pieces = state.board[k].slice(-action.drops.reduce((n, drop) => n + drop.count, 0));
   const board = { ...state.board };
   const left = board[k].slice(0, -pieces.length);
   if (left.length) board[k] = left;

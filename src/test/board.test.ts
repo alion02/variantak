@@ -57,6 +57,14 @@ class FakeElement {
     this.children = [];
     this.append(...nodes);
   }
+  replaceWith(node: FakeElement) {
+    const parent = this.parentElement;
+    if (!parent) return;
+    node.remove();
+    parent.children[parent.children.indexOf(this)] = node;
+    node.parentElement = parent;
+    this.parentElement = null;
+  }
   remove() {
     if (!this.parentElement) return;
     const siblings = this.parentElement.children;
@@ -116,8 +124,11 @@ function withFakeDom(fn: (ctx: {
   root: FakeElement;
   docListeners: Map<string, ((event: unknown) => void)[]>;
   setPointTarget: (el: FakeElement | null) => void;
+  framePending: () => boolean;
+  stepFrame: () => void;
 }) => void) {
   const docListeners = new Map<string, ((event: unknown) => void)[]>();
+  let frame: (() => void) | undefined;
   let pointTarget: FakeElement | null = null;
   const fakeDocument = {
     body: new FakeElement('body'),
@@ -147,15 +158,16 @@ function withFakeDom(fn: (ctx: {
     HTMLButtonElement: FakeElement,
     ResizeObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' }),
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame: () => {},
+    requestAnimationFrame: (fn: () => void) => { frame = fn; return 1; },
+    cancelAnimationFrame: () => { frame = undefined; },
   };
   for (const [k, v] of Object.entries(patches)) {
     saved[k] = globals[k];
     globals[k] = v;
   }
   try {
-    fn({ root: new FakeElement('div'), docListeners, setPointTarget: el => { pointTarget = el; } });
+    fn({ root: new FakeElement('div'), docListeners, setPointTarget: el => { pointTarget = el; },
+      framePending: () => !!frame, stepFrame: () => { const fn = frame; frame = undefined; assert.ok(fn); fn(); } });
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete globals[k];
@@ -255,6 +267,128 @@ test('kung-fu placement premove stays visible while hover hides matching piece a
     assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), []);
     assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [{ left: '40%', top: '40%', kind: 'S', ghost: true }]);
 
+    board.destroy();
+  });
+});
+
+test('live snapshots retain unaffected squares but update adjacent roads, last move, legality and press targets', () => {
+  withFakeDom(({ root, docListeners, setPointTarget }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    const state = initialState(settings);
+    const stone = { color: 'W', kind: 'F' } as const;
+    state.board = { '0,0': [stone], '1,0': [stone] };
+    state.last = [{ x: 0, y: 0 }];
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+    board.update(options);
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const untouched = square('4,4'), reserves = root.querySelector('.tak-reserves');
+    assert.ok(square('0,0').querySelector('.e')); // east road link to b1
+    const target = square('1,0');
+    root.children[0].dispatch('pointerdown', { button: 0, pointerId: 1, target });
+
+    const next = { ...state, ply: state.ply + 1, board: { '0,0': [stone], '1,1': [stone] }, last: [{ x: 1, y: 0 }, { x: 1, y: 1 }] };
+    board.update({ ...options, state: next });
+    assert.equal(square('4,4'), untouched);
+    assert.equal(root.querySelector('.tak-reserves'), reserves);
+    assert.equal(square('0,0').querySelector('.e'), null);
+    assert.ok(!square('0,0').classList.contains('is-last'));
+    assert.ok(square('1,1').classList.contains('is-last-main'));
+    assert.equal(square('1,0').attrs.get('aria-label'), 'b1, empty');
+    assert.notEqual(square('1,0'), target);
+    assert.equal(root.querySelectorAll('.tak-square').filter(el => el.tabIndex === 0).length, 1);
+
+    // b1 changed during the press. Release is on the same coordinate, now empty.
+    setPointTarget(square('1,0'));
+    for (const fn of docListeners.get('pointerup') ?? []) fn({ button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    assert.deepEqual(actions, [{ type: 'place', at: { x: 1, y: 0 }, kind: 'F' }]);
+    assert.equal(square('4,4'), untouched); // an implicit placement needs no local redraw
+
+    // A global legality change still reaches an untouched square and the reserve buttons.
+    const depleted = { ...next, reserves: { ...next.reserves, W: { stones: 0, caps: 0 } } };
+    board.update({ ...options, state: depleted });
+    assert.ok(!untouched.classList.contains('is-legal'));
+    assert.ok(root.querySelectorAll('.tak-reserve-pick').every(el => el.disabled));
+    board.destroy();
+  });
+});
+
+test('a live draft keeps its hand through unrelated updates and clears highlights on submit', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    const state = initialState(settings);
+    const flat = { color: 'W', kind: 'F' } as const;
+    const from = { x: 0, y: 0 }, first = { x: 1, y: 0 }, last = { x: 2, y: 0 };
+    state.board = { '0,0': [flat, flat] };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    board.update(options);
+    const unchanged = square('4,4');
+    square('0,0').dispatch('click', { detail: 0 });
+    assert.equal(square('0,0').querySelector('.tak-count')?.textContent, '2');
+    square('1,0').dispatch('click', { detail: 0 });
+    const next = { ...state, board: { ...state.board, '3,3': [flat] }, ply: state.ply + 1 };
+    board.update({ ...options, state: next });
+    assert.ok(square('0,0').classList.contains('is-selected'));
+    assert.ok(square('1,0').classList.contains('is-current'));
+    assert.equal(square('1,0').querySelector('.tak-count')?.textContent, '1');
+    assert.ok(square('2,0').classList.contains('is-legal'));
+    assert.equal(square('4,4'), unchanged);
+    square('2,0').dispatch('click', { detail: 0 });
+    assert.deepEqual(actions, [{ type: 'spread', from, drops: [{ at: first, count: 1 }, { at: last, count: 1 }] }]);
+    assert.equal(root.querySelector('.is-selected'), null);
+    assert.equal(root.querySelector('.is-current'), null);
+
+    // Void-enabled input changes the number of squares; cancel restores the ordinary grid.
+    board.update({ ...options, settings: { ...settings, sides: { ...settings.sides, W: { ...settings.sides.W, void: 'return' } } } });
+    square('0,0').dispatch('click', { detail: 0 });
+    assert.ok(root.querySelector('.is-void'));
+    board.cancel();
+    assert.equal(root.querySelectorAll('.tak-square').length, settings.size ** 2);
+    board.destroy();
+  });
+});
+
+test('cooldowns expire or clear on snapshots; torus flights land, freeze and stop requesting frames', () => {
+  withFakeDom(({ root, stepFrame, framePending }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.sides.W.torus = true;
+    settings.sides.W.placementMs = 400; settings.sides.B.movementMs = 200;
+    const state = initialState(settings);
+    state.board['2,2'] = [{ color: 'B', kind: 'F' }];
+    let now = 1000;
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const runtime = { startAt: 1100, placements: { W: 1200 }, squares: { '2,2': 1100 },
+      flights: [{ actor: 'W' as const, from: { x: 4, y: 2 }, to: { x: 0, y: 2 }, depart: 1000, arrive: 1200, pieces: [{ color: 'W', kind: 'C' } as const] }] };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime, now: () => now };
+    board.update(options);
+    const cell = root.querySelectorAll('.tak-square').find(el => el.dataset.key === '2,2')!;
+    const reserve = root.querySelectorAll('.tak-reserve').find(el => el.dataset.color === 'W')!;
+    const positions = () => root.querySelectorAll('.tak-flight').map(el => [el.style.left, el.style.top]);
+    assert.equal(root.querySelector('.tak-countdown')!.textContent, '1');
+    assert.equal(cell.querySelector('.tak-cd')!.style.height, '50%');
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '50%');
+    now = 1100; stepFrame();
+    assert.ok(!cell.classList.contains('is-cooling'));
+    assert.ok(root.querySelector('.tak-countdown')!.hidden);
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '25%');
+    assert.deepEqual(positions(), [['90%', '40%'], ['-10%', '40%']]);
+
+    board.update({ ...options, runtime: { ...runtime, placements: {} } });
+    assert.ok(!reserve.classList.contains('is-cooling'));
+    now = 1200; stepFrame();
+    assert.deepEqual(positions(), [['100%', '40%'], ['0%', '40%']]);
+    assert.ok(!framePending());
+    board.update({ ...options, runtime: { ...runtime, at: 1050 } });
+    assert.deepEqual(positions(), [['85%', '40%'], ['-15%', '40%']]);
+    assert.ok(!cell.classList.contains('is-cooling') && !reserve.classList.contains('is-cooling'));
+    assert.ok(!framePending());
     board.destroy();
   });
 });

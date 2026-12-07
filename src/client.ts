@@ -1,7 +1,7 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
-import { coalesceRefresh } from './refresh.js';
+import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, isStepEntry, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
@@ -9,7 +9,7 @@ import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDia
 
 type Prefs = BoardPrefs;
 type GameSummary = {id:string; players:Partial<Record<Color,string>>; settings:Settings; status:'open'|'live'|'finished'; result?:State['result']; created:number; local?:boolean; mine?:boolean; invited?:boolean};
-type GameView = GameSummary & {state:State; role:Color|'spectator'|'local'; actor?:Color; history:Entry[]; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean; now?:number};
+type GameView = GameSummary & HistoryPage<Entry> & {state:State; role:Color|'spectator'|'local'; actor?:Color; clocks?:Record<Color,number>; clockAt?:number; running?:Color[]; ready?:boolean; submitted?:boolean; banned?:Action[]; visible?:string[]; runtime?:BoardOptions['runtime']; spectators?:boolean; now?:number};
 type Account = {name:string; prefs?:Prefs; presets?:Preset[]; setup?:Setup; transfer?:{code:string;claimed:boolean}};
 type Bootstrap = {account:Account; open:GameSummary[]; active:GameSummary[]; finished:GameSummary[]};
 type Page = 'lobby'|'new'|'history'|'sandbox'|'settings'|'game';
@@ -47,11 +47,9 @@ let historyMine = false;
 let clockJob: ReturnType<typeof setTimeout> | undefined;
 let wakeLock: WakeLockSentinel | undefined;
 let wakePending = false;
-let requested = 0;
-let refreshJob: ReturnType<typeof setTimeout> | undefined;
-let applied = 0;
-let gameJob: Promise<void> | undefined;
-let gameAgain = false;
+let routeVersion = 0;
+let listJob: ReturnType<typeof setTimeout> | undefined;
+let fetchGame: (report?: boolean) => Promise<void> = async () => {};
 // Server clock estimate: the offset seen by the fastest recent room request.
 let clockSamples: ClockSample[] = [];
 let clockOffset = 0;
@@ -648,20 +646,28 @@ const fetchBootstrap = coalesceRefresh(async () => {
     if (page==='settings') showTransfer();
   } catch { /* SSE or the safety poll will retry. */ }
 });
-async function fetchGame(report = false) {
-  if (page !== 'game') return;
-  const id = gameId;
-  const request = ++requested;
+// SSE, action acknowledgements and the safety poll share a single in-flight room read.
+// Navigation gets a fresh queue so a slow answer cannot overwrite or delay the next table.
+function roomRefresher(id: string, version: number) {
+  let reportNext = false;
+  const refresh = coalesceRefresh(async () => {
+    const report = reportNext; reportNext = false;
+    if (version === routeVersion) await loadGame(id, version, report);
+  });
+  return (report = false) => { reportNext ||= report; return refresh(); };
+}
+async function loadGame(id: string, version: number, report: boolean) {
   try {
-    const sent = Date.now();
-    const next = await api<GameView>(`games/${encodeURIComponent(id)}`);
-    sampleClock(next.now, sent, Date.now());
-    // Overlapping requests: show any answer newer than the one on screen.
-    if (page !== 'game' || id !== gameId || request < applied) return;
-    applied = request;
     const previous = game;
+    const next = await readRoom(async query => {
+      const sent = Date.now();
+      const view = await api<GameView>(`games/${encodeURIComponent(id)}${query}`);
+      if (version === routeVersion) sampleClock(view.now, sent, Date.now());
+      return view;
+    }, previous);
+    if (version !== routeVersion) return;
     game = next;
-    const history = next.history.length ? [...next.history] : [{state:next.state,visible:next.visible}];
+    const history = next.history.length ? next.history : [{state:next.state,visible:next.visible}];
     if (!previous || !board) {
       const saved = gameTimelines.get(id);
       if (saved) { timeline = saved; timeline.syncMain(history, next.status === 'finished'); }
@@ -680,7 +686,7 @@ async function fetchGame(report = false) {
     }
     updateHeader(); void adjustWake();
   } catch (err) {
-    if (page!=='game'||id!==gameId||request!==requested) return;
+    if (version !== routeVersion) return;
     if (game && err instanceof ApiError && err.status === 404) {
       // The room was removed while it was shown.
       board?.destroy(); board = undefined; game = undefined;
@@ -690,23 +696,15 @@ async function fetchGame(report = false) {
     } else if (report) anError(err);
   }
 }
-function refresh() {
-  if (refreshJob) return;
-  refreshJob = setTimeout(()=>{ refreshJob=undefined; void fetchBootstrap(); if (page==='game') void fetchGame(); },100);
-}
-/** Fetch the open room now, one request at a time, repeating once if it changed meanwhile. */
-function fetchGameNow() {
-  if (gameJob) { gameAgain = true; return; }
-  gameJob = fetchGame().finally(() => { gameJob = undefined; if (gameAgain) { gameAgain = false; fetchGameNow(); } });
+function refresh(update: { games?: string[]; lists?: boolean } = {}) {
+  const targets = refreshTargets(update, page === 'game' ? gameId : undefined);
+  if (targets.room) void fetchGame();
+  if (targets.lists && !listJob) listJob = setTimeout(() => { listJob = undefined; void fetchBootstrap(); }, 100);
 }
 function onUpdate(event: MessageEvent) {
-  let games: string[] | undefined;
-  try { games = JSON.parse(event.data || '{}').games; } catch { /* An older server sends no details. */ }
-  if (page === 'game' && games?.includes(gameId)) {
-    fetchGameNow();
-    // The room is current; the lists only need the slower refresh.
-    if (!refreshJob) refreshJob = setTimeout(()=>{ refreshJob=undefined; void fetchBootstrap(); },100);
-  } else refresh();
+  let update;
+  try { update = JSON.parse(event.data); } catch { /* Older servers send no details. */ }
+  refresh(update ?? {});
 }
 async function adjustWake() {
   const keep = game?.status==='live' && page==='game' && !document.hidden;
@@ -721,11 +719,15 @@ async function adjustWake() {
 }
 function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
-  game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++requested; clearTimeout(clockJob);
+  game = undefined; gameId=''; pending = false; localKungColor='W'; analysisColor=undefined; ++routeVersion; clearTimeout(clockJob);
   const path = location.pathname.replace(/\/+$/,'') || '/';
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
   const loading = (text: string) => { main.innerHTML = `<div class="page-wrap muted" role="status">${text}</div>`; };
-  if (match) { page='game'; gameId=match[1]; loading('Opening table...'); void accountReady.then(() => fetchGame(true)); }
+  if (match) {
+    page = 'game'; gameId = match[1]; loading('Opening table...');
+    const refreshRoom = fetchGame = roomRefresher(gameId, routeVersion);
+    void accountReady.then(() => refreshRoom(true));
+  }
   else if (path === '/sandbox') { page='sandbox'; timeline=sandbox; shell(); }
   else if (path === '/new') { page='new'; loading('Loading...'); void accountReady.then(() => { if (page === 'new') renderCreate(); }); }
   else if (path === '/settings') { page='settings'; loading('Loading...'); void accountReady.then(() => { if (page === 'settings') renderSettings(); }); }

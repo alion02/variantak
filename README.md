@@ -25,6 +25,10 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 - In kung-fu, a move made during a cooldown is queued and shown as an outlined ghost piece (with its duck) or a thin arrow. Click the queued placement's square with the same piece to cancel it; another placement replaces it. Lift a queued spread's stack and put it all back down to cancel the spread; it is also canceled when that stack changes.
 - Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
 
+## Performance
+
+For busy kung-fu rooms, see [Diagnosing kung-fu lag](OPERATIONS.md#diagnosing-kung-fu-lag) for a repeatable 9x9 benchmark (`pnpm bench:kungfu --help`) and how to distinguish server work, tunnel latency and browser rendering.
+
 ## Structure
 
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.

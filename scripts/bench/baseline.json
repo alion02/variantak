@@ -1,0 +1,13 @@
+{
+  "scenario": "kungfu-busy-9x9-v1",
+  "revision": "d6f0baf8b956db41be62903d5845663dfd01b972",
+  "node": "v22.17.0", "platform": "win32/x64", "browser": "Chrome/138.0.7204.169", "runs": 3,
+  "medians": {
+    "elapsedMs": 4207.62, "driverLatenessP95Ms": 8.36, "driverPostP95Ms": 14.62,
+    "clickToConfirmedFrameMedianMs": 65.5, "clickToConfirmedFrameMaxMs": 78.1,
+    "roomGets": 75, "deltaRoomGets": 0, "bootstrapGets": 22, "roomBodyBytes": 41767027, "roomGetP95Ms": 17.5,
+    "sseMessages": 132, "sseDataBytes": 5016, "clientApiAndSseBodyBytes": 41795842,
+    "rendererTaskMs": 3116.57, "frameGapP95Ms": 22.2, "frameGapsOver32Ms": 2,
+    "serverCpuMs": 1266, "serverLoopMaxMs": 34.05, "finalHistoryEntries": 185
+  }
+}
