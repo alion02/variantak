@@ -11,6 +11,8 @@
 - fix the "6b1<1+1+1+1+1+1" so it doesn't repeat the same symbol when direction doesn't change
 - thue-morse should have an indicator of the upcoming turn order (horizontal bar with black/white squares)
 - duck should only be moved once at the end of two turns (in turn order doubled or thue morse)
-- laggy kung fu
 - kung fu review should show cooldowns
 - kung fu bug: while you're inputting a spread some board updates cause the partially input spread to be canceled erroneously (verified example: when a piece enters or exit the existing path of the spread)
+- remove (spread stopped)
+- switch "..." to "…" in all user-facing text
+- concerned about performance of sidebar with extremely long-running games - i believe it is re-rendered in its entirety on update? verify and fix if so (but no virtual scrolling)
