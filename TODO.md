@@ -18,3 +18,4 @@
 - duck should only be moved once at the end of two turns (in turn order doubled or thue morse)
 - laggy kung fu
 - kung fu review should show cooldowns
+- kung fu bug: while you're inputting a spread some board updates cause the partially input spread to be canceled erroneously (verified example: when a piece enters or exit the existing path of the spread)
