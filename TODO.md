@@ -10,3 +10,4 @@
     - as it drops pieces the spread continues to resolve, e.g. 5b3>2-…, 5b3>2-1…, 5b3>2-12
 - make it so that a partially completed spread that triggers an end condition immediately ends the game
 - check if the client has access to extra information that it doesn't surface to the user in any way
+- make the rules modal in game fully be a table, with shared data crossing white/black columns
