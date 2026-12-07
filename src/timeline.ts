@@ -1,10 +1,11 @@
 import {
   actionId, applyAction, coord, defaultSettings, initialState, settleFlights,
-  type Action, type Color, type FlightView, type Settings, type State,
+  type Action, type Color, type Drop, type FlightView, type Pos, type Settings, type SpreadView, type State,
 } from './rules.js';
 
 export type Entry = {
   action?: Action;
+  spread?: SpreadView;
   state: State;
   actor?: Color;
   label?: string;
@@ -12,6 +13,8 @@ export type Entry = {
   at?: number;
   flights?: FlightView[];
 };
+
+export type MoveRow = { moveNum: number; W?: number; B?: number; span?: number };
 
 export type Branch = {
   id: number;
@@ -24,40 +27,55 @@ export type Branch = {
 
 export type BranchSummary = Pick<Branch, 'id' | 'parentId' | 'forkIndex' | 'head'>;
 
+function stepDir(from: Pos, to: Pos, size: number, torus: boolean): string {
+  let x = to.x - from.x, y = to.y - from.y;
+  if (torus) {
+    if (Math.abs(x) === size - 1) x = -Math.sign(x);
+    if (Math.abs(y) === size - 1) y = -Math.sign(y);
+  }
+  return x > 0 ? '>' : x < 0 ? '<' : y > 0 ? '+' : '-';
+}
+
+function formatSpread(from: Pos, drops: readonly Drop[], settings: Settings, actor?: Color, to?: Pos, carry?: number): string {
+  const torus = actor ? settings.sides[actor].torus : settings.sides.W.torus || settings.sides.B.torus;
+  const total = carry ?? drops.reduce((n, d) => n + d.count, 0);
+  const prefix = (total > 1 ? total : '') + coord(from);
+  if (!to && drops.length === 1) return prefix + stepDir(from, drops[0].at, settings.size, torus);
+  let previous = from;
+  let prevDir = '';
+  let out = prefix;
+  for (const d of drops) {
+    const dir = stepDir(previous, d.at, settings.size, torus);
+    out += (dir !== prevDir ? dir : '') + d.count;
+    previous = d.at;
+    prevDir = dir;
+  }
+  if (to) {
+    const dir = stepDir(previous, to, settings.size, torus);
+    out += (dir !== prevDir ? dir : '') + '…';
+  }
+  return out;
+}
+
 export function notation(action: Action | undefined, settings: Settings, actor?: Color): string {
   if (!action) return 'Start';
-  const torus = actor ? settings.sides[actor].torus : settings.sides.W.torus || settings.sides.B.torus;
   let ptn: string;
   switch (action.type) {
     case 'place': ptn = (action.kind === 'F' ? '' : action.kind) + coord(action.at); break;
     case 'pie': ptn = 'Swap colors'; break;
     case 'pass': ptn = 'Pass'; break;
-    case 'spread': {
-      const total = action.drops.reduce((n, d) => n + d.count, 0);
-      let previous = action.from;
-      const dirs = action.drops.map(d => {
-        let x = d.at.x - previous.x, y = d.at.y - previous.y;
-        if (torus) {
-          if (Math.abs(x) === settings.size - 1) x = -Math.sign(x);
-          if (Math.abs(y) === settings.size - 1) y = -Math.sign(y);
-        }
-        previous = d.at;
-        return x > 0 ? '>' : x < 0 ? '<' : y > 0 ? '+' : '-';
-      });
-      const straight = dirs.every(d => d === dirs[0]);
-      ptn = (total > 1 ? total : '') + coord(action.from) + (straight
-        ? dirs[0] + (dirs.length > 1 ? action.drops.map(d => d.count).join('') : '')
-        : action.drops.map((d, i) => `${dirs[i]}${d.count}`).join(''));
-      break;
-    }
+    case 'spread': ptn = formatSpread(action.from, action.drops, settings, actor); break;
   }
   return ptn + (action.duck ? `@${coord(action.duck)}` : '');
 }
 
 export function entryLabel(entry: Entry, settings: Settings): string {
-  if (entry.action && entry.label) return `${notation(entry.action, settings, entry.actor)} (${entry.label.toLowerCase()})`;
+  const move = entry.action ? notation(entry.action, settings, entry.actor)
+    : entry.spread ? formatSpread(entry.spread.from, entry.spread.drops, settings, entry.actor, entry.spread.to, entry.spread.carry)
+    : undefined;
+  if (move && entry.label) return `${move} (${entry.label.toLowerCase()})`;
   if (entry.label) return entry.label;
-  if (entry.action) return notation(entry.action, settings, entry.actor);
+  if (move) return move;
   return 'Hidden move';
 }
 
@@ -66,11 +84,65 @@ export function isStepEntry(entries: readonly Entry[], index: number): boolean {
   if (index <= 0) return index === 0 && entries.length > 0;
   const entry = entries[index];
   if (!entry) return false;
+  if (entry.spread) {
+    for (let i = index + 1; i < entries.length; i++) if (entries[i].spread?.id === entry.spread.id) return false;
+    return true;
+  }
   return !!(entry.action || entry.label || entry.state.result || entry.state.ply !== entries[index - 1].state.ply);
+}
+
+export function moveRows(entries: readonly Entry[]): MoveRow[] {
+  const firstBySpread = new Map<number, number>();
+  const latestBySpread = new Map<number, number>();
+  for (let i = 1; i < entries.length; i++) {
+    const id = entries[i].spread?.id;
+    if (id !== undefined) {
+      if (!firstBySpread.has(id)) firstBySpread.set(id, i);
+      latestBySpread.set(id, i);
+    }
+  }
+  const rows: MoveRow[] = [];
+  let row: { moveNum: number; W?: number; B?: number } | undefined;
+  const activeSpreads = new Set<number>();
+  for (let i = 1; i < entries.length; i++) {
+    const entry = entries[i];
+    const moveNum = Math.floor((entries[i - 1].state.ply + activeSpreads.size) / 2) + 1;
+    let step: number | undefined;
+    if (entry.spread) {
+      const id = entry.spread.id;
+      if (entry.state.ply !== entries[i - 1].state.ply) activeSpreads.delete(id);
+      else activeSpreads.add(id);
+      if (firstBySpread.get(id) !== i) continue;
+      step = latestBySpread.get(id)!;
+    } else {
+      if (!isStepEntry(entries, i)) continue;
+      step = i;
+    }
+    if (!entry.actor && entry.label) {
+      if (row) { rows.push(row); row = undefined; }
+      rows.push({ moveNum, span: step });
+      continue;
+    }
+    const color = entry.actor ?? entries[i - 1].state.turn;
+    if (row && (row[color] !== undefined || (color === 'W' && row.B !== undefined))) {
+      rows.push(row);
+      row = undefined;
+    }
+    row ??= { moveNum };
+    row[color] = step;
+    if (row.W !== undefined && row.B !== undefined) {
+      rows.push(row);
+      row = undefined;
+    }
+  }
+  if (row) rows.push(row);
+  return rows;
 }
 
 const sameMove = (a: Entry | undefined, b: Entry): boolean =>
   !!a?.action && !!b.action && a.actor === b.actor && actionId(a.action) === actionId(b.action);
+const sameSpread = (a: Entry | undefined, b: Entry): boolean =>
+  !!a?.spread && !!b.spread && a.spread.id === b.spread.id && a.spread.drops.length === b.spread.drops.length && !a.spread.to === !b.spread.to;
 
 const position = (s: string) => ({ x: s.charCodeAt(0) - 97, y: Number(s[1]) - 1 });
 const place = (at: string, kind: 'F' | 'S' | 'C' = 'F'): Action => ({ type: 'place', at: position(at), kind });
@@ -196,8 +268,8 @@ export class Timeline {
     const prevTime = this.time;
     this.main = main;
     if (!unmasked || this.selected || this.index < 0 || prevTime === undefined) return;
-    if (prevEntry?.action && prevTime === prevEntry.at) {
-      const match = main.findIndex(h => h.at === prevTime && sameMove(h, prevEntry));
+    if ((prevEntry?.action || prevEntry?.spread) && prevTime === prevEntry.at) {
+      const match = main.findIndex(h => h.at === prevTime && (sameMove(h, prevEntry) || sameSpread(h, prevEntry)));
       if (match >= 0) { this.move(match); return; }
     }
     this.seekTime(prevTime);

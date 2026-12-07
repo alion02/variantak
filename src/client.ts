@@ -4,7 +4,7 @@ import { mountCreate, type GameSource, type Preset, type Setup } from './create.
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
-import { entryLabel, isStepEntry, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
+import { entryLabel, moveRows, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog } from './ui.js';
 
 type Prefs = BoardPrefs;
@@ -327,30 +327,7 @@ function scrubTime(at: number, endAt: number) {
 }
 function renderMoves(entries: Entry[]) {
   const settings = boardSettings();
-  const rows: { moveNum: number; W?: number; B?: number; span?: number }[] = [];
-  let row: { moveNum: number; W?: number; B?: number } | undefined;
-  const moveOf = (idx: number) => Math.floor(entries[idx - 1].state.ply / 2) + 1;
-  for (let i = 1; i < entries.length; i++) {
-    if (!isStepEntry(entries, i)) continue;
-    const entry = entries[i];
-    if (!entry.actor && entry.label) {
-      if (row) { rows.push(row); row = undefined; }
-      rows.push({ moveNum: moveOf(i), span: i });
-      continue;
-    }
-    const color = entry.actor ?? entries[i - 1].state.turn;
-    if (row && (row[color] !== undefined || (color === 'W' && row.B !== undefined))) {
-      rows.push(row);
-      row = undefined;
-    }
-    row ??= { moveNum: moveOf(i) };
-    row[color] = i;
-    if (row.W !== undefined && row.B !== undefined) {
-      rows.push(row);
-      row = undefined;
-    }
-  }
-  if (row) rows.push(row);
+  const rows = moveRows(entries);
   const activeStep = timeline.activeStep;
   const cell = (i?: number, span = false) => i === undefined ? '<td>-</td>'
     : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${i}"${activeStep === i ? ' aria-current="step"' : ''}>${esc(entryLabel(entries[i], settings))}</button></td>`;

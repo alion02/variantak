@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, defaultSettings, initialState, settleFlights } from '../rules.js';
-import { entryLabel, notation, openingDemo, sandboxSettings as settings, Timeline, type Entry } from '../timeline.js';
+import { entryLabel, moveRows, notation, openingDemo, sandboxSettings as settings, Timeline, type Entry } from '../timeline.js';
 
 const entryAt = (timeline: Timeline, x: number, y: number) => {
   const old = timeline.current.state;
@@ -172,16 +172,115 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
   assert.deepEqual(timeline.current.state.board['0,4'], [{ color: 'W', kind: 'F' }]);
 });
 
-test('notation and entryLabel show snak paths, wrapping, duck targets, and conflict/truncated annotations', () => {
+test('notation and entryLabel show snak paths without repeating unchanged directions, wrapping, duck targets, and annotations', () => {
   const torus = structuredClone(settings);
   torus.sides.W.torus = true;
   torus.sides.B.void = 'remove';
   assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus, 'W'), '2e1>1+1@b2');
   assert.equal(notation({ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: -1, y: 0 }, count: 1 }] }, torus, 'B'), 'a1<');
+  const six = defaultSettings(6);
+  assert.equal(notation({
+    type: 'spread',
+    from: { x: 1, y: 0 },
+    drops: [
+      { at: { x: 0, y: 0 }, count: 1 },
+      { at: { x: 0, y: 1 }, count: 1 },
+      { at: { x: 0, y: 2 }, count: 1 },
+      { at: { x: 0, y: 3 }, count: 1 },
+      { at: { x: 0, y: 4 }, count: 1 },
+      { at: { x: 0, y: 5 }, count: 1 },
+    ],
+  }, six, 'W'), '6b1<1+11111');
+  assert.equal(notation({
+    type: 'spread',
+    from: { x: 1, y: 2 },
+    drops: [
+      { at: { x: 2, y: 2 }, count: 2 },
+      { at: { x: 2, y: 1 }, count: 1 },
+      { at: { x: 2, y: 0 }, count: 2 },
+    ],
+  }, settings, 'W'), '5b3>2-12');
+  assert.equal(notation({
+    type: 'spread',
+    from: { x: 0, y: 0 },
+    drops: [
+      { at: { x: 1, y: 0 }, count: 1 },
+      { at: { x: 0, y: 0 }, count: 1 },
+      { at: { x: 1, y: 0 }, count: 1 },
+    ],
+  }, settings, 'W'), '3a1>1<1>1');
   const dummy = initialState(settings);
   assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');
   assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3 (conflict)');
   assert.equal(entryLabel({ state: dummy, label: 'Conflict' }, settings), 'Conflict');
   assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1> (spread stopped)');
   assert.equal(entryLabel({ state: dummy }, settings), 'Hidden move');
+});
+
+test('kung-fu spread resolves in place in sidebar move rows from takeoff through each drop', () => {
+  const s = defaultSettings(5);
+  s.order = 'kung-fu';
+  s.opening = 'none';
+  const base = initialState(s);
+  const b3 = { x: 1, y: 2 }, c3 = { x: 2, y: 2 }, c2 = { x: 2, y: 1 }, c1 = { x: 2, y: 0 };
+
+  const e0: Entry = { state: base, label: 'Start', at: 4000 };
+  const e1: Entry = {
+    state: base, actor: 'W', at: 4000,
+    spread: { id: 1, from: b3, drops: [], to: c3, carry: 5 },
+  };
+  const e2: Entry = {
+    state: { ...base, ply: 1 }, actor: 'B', at: 4200,
+    action: { type: 'place', at: { x: 4, y: 4 }, kind: 'F' },
+  };
+  const e3: Entry = {
+    state: { ...base, ply: 2 }, actor: 'W', at: 4400,
+    action: { type: 'place', at: { x: 0, y: 0 }, kind: 'F' },
+  };
+  const e4: Entry = {
+    state: { ...base, ply: 2 }, actor: 'W', at: 5000,
+    spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }], to: c2, carry: 5 },
+  };
+  const e5: Entry = {
+    state: { ...base, ply: 2 }, actor: 'W', at: 6000,
+    spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }], to: c1, carry: 5 },
+  };
+  const e6: Entry = {
+    state: { ...base, ply: 3 }, actor: 'W', at: 7000,
+    action: { type: 'spread', from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }, { at: c1, count: 2 }] },
+    spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }, { at: c1, count: 2 }], carry: 5 },
+  };
+  const e7: Entry = {
+    state: { ...base, ply: 4 }, actor: 'B', at: 7500,
+    action: { type: 'place', at: { x: 3, y: 4 }, kind: 'F' },
+  };
+  const e8: Entry = {
+    state: { ...base, ply: 5 }, actor: 'W', at: 8000,
+    action: { type: 'place', at: { x: 0, y: 1 }, kind: 'F' },
+  };
+
+  assert.equal(entryLabel(e1, s), '5b3>…');
+  assert.equal(entryLabel(e4, s), '5b3>2-…');
+  assert.equal(entryLabel(e5, s), '5b3>2-1…');
+  assert.equal(entryLabel(e6, s), '5b3>2-12');
+
+  // Single-piece and straight multi-drop in-flight labels
+  assert.equal(entryLabel({ state: base, actor: 'W', spread: { id: 2, from: b3, drops: [], to: c3, carry: 1 } }, s), 'b3>…');
+  assert.equal(entryLabel({ state: base, actor: 'W', spread: { id: 3, from: b3, drops: [{ at: c3, count: 1 }], to: { x: 3, y: 2 }, carry: 3 } }, s), '3b3>1…');
+
+  // Live resolution updates Row 1 White in place without shifting later moves or duplicating move numbers
+  assert.deepEqual(moveRows([e0, e1]), [{ moveNum: 1, W: 1 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3]), [{ moveNum: 1, W: 1, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4]), [{ moveNum: 1, W: 4, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5]), [{ moveNum: 1, W: 5, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5, e6, e7, e8]), [
+    { moveNum: 1, W: 6, B: 2 },
+    { moveNum: 2, W: 3, B: 7 },
+    { moveNum: 3, W: 8 },
+  ]);
+
+  const tl = new Timeline([e0, e1, e2, e3, e4, e5]);
+  assert.deepEqual(tl.stepIndices, [0, 2, 3, 5]);
+  tl.syncMain([e0, e1, e2, e3, e4, e5, e6, e7, e8]);
+  assert.deepEqual(tl.stepIndices, [0, 2, 3, 6, 7, 8]);
 });

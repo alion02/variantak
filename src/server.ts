@@ -6,7 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { KungFu } from './kungfu.js';
 import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
-import type { Action, Color, FlightView, Pos, Settings, State } from './rules.js';
+import type { Action, Color, FlightView, Pos, Settings, SpreadView, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
   normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt, duckKnown,
@@ -22,7 +22,7 @@ type Preset = { name: string; settings: Settings };
 type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
 type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
-type History = { action?: Action; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[] };
+type History = { action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[] };
 type Game = {
   id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
   created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
@@ -508,7 +508,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   // A cursor counts entries that this viewer was actually sent, never hidden flight frames.
   // Keep only raw indices (not copies of positions) to seek into a masked live replay.
   const historyEpoch = id();
-  type FogIndex = { scanned: number; visible: number[] };
+  type FogIndex = { scanned: number; visible: number[]; spreads: Map<number, SpreadView> };
   const fogIndices = new WeakMap<Game, Partial<Record<Access, FogIndex>>>();
   function view(game: Game, account: Account, query: URLSearchParams) {
     const role = gameRole(game, account);
@@ -525,7 +525,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     let fogIndex: FogIndex | undefined;
     if (historyKey && masked) {
       const indices = fogIndices.get(game) ?? {};
-      fogIndex = indices[role] ??= { scanned: 0, visible: [] };
+      fogIndex = indices[role] ??= { scanned: 0, visible: [], spreads: new Map() };
       fogIndices.set(game, indices);
     }
     let historyFrom: number | undefined;
@@ -537,7 +537,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const rawFrom = historyFrom === undefined ? 0 : fogIndex
       ? (fogIndex.visible[historyFrom] ?? fogIndex.scanned) : historyFrom;
     const suffix = rawFrom ? game.history.slice(rawFrom) : game.history;
-    const history = masked ? suffix.flatMap(({ state, action, actor: moved, label, at, flights }, offset) => {
+    // Remember the last spread frame each viewer saw across pages, so a final entry
+    // that finished in fog still resolves in place when only a suffix is scanned.
+    const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
+    const history = masked ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights }, offset) => {
       const index = rawFrom + offset;
       const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
       const seen = publicSquares(state, game.settings, seat);
@@ -559,12 +562,17 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
       const applied = !primary || state.last.some(p => key(p) === primary);
       const known = shown && (moved === seat || (applied && impacted(shown, game.settings, mover).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
+      const spreadSquares = spread && [spread.from, ...spread.drops.map(d => d.at), ...(spread.to ? [spread.to] : [])];
+      const spreadKnown = !!(spread && (moved === seat || spreadSquares!.every(p => seen.has(key(p)) || before.has(key(p)))));
+      if (spread && spreadKnown) knownSpreads.set(spread.id, spread);
+      const shownSpread = spreadKnown ? spread : (spread && !spread.to ? knownSpreads.get(spread.id) : undefined);
       if (fogIndex && index >= fogIndex.scanned) fogIndex.visible.push(index);
       return [{
         state: maskState(state, game.settings, seen, seat, shownFlights),
         action: known ? shown : undefined,
+        ...(shownSpread ? { spread: shownSpread } : {}),
         actor: moved,
-        label,
+        label: label === 'Spread stopped' && !known ? undefined : label,
         ...(at !== undefined ? { at } : {}),
         ...(shownFlights?.length ? { flights: shownFlights } : {}),
         visible: [...seen],

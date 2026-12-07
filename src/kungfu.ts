@@ -1,5 +1,5 @@
 import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, settleFlights, visibleSquares } from './rules.js';
-import type { Action, Color, FlightView, Piece, Pos, Settings, State } from './rules.js';
+import type { Action, Color, FlightView, Piece, Pos, Settings, SpreadView, State } from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
 type Spread = Extract<Action, { type: 'spread' }>;
@@ -16,7 +16,7 @@ export type KungFu = {
   pending: Pending[];
   serial: number;
 };
-export type KungFuChange = { state: State; actor: Color; action?: Action; label?: string; flights: FlightView[] };
+export type KungFuChange = { state: State; actor: Color; action?: Action; spread?: SpreadView; label?: string; flights: FlightView[] };
 export type KungFuView = Pick<KungFu, 'startAt' | 'placements' | 'squares'> & {
   flights: FlightView[];
   /** The viewer's own queued moves. */
@@ -190,35 +190,55 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   if (left.length) board[k] = left;
   else delete board[k];
   const next = { ...state, board, last: [action.from] };
-  const flight: Flight = { actor, action, serial: cmd.serial, from: action.from, to: action.drops[0].at,
+  const to = action.drops[0].at;
+  const flight: Flight = { actor, action, serial: cmd.serial, from: action.from, to,
     depart: time, arrive: timeAdd(time, s.sides[actor].travelMs), pieces, landed: 0 };
   if (!canReserve(run, next, s, flight)) return;
   cooldown(run, s, next, action.from, time);
   run.flights.push(flight);
-  return { state: next, actor };
+  const ended = finish(next, s, actor);
+  return {
+    state: ended.result ? { ...ended, ply: state.ply + 1 } : next,
+    actor,
+    spread: { id: cmd.serial, from: action.from, drops: [], to, carry: pieces.length },
+  };
 }
 
 function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: number): Omit<KungFuChange, 'flights'> {
-  const { actor, action, to, landed } = flight;
+  const { actor, action, to, landed, serial } = flight;
+  const carry = action.drops.reduce((n, d) => n + d.count, 0);
   run.flights.splice(run.flights.indexOf(flight), 1);
   const drop = planned(flight);
   let next = land(state, s, actor, to, drop);
   const remaining = flight.pieces.slice(drop.length);
   const last = [action.from, ...action.drops.slice(0, landed + 1).map(d => d.at)].filter(p => playable(p, s));
   if (remaining.length) {
-    const leg: Flight = { ...flight, from: to, to: action.drops[landed + 1].at, depart: time,
+    const nextTo = action.drops[landed + 1].at;
+    const leg: Flight = { ...flight, from: to, to: nextTo, depart: time,
       arrive: timeAdd(time, s.sides[actor].travelMs), pieces: remaining, landed: landed + 1 };
     if (canReserve(run, next, s, leg)) {
       cooldown(run, s, next, to, time);
       run.flights.push(leg);
-      return { state: { ...next, last }, actor };
+      const drops = action.drops.slice(0, landed + 1);
+      const ended = finish({ ...next, last }, s, actor);
+      return {
+        state: ended.result ? { ...ended, ply: state.ply + 1 } : { ...next, last },
+        actor,
+        spread: { id: serial, from: action.from, drops, to: nextTo, carry },
+      };
     }
     next = land(next, s, actor, to, remaining);
   }
   cooldown(run, s, next, to, time);
-  const executed: Spread = remaining.length ? { ...action, drops: action.drops.slice(0, landed).concat({ at: to, count: flight.pieces.length }) } : action;
-  return { state: finish({ ...next, ply: state.ply + 1, last }, s, actor), actor, action: executed,
-    ...(remaining.length ? { label: 'Spread stopped' } : {}) };
+  const drops = remaining.length ? action.drops.slice(0, landed).concat({ at: to, count: flight.pieces.length }) : action.drops;
+  const executed: Spread = remaining.length ? { ...action, drops } : action;
+  return {
+    state: finish({ ...next, ply: state.ply + 1, last }, s, actor),
+    actor,
+    action: executed,
+    spread: { id: serial, from: action.from, drops, carry },
+    ...(remaining.length ? { label: 'Spread stopped' } : {}),
+  };
 }
 
 /** Apply one timestamp's due work in player priority order, including arrivals. */

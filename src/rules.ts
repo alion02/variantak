@@ -60,6 +60,13 @@ export type FlightView = {
   arrive: number;
   pieces: Piece[];
 };
+export type SpreadView = {
+  id: number;
+  from: Pos;
+  drops: Drop[];
+  to?: Pos;
+  carry: number;
+};
 export type ApplyOptions = {
   ignoreTurn?: boolean;
   deferEnd?: boolean;

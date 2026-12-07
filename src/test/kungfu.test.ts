@@ -364,3 +364,119 @@ test('split kung-fu timings and torus apply per player and stack controller', ()
   assert.equal(stopped.state.board['1,1'].at(-1)?.color, 'W');
   assert.equal(run.squares['1,1'], 5080);
 });
+
+test('kung-fu spread emits incremental spread progress without revealing unlanded legs', () => {
+  const s = settings('x5/x5/x,11111,x3/x5/x5 1 2');
+  s.sides.W.snak = 'full';
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, {
+    type: 'spread',
+    from: { x: 1, y: 2 },
+    drops: [
+      { at: { x: 2, y: 2 }, count: 2 },
+      { at: { x: 2, y: 1 }, count: 1 },
+      { at: { x: 2, y: 0 }, count: 2 },
+    ],
+  }, 'W', 4000);
+
+  const [ev0] = runKungFu(run, state, s, 4000);
+  assert.equal(ev0.action, undefined);
+  assert.deepEqual(ev0.spread, { id: 1, from: { x: 1, y: 2 }, drops: [], to: { x: 2, y: 2 }, carry: 5 });
+  state = ev0.state;
+
+  const [ev1] = runKungFu(run, state, s, 4100);
+  assert.equal(ev1.action, undefined);
+  assert.deepEqual(ev1.spread, {
+    id: 1, from: { x: 1, y: 2 }, drops: [{ at: { x: 2, y: 2 }, count: 2 }], to: { x: 2, y: 1 }, carry: 5,
+  });
+  state = ev1.state;
+
+  const [ev2] = runKungFu(run, state, s, 4200);
+  assert.equal(ev2.action, undefined);
+  assert.deepEqual(ev2.spread, {
+    id: 1, from: { x: 1, y: 2 }, drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }],
+    to: { x: 2, y: 0 }, carry: 5,
+  });
+  state = ev2.state;
+
+  const [ev3] = runKungFu(run, state, s, 4300);
+  assert.deepEqual(ev3.action, {
+    type: 'spread', from: { x: 1, y: 2 },
+    drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }, { at: { x: 2, y: 0 }, count: 2 }],
+  });
+  assert.deepEqual(ev3.spread, {
+    id: 1, from: { x: 1, y: 2 },
+    drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }, { at: { x: 2, y: 0 }, count: 2 }],
+    carry: 5,
+  });
+});
+
+test('partially completed spreads immediately end the game on road, takeoff uncover, or board fill', () => {
+  // 1. Intermediate drop completes a road while a wall continues in flight.
+  const roadS = settings('x,1,x3/x,1,x3/x,1,x3/x,1,x3/11S,x4 1 2');
+  roadS.sides.W.road = roadS.sides.B.road = 'on';
+  roadS.sides.W.placeOnOwnStacks = true;
+  const run1 = createKungFu(1000);
+  let state1 = initialState(roadS);
+  submitKungFu(run1, state1, roadS, spread(0, 1, 2), 'W', 4000);
+  state1 = runKungFu(run1, state1, roadS, 4000)[0].state;
+  assert.equal(state1.result, undefined);
+  // Black queues a placement at the exact arrival timestamp (4100); White's road resolves first and stops it.
+  submitKungFu(run1, state1, roadS, flatAt(4, 'F', 4), 'B', 4100);
+  const events1 = runKungFu(run1, state1, roadS, 4100);
+  assert.equal(events1.length, 1);
+  assert.deepEqual(events1[0].state.result, { winner: 'W', reason: 'road' });
+  assert.equal(events1[0].state.ply, state1.ply + 1);
+  assert.deepEqual(events1[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+  assert.deepEqual(events1[0].spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+  });
+  assert.equal(events1[0].flights.length, 1);
+  const settled1 = settleFlights(events1[0].state, roadS, events1[0].flights);
+  assert.equal(Object.values(settled1.board).flat().length + settled1.reserves.W.stones, 21);
+
+  // 2. Lifting a wall off own flat (or own stone off opponent's flat) at takeoff uncovers a completed road immediately.
+  const uncoverS = settings('x5/x5/x5/x5/11S,1,1,1,1 1 2');
+  uncoverS.sides.W.road = 'on';
+  const run2 = createKungFu(1000);
+  const state2 = initialState(uncoverS);
+  submitKungFu(run2, state2, uncoverS, {
+    type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }],
+  }, 'W', 4000);
+  const [ev2] = runKungFu(run2, state2, uncoverS, 4000);
+  assert.deepEqual(ev2.state.result, { winner: 'W', reason: 'road' });
+  assert.deepEqual(ev2.spread, { id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 0, y: 1 }, carry: 1 });
+  assert.equal(ev2.flights.length, 1);
+
+  const oppUncoverS = settings('x5/x5/x5/x5/21,2,2,2,2 1 2');
+  oppUncoverS.sides.B.road = 'on';
+  const runOpp = createKungFu(1000);
+  const stateOpp = initialState(oppUncoverS);
+  submitKungFu(runOpp, stateOpp, oppUncoverS, {
+    type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }],
+  }, 'W', 4000);
+  const [evOpp] = runKungFu(runOpp, stateOpp, oppUncoverS, 4000);
+  assert.deepEqual(evOpp.state.result, { winner: 'B', reason: 'road' });
+
+  // 3. Intermediate drop fills the last empty square on a 3x3 board while capstone continues in flight.
+  const fillS = defaultSettings(3);
+  fillS.order = 'kung-fu';
+  fillS.opening = 'none';
+  fillS.sides.W.caps = 1;
+  fillS.tps = '1,2,1/2,1,2/111C,x,2 1 5';
+  for (const side of Object.values(fillS.sides)) {
+    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
+    side.road = 'off'; side.fill = true; side.flatOut = false;
+  }
+  const run3 = createKungFu(1000);
+  let state3 = initialState(fillS);
+  submitKungFu(run3, state3, fillS, spread(0, 1, 2), 'W', 4000);
+  state3 = runKungFu(run3, state3, fillS, 4000)[0].state;
+  assert.equal(state3.result, undefined);
+  const [ev3] = runKungFu(run3, state3, fillS, 4100);
+  assert.deepEqual(ev3.state.result, { winner: 'W', reason: 'fill' });
+  assert.deepEqual(ev3.spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+  });
+});

@@ -52,7 +52,7 @@ type Account = { name: string; prefs: Record<string, unknown>; presets: { name: 
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
 type View = { role: string; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
   running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
-  history: { action?: Action; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
+  history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
 test('private challenge, account confirmation, persistence, and archive position', async t => {
@@ -555,9 +555,15 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   await b(`${game}/action`, 'POST', { action: flat(4, 4) });
   const blackMid = await b<View>(game);
   // Black cannot see rank 1 while live, so White's silent takeoff/leg frames and flights stay hidden from Black.
-  assert.equal(blackMid.history.every(h => !h.flights?.length), true);
+  assert.equal(blackMid.history.every(h => !h.flights?.length && !h.spread), true);
   const whiteMid = await a<View>(game);
   assert.equal(whiteMid.history.some(h => h.flights?.length === 1), true);
+  assert.deepEqual(whiteMid.history[1].spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+  });
+  assert.deepEqual(whiteMid.history[2].spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 3,
+  });
 
   // Resign while [WF, WC] is still airborne (before +560ms).
   await b(`${game}/resign`, 'POST', {});
@@ -664,4 +670,83 @@ test('simultak and presets support split torus and split kung-fu timing', async 
   const resolved = await a<View>(game);
   assert.deepEqual(resolved.state.board['2,1'], [{ color: 'W', kind: 'F' }]);
   assert.equal(resolved.state.board['0,1'], undefined);
+});
+
+test('server ends a kung-fu game immediately when a partially completed spread forms a road', async t => {
+  const f = await fixture(t);
+  const a = f.browser();
+  const ks = settings({ order: 'kung-fu', size: 3, tps: 'x,1,x/x,1,x/11,x2 1 2' });
+  for (const side of Object.values(ks.sides)) {
+    side.road = 'on';
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 250;
+  }
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, local: true }, 201);
+  const game = `/api/games/${id}`;
+  // Queue 2a1>11 during countdown; leg 1 arrives at b1 at startAt + 250ms and completes the b-file road before leg 2 (+500ms).
+  await a(`${game}/action`, 'POST', {
+    actor: 'W',
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+  });
+  await delay(3320);
+  const finished = await a<View>(game);
+  assert.equal(finished.status, 'finished');
+  assert.deepEqual(finished.state.result, { winner: 'W', reason: 'road' });
+  const last = finished.history.at(-1)!;
+  assert.deepEqual(last.spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+  });
+  assert.equal(last.flights?.length, 1);
+  // Settled game.state put the remaining airborne stone down on c1 and cleared active flights.
+  assert.deepEqual(finished.state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+  assert.deepEqual(finished.state.board['2,0'], [{ color: 'W', kind: 'F' }]);
+  assert.deepEqual(finished.runtime?.flights, []);
+});
+
+test('fog kung-fu shows visible spread takeoff then hides unseen legs without duplicating sidebar rows', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  // Black on a2 and b2 (height 1) sees a1 and b1, but not c1 or d1.
+  const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
+  for (const side of Object.values(ks.sides)) {
+    side.fog = true;
+    side.road = 'off';
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 250;
+  }
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  const cursor = (v: View, from: number) => `${game}?historyKey=${v.historyKey}&historyFrom=${from}`;
+  const start = await b<View>(game);
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
+  });
+
+  await delay(3100); // Leg 1 airborne from a1 -> b1 (both visible to Black)
+  const blackLeg1 = await b<View>(cursor(start, start.history.length));
+  assert.deepEqual(blackLeg1.history.at(-1)?.spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+  });
+
+  await delay(260); // Leg 2 airborne from b1 -> c1 (c1 is in fog for Black)
+  const known2 = start.history.length + blackLeg1.history.length;
+  const blackLeg2 = await b<View>(cursor(start, known2));
+  assert.equal(blackLeg2.historyFrom, known2);
+  assert.equal(blackLeg2.history.at(-1)?.spread, undefined);
+
+  await delay(550); // Leg 3 finished on d1 in fog; Black keeps only the seen takeoff prefix on the final entry
+  const known3 = known2 + blackLeg2.history.length;
+  const blackAfter = await b<View>(cursor(start, known3));
+  assert.equal(blackAfter.historyFrom, known3);
+  assert.equal(blackAfter.history.at(-1)?.action, undefined);
+  assert.deepEqual(blackAfter.history.at(-1)?.spread, {
+    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+  });
+  // Incremental pages must match a full scan, including the remembered takeoff prefix.
+  const paged = start.history.concat(blackLeg1.history, blackLeg2.history, blackAfter.history);
+  assert.equal(paged.filter(h => h.spread?.id === 1).length, 2);
+  assert.deepEqual(paged, (await b<View>(game)).history);
 });
