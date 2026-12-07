@@ -11,3 +11,6 @@
 - make it so that a partially completed spread that triggers an end condition immediately ends the game
 - check if the client has access to extra information that it doesn't surface to the user in any way
 - make the rules modal in game fully be a table, with shared data crossing white/black columns
+- undo function
+- fix wall placement hover (it's offset)
+- fix the "6b1<1+1+1+1+1+1" so it doesn't spam the same symbol
