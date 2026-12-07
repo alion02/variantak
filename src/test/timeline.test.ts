@@ -17,7 +17,7 @@ test('sandbox forks on rewind and retains the entire main line', () => {
   timeline.append(entry, notation(entry.action, settings), true);
   assert.equal(timeline.cursor, 12);
   assert.equal(timeline.main.length, 15);
-  assert.deepEqual(timeline.branches, [{ id: 1, parentId: 0, forkIndex: 11, head: '6... a2' }]);
+  assert.deepEqual(timeline.branches, [{ id: 1, parentId: 0, forkIndex: 11, head: '6… a2' }]);
   const branch = timeline.selected;
   timeline.choose(0);
   assert.equal(timeline.cursor, 14);

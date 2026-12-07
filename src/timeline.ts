@@ -278,7 +278,7 @@ export class Timeline {
     branchEntries.push(entry);
     const moveNum = Math.floor(basePly / 2) + 1;
     const depth = this.depthOf(parentId);
-    const head = `${'> '.repeat(depth)}${entry.actor === 'B' ? `${moveNum}...` : `${moveNum}.`} ${name}`;
+    const head = `${'> '.repeat(depth)}${entry.actor === 'B' ? `${moveNum}…` : `${moveNum}.`} ${name}`;
     const id = ++this.serial;
     this.lines.push({ id, parentId, forkIndex, moveIndex, head, entries: branchEntries });
     this.selected = id;
