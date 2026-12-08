@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Board } from '../board.js';
+import { Board, type BoardOptions } from '../board.js';
 import { defaultSettings, initialState } from '../rules.js';
-import type { Action, Pos } from '../rules.js';
+import type { Action, Piece, Pos } from '../rules.js';
 
 class FakeClassList {
   constructor(private el: FakeElement) {}
@@ -121,13 +121,15 @@ class FakeElement {
   blur() {}
 }
 
-function withFakeDom(fn: (ctx: {
+type FakeDom = {
   root: FakeElement;
   docListeners: Map<string, ((event: unknown) => void)[]>;
   setPointTarget: (el: FakeElement | null) => void;
   framePending: () => boolean;
   stepFrame: () => void;
-}) => void) {
+};
+
+function withFakeDom(fn: (ctx: FakeDom) => void) {
   const docListeners = new Map<string, ((event: unknown) => void)[]>();
   let frame: (() => void) | undefined;
   let pointTarget: FakeElement | null = null;
@@ -352,6 +354,156 @@ test('a live draft keeps its hand through unrelated updates and clears highlight
     board.cancel();
     assert.equal(root.querySelectorAll('.tak-square').length, settings.size ** 2);
     board.destroy();
+  });
+});
+
+function liveSpreadTable(ctx: FakeDom, stacks: Record<string, Piece[]>, overrides: Partial<BoardOptions> = {}) {
+  const { root, docListeners, setPointTarget } = ctx;
+  const settings = defaultSettings(5);
+  settings.order = 'kung-fu'; settings.opening = 'none';
+  const state = { ...initialState(settings), board: stacks };
+  let options: BoardOptions = { state, settings, actor: 'W', interactive: true,
+    runtime: { startAt: 0, placements: {}, squares: {}, flights: [] }, ...overrides };
+  const actions: Action[] = [], canceled: Action[] = [];
+  const board = new Board(root as unknown as HTMLElement, action => actions.push(action), undefined, action => canceled.push(action));
+  board.update(options);
+  const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+  return {
+    board, actions, canceled, square, state, runtime: options.runtime!,
+    update: (changes: Partial<BoardOptions>) => board.update(options = { ...options, ...changes }),
+    click: (id: string) => square(id).dispatch('click', { detail: 0 }),
+    down: (id: string) => root.children[0].dispatch('pointerdown', { button: 0, pointerId: 1, target: square(id) }),
+    up: (id: string) => {
+      setPointTarget(square(id));
+      for (const fn of docListeners.get('pointerup') ?? []) fn({ button: 0, pointerId: 1 });
+    },
+    hand: () => {
+      const cell = root.querySelector('.is-current');
+      return cell && `${cell.dataset.key}:${cell.querySelector('.tak-count')?.textContent}`;
+    },
+  };
+}
+
+const whiteFlat = { color: 'W', kind: 'F' } as const;
+const blackFlat = { color: 'B', kind: 'F' } as const;
+const spreadFromA1 = { type: 'spread', from: { x: 0, y: 0 } } as const;
+
+test('a kung-fu draft keeps its drops as flats enter and leave the entered path', () => {
+  withFakeDom(ctx => {
+    const t = liveSpreadTable(ctx, { '0,0': [blackFlat, whiteFlat, whiteFlat], '2,0': [blackFlat] });
+    t.click('0,0');
+    t.click('1,0');
+    t.click('2,0');
+    assert.equal(t.hand(), '2,0:1');
+
+    // b1 receives a flat and c1 loses its original flat. Redraw both projected stacks,
+    // preserving the drops and the stone in hand. Takeoff need not change ply.
+    t.update({ state: { ...t.state, board: { '0,0': structuredClone(t.state.board['0,0']), '1,0': [blackFlat] } } });
+    assert.equal(t.hand(), '2,0:1');
+    assert.equal(t.square('1,0').attrs.get('aria-label'), 'b1, 2 stones, top: Black flat');
+    assert.equal(t.square('2,0').attrs.get('aria-label'), 'c1, White flat');
+    t.down('3,0');
+    t.update({ state: { ...t.state, board: { ...t.state.board, '1,0': [blackFlat] } } });
+    assert.equal(t.hand(), '2,0:1');
+    t.up('3,0');
+    assert.deepEqual(t.actions, [{ ...spreadFromA1, drops: [1, 2, 3].map(x => ({ at: { x, y: 0 }, count: 1 })) }]);
+    t.board.destroy();
+  });
+});
+
+test('unrelated duck moves and new blockers ahead do not cancel a kung-fu draft', () => {
+  withFakeDom(ctx => {
+    const t = liveSpreadTable(ctx, { '0,0': [whiteFlat, whiteFlat] });
+    t.click('0,0');
+    t.click('1,0');
+    t.update({ state: { ...t.state, duck: { x: 3, y: 3 } } });
+    assert.equal(t.hand(), '1,0:1');
+    t.update({ state: { ...t.state, duck: { x: 2, y: 0 } } });
+    assert.equal(t.hand(), '1,0:1');
+    assert.ok(!t.square('2,0').classList.contains('is-legal'));
+    // There is no onward step, but the hand can still be lowered on b1.
+    t.click('1,0');
+    assert.deepEqual(t.actions, [{ ...spreadFromA1, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }]);
+    t.board.destroy();
+  });
+});
+
+test('a kung-fu draft clears when the origin changes or the entered path becomes illegal', () => {
+  withFakeDom(ctx => {
+    const visible = ['0,0', '1,0', '2,0'];
+    const t = liveSpreadTable(ctx, { '0,0': [whiteFlat, whiteFlat] }, { visible });
+    const changesToCancel: Partial<BoardOptions>[] = [
+      { state: { ...t.state, board: { '0,0': [whiteFlat, whiteFlat, whiteFlat] } } },
+      { state: { ...t.state, board: {} } },
+      { state: { ...t.state, board: { ...t.state.board, '1,0': [{ color: 'B', kind: 'S' }] } } },
+      { state: { ...t.state, board: { ...t.state.board, '1,0': [{ color: 'B', kind: 'C' }] } } },
+      { state: { ...t.state, duck: { x: 1, y: 0 } } },
+      { visible: ['0,0', '2,0'] }, // A visibility-only update can hide an entered drop.
+      { visible: ['1,0', '2,0'] },
+      { interactive: false },
+      { actor: 'B' },
+      { state: { ...t.state, result: { winner: 'B', reason: 'road' } } },
+    ];
+    for (const changes of changesToCancel) {
+      t.update({ state: t.state, visible, interactive: true, actor: 'W' });
+      t.click('0,0');
+      t.click('1,0');
+      assert.equal(t.hand(), '1,0:1');
+      t.update(changes);
+      assert.equal(t.hand(), null, JSON.stringify(changes));
+    }
+    assert.deepEqual(t.actions, []);
+    assert.deepEqual(t.canceled, []);
+    t.board.destroy();
+  });
+});
+
+test('a live update between press and release does not reinterpret a drop as a cancel or placement', () => {
+  withFakeDom(ctx => {
+    const t = liveSpreadTable(ctx, { '0,0': [whiteFlat, whiteFlat] });
+    t.click('0,0');
+    t.click('1,0');
+    t.down('2,0');
+    t.update({ state: { ...t.state, duck: { x: 2, y: 0 } } });
+    t.up('2,0');
+    assert.equal(t.hand(), '1,0:1');
+
+    t.update({ state: t.state });
+    t.down('2,0');
+    t.update({ state: { ...t.state, board: {} } });
+    t.up('2,0');
+    assert.equal(t.hand(), null);
+    assert.deepEqual(t.actions, []);
+    t.board.destroy();
+  });
+});
+
+test('intentional cancels still work after a kung-fu update', () => {
+  withFakeDom(ctx => {
+    const queued = { ...spreadFromA1, drops: [{ at: { x: 1, y: 0 }, count: 2 }] };
+    const t = liveSpreadTable(ctx, { '0,0': [whiteFlat, whiteFlat] });
+    t.click('0,0');
+    t.click('1,0');
+    t.update({ state: { ...t.state, board: { ...t.state.board, '1,0': [blackFlat] } } });
+    assert.equal(t.hand(), '1,0:1');
+    for (const fn of ctx.docListeners.get('keydown') ?? []) fn({ key: 'Escape', preventDefault() {} });
+    assert.equal(t.hand(), null);
+
+    t.click('0,0');
+    t.click('1,0');
+    t.down('1,1'); // Off-axis click is still a real cancel.
+    t.up('1,1');
+    assert.equal(t.hand(), null);
+
+    t.click('0,0');
+    t.update({ runtime: { ...t.runtime, pending: [{ actor: 'W', action: queued }] } });
+    assert.equal(t.hand(), '0,0:2');
+    t.click('0,0');
+    t.click('0,0');
+    assert.equal(t.hand(), null);
+    assert.deepEqual(t.actions, []);
+    assert.deepEqual(t.canceled, [queued]);
+    t.board.destroy();
   });
 });
 

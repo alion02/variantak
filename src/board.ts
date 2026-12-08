@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, key, legalSpreadSteps, opposite, settleFlights, swapPending,
+  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, isLegalSpreadPrefix, key, legalSpreadSteps, opposite, settleFlights, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -171,10 +171,8 @@ export class Board {
     const hadSelection = this.hasSelection;
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
       signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
-    // Real time play keeps going while the board changes: keep the selected piece, and keep
-    // a spread in hand unless the squares it uses changed under it.
+    // A real-time refresh may change a drop's target stack without invalidating the spread.
     if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearSelection();
-    else if (stateChanged && this.draft && !this.draftSurvives(prev!.state, options.state)) this.draft = undefined;
     this.options = options;
     this.replaySettled = undefined;
     this.previousStateKey = stateKey;
@@ -183,7 +181,7 @@ export class Board {
     if (layoutChanged || stateChanged) {
       this.holes = new Set(options.settings.holes);
       this.allowedVisibility = options.visible ? new Set(options.visible) : undefined;
-      if (this.draft && this.isFog(this.draft.from)) this.draft = undefined;
+      if (this.draft && !this.draftSurvives(prev!.state)) this.draft = undefined;
       if (this.kind && !this.canPlaceKind(this.kind)) this.kind = undefined;
       if (stateChanged && this.pendingDuck) this.refreshDuck();
       if (layoutChanged) this.fit();
@@ -245,10 +243,12 @@ export class Board {
     this.lastStatus = text;
   }
 
-  private draftSurvives(prev: State, next: State) {
+  private draftSurvives(previous: State): boolean {
     const draft = this.draft!;
-    return sameOptional(prev.duck, next.duck) && [draft.from, ...draft.drops.map(drop => drop.at)].every(p =>
-      signature(prev.board[key(p)]) === signature(next.board[key(p)]));
+    const id = key(draft.from);
+    // Don't substitute a different source stack, even if it could make the same move.
+    if (this.isFog(draft.from) || signature(previous.board[id]) !== signature(this.boardStack(draft.from))) return false;
+    return isLegalSpreadPrefix(this.settledState, this.settings, draft.from, this.lifted(draft), draft.drops, this.actor, this.allowedVisibility);
   }
 
   private inside(p: Pos): boolean {
@@ -320,6 +320,7 @@ export class Board {
   }
 
   private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
+  private lifted(draft: Draft): number { return draft.held.length + draft.drops.reduce((n, drop) => n + drop.count, 0); }
 
   /**
    * The square a pointer aims at while a stack is in hand: the square itself, the square a drop
@@ -372,7 +373,7 @@ export class Board {
 
   /** Board after just the draft's explicit drops (lifted pieces stay out of it). */
   private projection(draft: Draft): Record<string, Piece[]> {
-    const lifted = draft.held.length + draft.drops.reduce((n, drop) => n + drop.count, 0);
+    const lifted = this.lifted(draft);
     const source = this.boardStack(draft.from);
     const pickup = source.slice(-lifted);
     const board = { ...this.options!.state.board, [key(draft.from)]: source.slice(0, -lifted) };
@@ -397,8 +398,7 @@ export class Board {
   }
 
   private spreadSteps(draft: Draft) {
-    const lift = draft.held.length + draft.drops.reduce((n, step) => n + step.count, 0);
-    return legalSpreadSteps(this.settledState, this.settings, draft.from, lift, draft.drops, this.actor, this.allowedVisibility);
+    return legalSpreadSteps(this.settledState, this.settings, draft.from, this.lifted(draft), draft.drops, this.actor, this.allowedVisibility);
   }
 
   private candidates(draft: Draft, board = this.projection(draft)) {
@@ -458,7 +458,7 @@ export class Board {
     const step = top(draft.drops);
     if (step) {
       if (step.count <= 1) return false;
-      const lifted = draft.held.length + draft.drops.reduce((n, drop) => n + drop.count, 0);
+      const lifted = this.lifted(draft);
       const source = this.boardStack(draft.from).slice(-lifted);
       const lastDrop = source[lifted - draft.held.length - 1];
       draft.held.unshift(lastDrop);
@@ -484,10 +484,7 @@ export class Board {
     } else {
       const board = this.projection(draft);
       const step = this.candidates(draft, board).find(candidate => same(candidate.at, at));
-      if (!step) {
-        if (how === undefined) this.cancel();
-        return;
-      }
+      if (!step) return;
       const crush = !this.isVoid(at) && !this.isFog(at) && top(board[key(at)] ?? [])?.kind === 'S';
       if (crush && draft.held.length > 1) {
         if (how !== undefined) {
@@ -622,7 +619,12 @@ export class Board {
       return;
     }
     // Pointing along the row or column of a step aims that step instead of the square itself.
-    if (this.draft) { this.advance(this.aim(this.draft, at) ?? at, alt); return; }
+    if (this.draft) {
+      const aim = this.aim(this.draft, at);
+      if (aim) this.advance(aim, alt);
+      else this.cancel();
+      return;
+    }
     const kind = this.placementAt(at, alt);
     const queued = this.samePlacement(at, kind);
     if (queued) { this.withdraw(queued); return; }
@@ -668,13 +670,16 @@ export class Board {
     return `reserve:${node.closest<HTMLElement>('.tak-reserve')?.dataset.color}:${node.dataset.kind}`;
   }
 
-  private press?: { target: string; button: number; pointer: number };
+  private press?: { target: string; button: number; pointer: number; spread?: { draft: Draft; aim?: Pos } };
   private pressTime = -Infinity;
 
   private pointerDown = (event: PointerEvent) => {
     this.pressTime = performance.now();
     const target = event.button === 0 || event.button === 2 ? this.targetOf(event.target) : undefined;
-    this.press = target ? { target, button: event.button, pointer: event.pointerId } : undefined;
+    if (!target) { this.press = undefined; return; }
+    const draft = this.options?.settings.order === 'kung-fu' && target.startsWith('square:') ? this.draft : undefined;
+    const spread = draft && { draft, aim: this.aim(draft, position(target.slice(7))) };
+    this.press = { target, button: event.button, pointer: event.pointerId, spread };
   };
 
   /** Pointer presses do not move keyboard focus onto board buttons; blur any prior focus instead. */
@@ -703,6 +708,15 @@ export class Board {
     if (!press || press.pointer !== event.pointerId || press.button !== event.button) return;
     this.pressTime = performance.now();
     if (this.targetOf(document.elementFromPoint(event.clientX, event.clientY)) !== press.target) return;
+    const { spread } = press;
+    if (spread) {
+      // Don't turn an invalidated drop into a cancel, a redirected drop, or a placement.
+      if (spread.draft !== this.draft || !this.canPlay()) return;
+      if (spread.aim && !sameOptional(spread.aim, this.aim(spread.draft, position(press.target.slice(7))))) return;
+      if (!spread.aim) this.cancel();
+      else this.advance(spread.aim, press.button === 2);
+      return;
+    }
     this.trigger(press.target, press.button === 2);
   };
 

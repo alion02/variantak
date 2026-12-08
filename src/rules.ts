@@ -574,6 +574,29 @@ function canComplete(ctx: SpreadContext, cursor: Cursor): boolean {
   return false;
 }
 
+function spreadCursor(ctx: SpreadContext, from: Pos, carry: number, drops: Drop[], actor: Color): Cursor {
+  let cursor = startSpread(ctx, actor, at(from, ctx.settings, actor), carry);
+  for (const drop of drops) {
+    const next = step(ctx, cursor, at(drop.at, ctx.settings, actor), drop.count);
+    if (!next) throw new Error('Illegal spread drop');
+    cursor = next;
+  }
+  return cursor;
+}
+
+/** Validate the pickup and entered drops without requiring a next step. */
+export function isLegalSpreadPrefix(
+  state: State, settings: Settings, from: Pos, carry: number, drops: Drop[], actor: Color, visible?: Set<string>,
+): boolean {
+  if (state.result) return false;
+  try {
+    spreadCursor({ state, settings, side: settings.sides[actor], visible }, from, carry, drops, actor);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Drop candidates for an exact pickup and prefix. The duck choice is a separate stage. */
 export function legalSpreadSteps(
   state: State, settings: Settings, from: Pos, carry: number, drops: Drop[] = [], actor: Color = state.turn,
@@ -582,12 +605,7 @@ export function legalSpreadSteps(
   if (state.result) return [];
   const ctx = { state, settings, side: settings.sides[actor], visible };
   try {
-    let cursor = startSpread(ctx, actor, at(from, settings, actor), carry);
-    for (const drop of drops) {
-      const next = step(ctx, cursor, at(drop.at, settings, actor), drop.count);
-      if (!next) return [];
-      cursor = next;
-    }
+    const cursor = spreadCursor(ctx, from, carry, drops, actor);
     return [...continuations(ctx, cursor)].filter(({ next }) => canComplete(ctx, next)).map(({ drop }) => drop);
   } catch {
     return [];
@@ -639,12 +657,7 @@ export function applyAction(
     }
     const carry = action.drops.reduce((sum, drop) => sum + drop.count, 0);
     const ctx = { state, settings, side: settings.sides[actor], visible: options.visible };
-    let cursor = startSpread(ctx, actor, at(action.from, settings, actor), carry);
-    for (const drop of action.drops) {
-      const moved = step(ctx, cursor, at(drop.at, settings, actor), drop.count);
-      if (!moved) throw new Error('Illegal spread drop');
-      cursor = moved;
-    }
+    const cursor = spreadCursor(ctx, action.from, carry, action.drops, actor);
     next.board = cursor.board;
     if (cursor.lost.length) {
       next.reserves = copyReserves(state.reserves);

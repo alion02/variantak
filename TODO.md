@@ -12,7 +12,6 @@
 - duck should only be moved once at the end of two turns (in turn order doubled or thue morse)
 - figure out what to do with simultak duck
 - kung fu review should show cooldowns
-- kung fu bug: while you're inputting a spread some board updates cause the partially input spread to be canceled erroneously (verified example: when a piece enters or exit the existing path of the spread)
 - remove (spread stopped)
 - concerned about performance of sidebar with extremely long-running games - i believe it is re-rendered in its entirety on update? verify and fix if so (but no virtual scrolling)
 - fix turn counter on doubled/thue and maybe others
