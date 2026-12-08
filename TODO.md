@@ -14,3 +14,4 @@
 - remove (spread stopped)
 - concerned about performance of sidebar with extremely long-running games - i believe it is re-rendered in its entirety on update? verify and fix if so (but no virtual scrolling)
 - fix turn counter on doubled/thue and maybe others
+- void tiles should be rendered in front of reserves
