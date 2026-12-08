@@ -335,8 +335,13 @@ export class Board {
     if (pointed.x !== current.x && pointed.y !== current.y) return undefined;
     const moves = this.candidates(draft);
     if (moves.some(move => same(move.at, pointed))) return pointed;
-    const dx = Math.sign(pointed.x - current.x), dy = Math.sign(pointed.y - current.y);
-    return moves.find(move => move.vector.x ? dy === 0 && move.vector.x === dx : dx === 0 && move.vector.y === dy)?.at;
+    // The origin cancels the spread in every mode, unless stepping back onto it is the move itself.
+    if (same(pointed, draft.from)) return undefined;
+    const toward = { x: Math.sign(pointed.x - current.x), y: Math.sign(pointed.y - current.y) };
+    const step = (vector: Pos) => moves.find(move => same(move.vector, vector))?.at;
+    // A torus row runs both ways: the pointer's side wins, and the way round the seam is taken
+    // when it is the only one open, as for a straight spread that is about to wrap.
+    return step(toward) ?? (this.side.torus ? step({ x: -toward.x, y: -toward.y }) : undefined);
   }
 
   private neighbor(p: Pos, vector: Pos, torus = this.side.torus): Pos {
@@ -464,11 +469,9 @@ export class Board {
     return true;
   }
 
-  private advance(pointed: Pos, alt: boolean, how?: DropCount) {
+  private advance(at: Pos, alt: boolean, how?: DropCount) {
     const previous = this.draft!;
     const draft: Draft = { ...previous, held: previous.held.slice(), drops: previous.drops.map(drop => ({ ...drop })) };
-    // Pointing along the row or column of a step aims that step instead of the square itself.
-    const at = this.aim(draft, pointed) ?? pointed;
     const current = this.current(draft);
     if (same(at, current)) {
       if (alt && this.undoDrop(draft)) {
@@ -497,7 +500,8 @@ export class Board {
         this.status('Capstones cannot enter the void.');
         return;
       }
-      draft.direction ??= step.vector;
+      // The heading of the last step: the line a plain spread is held to, and the axis of a stutterstep.
+      draft.direction = step.vector;
       draft.drops.push({ at, count });
       draft.held = draft.held.slice(count);
       if (draft.held.length && !this.candidates(draft).length && !this.dropHere(draft, draft.held.length)) {
@@ -615,7 +619,8 @@ export class Board {
       else this.status('Choose an empty square for the duck.');
       return;
     }
-    if (this.draft) { this.advance(at, alt); return; }
+    // Pointing along the row or column of a step aims that step instead of the square itself.
+    if (this.draft) { this.advance(this.aim(this.draft, at) ?? at, alt); return; }
     const kind = this.placementAt(at, alt);
     const queued = this.samePlacement(at, kind);
     if (queued) { this.withdraw(queued); return; }
@@ -754,10 +759,12 @@ export class Board {
       return;
     }
     const draft = this.draft;
-    const current = this.current(draft);
+    // The pointer chooses the square in every mode: its own square takes more stones, a square
+    // along a step's row or column takes that step. Off the board (or left behind on a void
+    // square that is no longer there), the spread keeps its heading.
     const hovered = this.hover ?? (onSquare ? this.focus : undefined);
-    const next = draft.direction && this.neighbor(current, draft.direction);
-    const at = draft.drops.length && this.side.snak === 'off' ? next : hovered ?? next;
+    const pointed = hovered && this.cells.has(key(hovered)) ? hovered : undefined;
+    const at = pointed ? this.aim(draft, pointed) ?? pointed : draft.direction && this.neighbor(this.current(draft), draft.direction);
     if (!at) return;
     event.preventDefault();
     this.advance(at, false, how);

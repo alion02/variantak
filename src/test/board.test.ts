@@ -474,6 +474,115 @@ test('a spread standing in the void aims back along its row', () => {
   });
 });
 
+/** A turn-based table with White to move and one lifted-stack scenario, driven like a pointer and keyboard. */
+function spreadTable(
+  ctx: { root: FakeElement; docListeners: Map<string, ((event: unknown) => void)[]> },
+  stacks: Record<string, number>, tweak: (side: ReturnType<typeof defaultSettings>['sides']['W']) => void = () => {},
+) {
+  const { root, docListeners } = ctx;
+  const settings = defaultSettings(5);
+  settings.opening = 'none';
+  tweak(settings.sides.W);
+  const state = initialState(settings);
+  state.board = Object.fromEntries(Object.entries(stacks).map(([id, n]) => [id, Array.from({ length: n }, () => ({ color: 'W', kind: 'F' } as const))]));
+  const actions: Action[] = [];
+  const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+  board.update({ state, settings, actor: 'W', interactive: true });
+  const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+  return {
+    board, actions, square,
+    click: (id: string) => square(id).dispatch('click', { detail: 0 }),
+    press: (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); },
+    /** Rest the pointer on a square, or take it off the board. */
+    point: (id?: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null }); },
+    /** The square the hand is over and how many stones it still holds. */
+    hand: () => {
+      const cell = root.querySelector('.is-current');
+      return cell ? `${cell.dataset.key}:${cell.querySelector('.tak-count')?.textContent}` : undefined;
+    },
+    lifted: () => !!root.querySelector('.is-selected'),
+  };
+}
+
+test('number keys follow the pointer the same way in every snak mode', () => {
+  for (const snak of ['off', 'full', 'snake', 'unique', 'stutterstep'] as const) {
+    withFakeDom(ctx => {
+      const t = spreadTable(ctx, { '0,0': 4 }, side => { side.snak = snak; });
+      t.click('0,0');
+
+      // Far along the row: the step beside the stack.
+      t.point('4,0');
+      t.press('1');
+      assert.equal(t.hand(), '1,0:3', snak);
+      // On the hand's own square: one more stone there, not a step onward.
+      t.point('1,0');
+      t.press('1');
+      assert.equal(t.hand(), '1,0:2', snak);
+      // Off every row and column of a step: nothing.
+      t.point('2,2');
+      t.press('1');
+      assert.equal(t.hand(), '1,0:2', snak);
+      // Off the board: the spread keeps its heading.
+      t.point();
+      t.press('1');
+      assert.equal(t.hand(), '2,0:1', snak);
+      // The origin is not a step from here, so it aims nothing, and a click on it cancels.
+      t.point('0,0');
+      t.press('1');
+      assert.equal(t.hand(), '2,0:1', snak);
+      t.click('0,0');
+      assert.ok(!t.lifted(), snak);
+      assert.deepEqual(t.actions, [], snak);
+      t.board.destroy();
+    });
+  }
+});
+
+test('the origin is a snak move only as a step, and a turned spread keeps its last heading', () => {
+  withFakeDom(ctx => {
+    const t = spreadTable(ctx, { '0,0': 4 }, side => { side.snak = 'full'; });
+    // Stepping straight back onto the origin is the move itself.
+    t.click('0,0');
+    t.click('1,0');
+    t.click('0,0');
+    assert.equal(t.hand(), '0,0:2');
+    t.board.cancel();
+
+    // After a turn, no pointer means onward the way the last step went, not the first.
+    t.click('0,0');
+    t.click('1,0');
+    t.click('1,1');
+    t.press('1');
+    assert.equal(t.hand(), '1,2:1');
+    t.board.destroy();
+  });
+});
+
+test('a torus row aims the pointer side first and carries a straight spread across the seam', () => {
+  withFakeDom(ctx => {
+    const t = spreadTable(ctx, { '3,0': 3 }, side => { side.torus = true; });
+    t.click('3,0');
+    t.click('4,0');
+    assert.equal(t.hand(), '4,0:2');
+    // The only step wraps to a1; any other square of the row lies that way round.
+    t.click('2,0');
+    assert.equal(t.hand(), '0,0:1');
+    // The origin still cancels, as it does off a torus.
+    t.click('3,0');
+    assert.ok(!t.lifted());
+    assert.deepEqual(t.actions, []);
+    t.board.destroy();
+  });
+  withFakeDom(ctx => {
+    const t = spreadTable(ctx, { '4,0': 2 }, side => { side.torus = true; side.snak = 'full'; });
+    // Both ways are open: pointing left of the stack steps left, not across the seam.
+    t.click('4,0');
+    t.click('1,0');
+    assert.equal(t.hand(), '3,0:1');
+    t.board.destroy();
+  });
+});
+
 test('cooldowns expire or clear on snapshots; torus flights land, freeze and stop requesting frames', () => {
   withFakeDom(({ root, stepFrame, framePending }) => {
     const settings = defaultSettings(5);
