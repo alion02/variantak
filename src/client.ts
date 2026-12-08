@@ -118,7 +118,7 @@ function renderLobby(force = false) {
   const nextKey = page + JSON.stringify([!!bootstrap,active,open]);
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
-  const waiting = bootstrap ? '' : 'Loading...';
+  const waiting = bootstrap ? '' : 'Loading…';
   const openRows = open.map(g=>`<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g,'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g,'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g=>`<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g,g.mine ? 'Open' : 'Watch',!!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
@@ -148,7 +148,7 @@ function mountHistory() {
   const version = routeVersion;
   let selection = 0;
   let debounce: ReturnType<typeof setTimeout> | undefined;
-  main.innerHTML = `<div class="page-wrap"><div class="row"><input id="history-filter" type="text" maxlength="64" placeholder="Filter player..." aria-label="Filter by player" value="${esc(historyQuery)}"><label class="check"><input type="checkbox" id="history-mine"${historyMine ? ' checked' : ''}>My games only</label></div><section class="panel"><h2 class="panel-head" id="history-head"></h2><div id="history-list"></div></section></div>`;
+  main.innerHTML = `<div class="page-wrap"><div class="row"><input id="history-filter" type="text" maxlength="64" placeholder="Filter player…" aria-label="Filter by player" value="${esc(historyQuery)}"><label class="check"><input type="checkbox" id="history-mine"${historyMine ? ' checked' : ''}>My games only</label></div><section class="panel"><h2 class="panel-head" id="history-head"></h2><div id="history-list"></div></section></div>`;
   const head = $('#history-head'), list = $('#history-list');
   $<HTMLInputElement>('#history-filter').oninput = event => {
     historyQuery = (event.currentTarget as HTMLInputElement).value;
@@ -173,7 +173,7 @@ function mountHistory() {
     const params = new URLSearchParams({limit:String(historyPageSize), offset:String(offset)});
     if (historyMine) params.set('mine', '1');
     if (historyQuery.trim()) params.set('q', historyQuery.trim());
-    head.textContent = 'Finished games'; list.innerHTML = empty('Loading...');
+    head.textContent = 'Finished games'; list.innerHTML = empty('Loading…');
     let lastKey = '';
     const read = coalesceRefresh(async () => {
       await accountReady;
@@ -189,7 +189,7 @@ function mountHistory() {
         const key = JSON.stringify(next);
         if (key !== lastKey) { showResult(next, offset); lastKey = key; }
       } catch {
-        if (current() && !lastKey) list.innerHTML = empty('Could not load history. Retrying...');
+        if (current() && !lastKey) list.innerHTML = empty('Could not load history. Retrying…');
       }
     });
     const start = () => { if (current()) { refreshHistory = read; void read(); } };
@@ -691,7 +691,7 @@ function showRules(s: Settings) {
   showDialog('Game rules',`<div class="dialog-body"><p class="muted">${esc(mainRules)}</p><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label,i)=>`<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
 }
 function help() {
-  showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>...</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
+  showDialog('How to play',`<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {
@@ -788,13 +788,13 @@ function route() {
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
   const loading = (text: string) => { main.innerHTML = `<div class="page-wrap muted" role="status">${text}</div>`; };
   if (match) {
-    page = 'game'; gameId = match[1]; loading('Opening table...');
+    page = 'game'; gameId = match[1]; loading('Opening table…');
     const refreshRoom = fetchGame = roomRefresher(gameId, routeVersion);
     void accountReady.then(() => refreshRoom(true));
   }
   else if (path === '/sandbox') { page='sandbox'; timeline=sandbox; shell(); }
-  else if (path === '/new') { page='new'; loading('Loading...'); void accountReady.then(() => { if (page === 'new') renderCreate(); }); }
-  else if (path === '/settings') { page='settings'; loading('Loading...'); void accountReady.then(() => { if (page === 'settings') renderSettings(); }); }
+  else if (path === '/new') { page='new'; loading('Loading…'); void accountReady.then(() => { if (page === 'new') renderCreate(); }); }
+  else if (path === '/settings') { page='settings'; loading('Loading…'); void accountReady.then(() => { if (page === 'settings') renderSettings(); }); }
   else if (path === '/history' || path === '/archive') { page='history'; mountHistory(); }
   else { page='lobby'; renderLobby(true); }
   if (page !== 'new') seed = undefined;

@@ -95,7 +95,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       <div class="panel"><div class="panel-head">Presets</div><div class="panel-body row">
         <select name="preset" aria-label="Preset">${options([['', '-- Select preset --'], ...presets.map((p, i): [number, string] => [i, p.name])], selectedPreset)}</select>
         <button type="button" class="danger" id="delete-preset"${selectedPreset === '' ? ' disabled' : ''}>Del</button>
-        <input name="presetName" maxlength="40" placeholder="Preset name..." aria-label="Preset name" value="${esc(selectedPreset === '' ? '' : presets[Number(selectedPreset)]?.name)}">
+        <input name="presetName" maxlength="40" placeholder="Preset name…" aria-label="Preset name" value="${esc(selectedPreset === '' ? '' : presets[Number(selectedPreset)]?.name)}">
         <button type="button" id="save-preset">Save preset</button>
       </div></div>
       <div class="grid-2">
