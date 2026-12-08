@@ -97,6 +97,8 @@ export class Board {
   private kind?: Kind; // An implicit flat on an empty square is not a reserve selection.
   private hover?: Pos;
   private focus?: Pos;
+  /** The square marked as aiming a drop, so the mark can be taken off when the pointer moves on. */
+  private aimCell?: HTMLButtonElement;
   private cells = new Map<string, HTMLButtonElement>();
   /** Appearance of in-board squares in the last render, excluding legality and timers. */
   private squareLooks = new Map<string, string>();
@@ -317,6 +319,26 @@ export class Board {
 
   private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
 
+  /**
+   * The square a pointer aims at while a stack is in hand: the square itself, the square a drop
+   * lands on, or anything further along the row or column of a legal step. A square off those
+   * lines aims nothing, so clicking away from every legal step still cancels the spread. Void
+   * squares are only ever aimed at as the step beside the current one: the line stops at a hole
+   * or the board edge that has no legal step, it never reaches across them.
+   */
+  private aim(draft: Draft, pointed?: Pos): Pos | undefined {
+    // Squares are redrawn under a resting pointer, so a hover may have outlived its square.
+    if (!pointed || !this.cells.has(key(pointed))) return undefined;
+    const current = this.current(draft);
+    if (same(pointed, current)) return current;
+    // Only a shared row or column can point at the square beside the current one.
+    if (pointed.x !== current.x && pointed.y !== current.y) return undefined;
+    const moves = this.candidates(draft);
+    if (moves.some(move => same(move.at, pointed))) return pointed;
+    const dx = Math.sign(pointed.x - current.x), dy = Math.sign(pointed.y - current.y);
+    return moves.find(move => move.vector.x ? dy === 0 && move.vector.x === dx : dx === 0 && move.vector.y === dy)?.at;
+  }
+
   private neighbor(p: Pos, vector: Pos, torus = this.side.torus): Pos {
     const next = plus(p, vector);
     if (!torus) return next;
@@ -442,9 +464,11 @@ export class Board {
     return true;
   }
 
-  private advance(at: Pos, alt: boolean, how?: DropCount) {
+  private advance(pointed: Pos, alt: boolean, how?: DropCount) {
     const previous = this.draft!;
     const draft: Draft = { ...previous, held: previous.held.slice(), drops: previous.drops.map(drop => ({ ...drop })) };
+    // Pointing along the row or column of a step aims that step instead of the square itself.
+    const at = this.aim(draft, pointed) ?? pointed;
     const current = this.current(draft);
     if (same(at, current)) {
       if (alt && this.undoDrop(draft)) {
@@ -1006,16 +1030,30 @@ export class Board {
     const layer = this.hoverLayer;
     if (!layer || !this.options) return;
     layer.replaceChildren();
+    this.aimCell?.classList.remove('is-aim');
+    this.aimCell = undefined;
     // Keyboard focus stands in for the pointer; a square merely focused by a click does not.
     const keyboard = this.view.contains(document.activeElement) && document.activeElement!.matches(':focus-visible');
     const hovered = this.hover ?? (keyboard ? this.focus : undefined);
     const cell = hovered && this.cells.get(key(hovered));
-    if (!cell || !hovered || !this.canPlay() || !cell.classList.contains('is-legal')) return;
+    if (!cell || !hovered || !this.canPlay()) return;
     if (this.pendingDuck) {
+      if (!cell.classList.contains('is-legal')) return;
       this.put(layer, this.piece('duck', { ghost: true }), this.point(hovered), 0, 1);
       return;
     }
-    if (this.draft) return;
+    if (this.draft) {
+      // Any square along the row or column of a legal drop aims that drop, so the ghost sits
+      // on the square the click or key press would actually reach, not on the hovered one.
+      const target = this.aim(this.draft, hovered);
+      const next = this.draft.held[0]; // the stone a left click lets go of first
+      if (!target || !next || same(target, this.current(this.draft))) return;
+      cell.classList.add('is-aim');
+      this.aimCell = cell;
+      this.put(layer, this.piece(next, { ghost: true }), this.point(target), this.placementRise(target), 1);
+      return;
+    }
+    if (!cell.classList.contains('is-legal')) return;
     const kind = this.placementAt(hovered, false);
     if (kind && !this.samePlacement(hovered, kind)) {
       this.put(layer, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), this.placementRise(hovered), 1);

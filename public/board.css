@@ -72,6 +72,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 .tak-board[data-interactive=true] .tak-square.is-legal { cursor: pointer; }
+/* While carrying, any square along the row or column of a legal drop aims that drop. */
+.tak-board[data-interactive=true] .tak-square.is-aim { cursor: pointer; }
 .tak-board.checker.blank .tak-square.is-dark { background: var(--q-color-board2); }
 .tak-board:not(.blank) .tak-square { background: var(--q-color-board2); }
 .tak-board:not(.blank) .tak-square::before { content: ""; position: absolute; inset: 0; background: var(--q-color-board1); }

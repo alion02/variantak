@@ -10,6 +10,7 @@ class FakeClassList {
   private set() { return new Set(this.el.className.split(/\s+/).filter(Boolean)); }
   private write(values: Set<string>) { this.el.className = [...values].join(' '); }
   add(...names: string[]) { const s = this.set(); for (const n of names) s.add(n); this.write(s); }
+  remove(...names: string[]) { const s = this.set(); for (const n of names) s.delete(n); this.write(s); }
   toggle(name: string, force?: boolean) {
     const s = this.set();
     const on = force ?? !s.has(name);
@@ -350,6 +351,125 @@ test('a live draft keeps its hand through unrelated updates and clears highlight
     assert.ok(root.querySelector('.is-void'));
     board.cancel();
     assert.equal(root.querySelectorAll('.tak-square').length, settings.size ** 2);
+    board.destroy();
+  });
+});
+
+test('a click or key press along the row or column aims the drop beside the lifted stack', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    const state = initialState(settings);
+    const flat = { color: 'W', kind: 'F' } as const;
+    state.board = { '0,0': [flat, flat] };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const click = (id: string) => square(id).dispatch('click', { detail: 0 });
+    const press = (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); };
+    const moveTo = (target: FakeElement) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target }); };
+    const hover = () => root.querySelector('.tak-hover')!;
+    board.update(options);
+
+    // Off the row and off the column of every step, a click still cancels the spread.
+    click('0,0');
+    assert.ok(square('0,0').classList.contains('is-selected'));
+    click('1,1');
+    assert.equal(root.querySelector('.is-selected'), null);
+    assert.deepEqual(actions, []);
+
+    // Pointing down the row aims the square beside the lifted stack: the ghost and the
+    // pointer mark sit on it, and the number key drops there without touching it.
+    click('0,0');
+    moveTo(square('4,0'));
+    assert.ok(square('4,0').classList.contains('is-aim'));
+    assert.deepEqual(renderedPieces(hover()), [{ left: '20%', top: '80%', kind: 'F', ghost: true }]);
+    press('2');
+    assert.deepEqual(actions, [{ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }]);
+    assert.ok(!square('4,0').classList.contains('is-aim'));
+    assert.deepEqual(renderedPieces(hover()), [{ left: '80%', top: '80%', kind: 'F', ghost: true }]);
+
+    // A click far along the row does the same, at every step of the spread.
+    click('0,0');
+    click('3,0');
+    assert.ok(square('1,0').classList.contains('is-current'));
+    assert.equal(square('1,0').querySelector('.tak-count')?.textContent, '1');
+    click('4,0');
+    assert.deepEqual(actions, [
+      { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] },
+      { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+    ]);
+    board.destroy();
+  });
+});
+
+test('aiming along a row stops at the void instead of reaching across it', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.holes = ['1,0'];
+    const state = initialState(settings);
+    const flat = { color: 'W', kind: 'F' } as const;
+    state.board = { '0,0': [flat, flat] };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const click = (id: string) => square(id).dispatch('click', { detail: 0 });
+    board.update(options);
+
+    // The hole beside the stack leaves no step east: clicking it, or anything past it, cancels.
+    click('0,0');
+    click('1,0');
+    assert.equal(root.querySelector('.is-selected'), null);
+    click('0,0');
+    click('3,0');
+    assert.equal(root.querySelector('.is-selected'), null);
+    assert.deepEqual(actions, []);
+
+    // A hole further along still has a step before it, and that step is what the row aims.
+    board.update({ ...options, settings: { ...settings, holes: ['3,0'] } });
+    click('0,0');
+    click('3,0');
+    assert.ok(square('1,0').classList.contains('is-current'));
+    assert.equal(square('1,0').querySelector('.tak-count')?.textContent, '1');
+    board.destroy();
+  });
+});
+
+test('a spread standing in the void aims back along its row', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.sides.W.void = 'return';
+    settings.sides.W.snak = 'full';
+    const state = initialState(settings);
+    const flat = { color: 'W', kind: 'F' } as const;
+    state.board = { '4,0': [flat, flat, flat] };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const click = (id: string) => square(id).dispatch('click', { detail: 0 });
+    board.update(options);
+
+    // The ring appears beside the lifted stack, and the drop into it lands on the ring square.
+    click('4,0');
+    assert.ok(root.querySelector('.is-void'));
+    click('5,0');
+    assert.ok(square('5,0').classList.contains('is-current'));
+    assert.equal(square('5,0').querySelector('.tak-count')?.textContent, '2');
+
+    // Standing outside the board, the row aims back onto the square beside it.
+    click('2,0');
+    assert.ok(square('4,0').classList.contains('is-current'));
+    assert.equal(square('4,0').querySelector('.tak-count')?.textContent, '1');
+    click('3,0');
+    assert.deepEqual(actions, [{
+      type: 'spread', from: { x: 4, y: 0 },
+      drops: [{ at: { x: 5, y: 0 }, count: 1 }, { at: { x: 4, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }],
+    }]);
     board.destroy();
   });
 });
