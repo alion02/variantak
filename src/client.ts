@@ -1,5 +1,5 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
-import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from './clock.js';
+import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from './clock.js';
 import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
@@ -60,6 +60,8 @@ let fetchGame: (report?: boolean) => Promise<void> = async () => { };
 // Server clock estimate: the offset seen by the fastest recent room request.
 let clockSamples: ClockSample[] = [];
 let clockOffset = 0;
+let flightClock = new FlightClock();
+const flightNow = () => flightClock.time();
 const serverNow = () => Date.now() + clockOffset;
 function sampleClock(server: number | undefined, sent: number, received: number) {
   const next = recordClockSample(clockSamples, server, sent, received);
@@ -484,6 +486,7 @@ function renderTable() {
     runtime,
     banned: live ? game?.banned : undefined,
     now: serverNow,
+    flightNow: live ? flightNow : undefined,
   });
   $('#toggle-coords').setAttribute('aria-pressed', String(prefs.coords !== false));
   $('#toggle-roads').setAttribute('aria-pressed', String(prefs.roads !== false));
@@ -727,6 +730,13 @@ async function loadGame(id: string, version: number, report: boolean) {
     if (version !== routeVersion) return;
     roomTiming = timing;
     game = next;
+    if (next.status === 'live' && next.runtime && next.now !== undefined) {
+      // A full read (join, new role, restart) is not a live delivery of old replay events.
+      const from = next.historyFrom;
+      if (from === undefined) flightClock = new FlightClock();
+      const eventAt = from !== undefined && next.history.length > from ? next.history.at(-1)?.at : undefined;
+      flightClock.observe(next.runtime.flights, serverNow(), next.now, eventAt);
+    }
     const history = next.history.length ? next.history : [{ state: next.state, visible: next.visible }];
     if (!previous || !board) {
       const saved = gameTimelines.get(id);

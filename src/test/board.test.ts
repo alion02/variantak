@@ -591,27 +591,29 @@ test('cooldowns expire or clear on snapshots; torus flights land, freeze and sto
     settings.sides.W.placementMs = 400; settings.sides.B.movementMs = 200;
     const state = initialState(settings);
     state.board['2,2'] = [{ color: 'B', kind: 'F' }];
-    let now = 1000;
+    let now = 1060;
     const board = new Board(root as unknown as HTMLElement, () => {});
     const runtime = { startAt: 1100, placements: { W: 1200 }, squares: { '2,2': 1100 },
       flights: [{ actor: 'W' as const, from: { x: 4, y: 2 }, to: { x: 0, y: 2 }, depart: 1000, arrive: 1200, pieces: [{ color: 'W', kind: 'C' } as const] }] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime, now: () => now };
+    const options = { state, settings, actor: 'W' as const, interactive: true, runtime, now: () => now, flightNow: () => now - 60 };
     board.update(options);
     const cell = root.querySelectorAll('.tak-square').find(el => el.dataset.key === '2,2')!;
     const reserve = root.querySelectorAll('.tak-reserve').find(el => el.dataset.color === 'W')!;
     const positions = () => root.querySelectorAll('.tak-flight').map(el => [el.style.left, el.style.top]);
     assert.equal(root.querySelector('.tak-countdown')!.textContent, '1');
-    assert.equal(cell.querySelector('.tak-cd')!.style.height, '50%');
-    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '50%');
-    now = 1100; stepFrame();
+    assert.equal(cell.querySelector('.tak-cd')!.style.height, '20%');
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '35%');
+    now = 1160; stepFrame();
     assert.ok(!cell.classList.contains('is-cooling'));
     assert.ok(root.querySelector('.tak-countdown')!.hidden);
-    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '25%');
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '10%');
     assert.deepEqual(positions(), [['90%', '40%'], ['-10%', '40%']]);
 
     board.update({ ...options, runtime: { ...runtime, placements: {} } });
     assert.ok(!reserve.classList.contains('is-cooling'));
-    now = 1200; stepFrame();
+    now = 1200; stepFrame(); // real-time timers are done; the hand still has 60 ms to travel
+    assert.ok(framePending());
+    now = 1260; stepFrame();
     assert.deepEqual(positions(), [['100%', '40%'], ['0%', '40%']]);
     assert.ok(!framePending());
     board.update({ ...options, runtime: { ...runtime, at: 1050 } });

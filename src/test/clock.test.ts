@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clockDelay, clockDisplay, recordClockSample, type ClockSample } from '../clock.js';
+import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from '../clock.js';
 
 test('clockDisplay hits every second boundary exactly so the final second lasts a full 1000ms', () => {
   const clockAt = 10_000;
@@ -55,6 +55,52 @@ test('handles half-millisecond offsets, early wakeups, and slight clock underest
   assert.deepEqual(clockDisplay(3432, 10_000, 12_000, false), { secs: 4, nextIn: Infinity });
   assert.deepEqual(clockDisplay(3432, undefined, 12_000, true), { secs: 4, nextIn: Infinity });
   assert.deepEqual(clockDisplay(0, 10_000, 9_990, true), { secs: 0, nextIn: Infinity });
+});
+
+test('live legs meet at receipt time with steady delivery lag, without a minimum buffer', () => {
+  for (const lag of [0, 3, 80, 180]) {
+    const clock = new FlightClock();
+    for (const depart of [1000, 1300, 1600]) {
+      const wall = depart + lag, local = wall - 500;
+      if (depart !== 1000) assert.equal(clock.time(local), depart); // previous hand just reached the square
+      clock.observe([{ depart }], wall, depart + lag / 2, depart, local);
+      assert.equal(clock.time(local), depart);
+      assert.equal(clock.time(local + 150), depart + 150);
+      // An unrelated poll mid-leg doesn't restart the animation or train it to use half an RTT.
+      clock.observe([{ depart }], wall + 180, wall + 179, undefined, local + 180);
+    }
+    clock.observe([], 1900 + lag, 1900 + lag / 2, 1900, 1400 + lag);
+    assert.equal(clock.time(1500 + lag), undefined);
+  }
+});
+
+test('jitter leaves only residual waits; an early continuation moves immediately and lag changes do not rewind', () => {
+  const clock = new FlightClock();
+  let wait = 0;
+  const lags = [80, 90, 75, 85, 78, 88];
+  for (const [i, lag] of lags.entries()) {
+    const depart = 1000 + 300 * i;
+    const received = depart + lag;
+    const before = clock.time(received);
+    if (before !== undefined) wait += Math.max(0, before - depart);
+    clock.observe([{ depart }], received, depart + lag / 2, depart, received);
+    assert.ok(clock.time(received)! >= Math.max(depart, before ?? 0));
+    assert.ok(clock.time(received + 1)! > clock.time(received)!);
+  }
+  // Previously every boundary stalled for its full delivery lag (416 ms here).
+  assert.ok(wait < 50, `accumulated overrun at the leg boundaries: ${wait} ms`);
+});
+
+test('joining mid-flight, idle time, and late or batched updates do not build a backlog', () => {
+  const clock = new FlightClock();
+  clock.observe([{ depart: 1000 }], 1820, 1800, undefined, 0);
+  assert.equal(clock.time(0), 1800); // full snapshot fallback, not the age of the flight
+  clock.observe([], 1920, 1900, 1880, 100);
+  clock.observe([{ depart: 20_000 }], 22_000, 21_990, 20_000, 20_180);
+  assert.equal(clock.time(20_180), 21_750); // large outlier: bounded, no replay of missed legs
+  clock.observe([], 22_010, 22_000, undefined, 20_190);
+  clock.observe([{ depart: 40_000 }], 40_006, 40_004, 40_000, 38_186);
+  assert.equal(clock.time(38_186), 40_000); // fresh fast connection after idle
 });
 
 test('recordClockSample picks the fastest sample, prefers newer ties, and ignores negative RTT', () => {

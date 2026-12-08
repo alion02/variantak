@@ -42,6 +42,8 @@ export interface BoardOptions {
   banned?: Action[];
   /** The server's clock, which real time timestamps refer to. */
   now?: () => number;
+  /** Adaptive presentation clock for live flight interpolation, never for game timers or replay. */
+  flightNow?: () => number | undefined;
 }
 
 type SpreadAction = Extract<Action, { type: 'spread' }>;
@@ -1433,11 +1435,12 @@ export class Board {
         animate = true;
       }
     }
+    const flightTime = !frozen && this.moving.length ? (this.options?.flightNow?.() ?? now) : now;
     for (const hand of this.moving) {
       const { node, flight, from, delta } = hand;
-      animate ||= !frozen && now < flight.arrive;
+      animate ||= !frozen && flightTime < flight.arrive;
       // A landed hand stays over its square until the update with the drop replaces it.
-      const time = Math.max(0, Math.min(1, (now - flight.depart) / Math.max(1, flight.arrive - flight.depart)));
+      const time = Math.max(0, Math.min(1, (flightTime - flight.depart) / Math.max(1, flight.arrive - flight.depart)));
       if (hand.time === time) continue;
       const unit = 100 / this.settings.size;
       if (hand.time === undefined || delta.x) node.style.left = `${(from.x + delta.x * time) * unit}%`;
