@@ -134,6 +134,7 @@ function increment(game: Game, actor: Color): void {
 function endGame(game: Game): void {
   if (!game.state.result) return;
   game.status = 'finished';
+  delete game.undoRequest;
   if (game.runtime) game.state = settleKungFu(game.runtime, game.state, game.settings);
   game.choices = undefined;
 }
@@ -207,16 +208,76 @@ function prepareRound(game: Game): void {
     record(game, { label: 'No legal actions' });
   }
 }
+// The history already has the complete previous position. Keep just the clock
+// balances before increment/swap, plus an opaque identity for this particular move.
+function checkpoint(game: Game): NonNullable<History['undo']> {
+  return { token: id(), ...(game.clocks ? { clocks: { ...game.clocks } } : {}) };
+}
+function undoTarget(game: Game) {
+  if (game.status !== 'live' || game.runtime) return;
+  // Local players finish both halves of a round before rewinding. Online,
+  // availability must not reveal whether the other player has locked in a choice.
+  if (game.local && Object.values(game.choices ?? {}).some(a => a.type !== 'pass')) return;
+  return game.history.at(-1)?.undo;
+}
+function rewind(game: Game, target: NonNullable<History['undo']>, now: number): void {
+  const round = game.settings.order === 'simultak';
+  const last = game.history.at(-1)!;
+  game.history.length -= round ? 2 : 1;
+  game.state = game.history.at(-1)!.state;
+  if (last.action?.type === 'pie') {
+    [game.seats.W, game.seats.B] = [game.seats.B, game.seats.W];
+    delete game.pieAt;
+  }
+  if (target.clocks) {
+    game.clocks = { ...target.clocks };
+    game.clockAt = now;
+  }
+  delete game.undoRequest;
+  if (round) {
+    // Only conflicts since the most recent successful round are still banned.
+    game.bans = { W: [], B: [] };
+    for (let i = game.history.length - 1; i > 0 && game.history[i].label === 'Conflict'; i--) {
+      const entry = game.history[i];
+      game.bans[entry.actor!].push(entry.action!);
+    }
+    for (const color of colors) game.bans[color].reverse();
+    prepareRound(game); // Discard private choices; recompute automatic passes.
+  }
+}
+/** Returns true only if the position changed (requests are private to the seats). */
+function handleUndo(game: Game, actor: Color, input: Input, now: number): boolean {
+  const target = undoTarget(game);
+  if (!target || target.token !== input.token) throw new RequestError('This move cannot be undone', 409);
+  if (game.local) {
+    if (input.operation !== 'undo') return invalid('Use Undo in a local game');
+  } else {
+    const request = game.undoRequest;
+    if (input.operation === 'request') {
+      if (request) throw new RequestError('An undo request is already pending', 409);
+      game.undoRequest = { by: actor, id: id() };
+      return false;
+    }
+    if (input.operation !== 'cancel' && input.operation !== 'accept' && input.operation !== 'decline') return invalid('Undo requires both players');
+    if (!request || request.id !== input.requestId) throw new RequestError('This undo request is no longer pending', 409);
+    if ((input.operation === 'cancel') !== (request.by === actor)) throw new RequestError('Cannot respond for the other player', 403);
+    if (input.operation !== 'accept') { delete game.undoRequest; return false; }
+  }
+  rewind(game, target, now);
+  return true;
+}
 function resolveRound(game: Game): void {
   const W = game.choices?.W, B = game.choices?.B;
   if (!W || !B) return;
+  delete game.undoRequest;
+  const undo = checkpoint(game);
   const snapshot = game.state;
   const black = new Set(impacted(B, game.settings, 'B'));
   if (impacted(W, game.settings, 'W').some(k => black.has(k))) {
     game.bans!.W.push(W);
     game.bans!.B.push(B);
     record(game, { action: W, actor: 'W', label: 'Conflict' });
-    record(game, { action: B, actor: 'B', label: 'Conflict' });
+    record(game, { action: B, actor: 'B', label: 'Conflict', undo });
     prepareRound(game);
     return;
   }
@@ -249,7 +310,7 @@ function resolveRound(game: Game): void {
   game.bans = { W: [], B: [] };
   endGame(game);
   game.history.push({ action: W, actor: 'W', state: white });
-  record(game, { action: B, actor: 'B' });
+  record(game, { action: B, actor: 'B', undo });
   if (game.status === 'live') prepareRound(game);
 }
 
@@ -547,14 +608,15 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         ...(shownFlights?.length ? { flights: shownFlights } : {}),
         visible: [...seen],
       }];
-    }) : suffix;
+    }) : game.runtime ? suffix : suffix.map(({ undo: _, ...entry }) => entry);
     if (fogIndex) fogIndex.scanned = game.history.length;
+    const target = role !== 'spectator' && undoTarget(game);
     const submitted = !!actor && !!game.choices?.[actor];
     return {
       ...summary(game, account), state, role, history, historyKey, historyFrom, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime, spectators: game.spectators,
+      runtime, spectators: game.spectators, undo: target ? { token: target.token, request: game.undoRequest } : undefined,
       // Real time animations run on the server clock; the browser estimates its offset from this.
       now: Date.now()
     };
@@ -748,7 +810,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         json({ id: game.id }, 201);
         return;
       }
-      const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|cancel|resign))?$/.exec(path);
+      const gamePath = /^\/api\/games\/([^/]+)(?:\/(join|action|cancel|resign|undo))?$/.exec(path);
       if (gamePath) {
         const actionPath = gamePath[2];
         if (method === 'DELETE' && !actionPath) {
@@ -799,7 +861,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           const prevHistoryLen = game.history.length;
           const prevStartAt = game.history[0]?.at;
           if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
-          else if (actionPath === 'cancel') {
+          else if (actionPath === 'undo') {
+            if (!handleUndo(game, actor, input, now)) audience = new Set(Object.values(game.seats));
+          } else if (actionPath === 'cancel') {
             if (!game.runtime) return invalid('Only queued real time moves can be canceled');
             // A move that already started cannot be taken back; then there is nothing to do.
             if (!cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor)) { json({ id: game.id }); return; }
@@ -822,6 +886,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             } else {
               const next = validateMove(game.state, game.settings, action, actor);
               updateClock(game, now);
+              const undo = checkpoint(game);
+              delete game.undoRequest;
               game.state = next;
               if (action.type === 'pie') {
                 [game.seats.W, game.seats.B] = [game.seats.B, game.seats.W];
@@ -829,7 +895,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
                 if (game.clocks) [game.clocks.W, game.clocks.B] = [game.clocks.B, game.clocks.W];
               } else increment(game, actor);
               endGame(game);
-              record(game, { action, actor });
+              record(game, { action, actor, undo });
             }
           }
           store.updateGame({ game, prevHistoryLen, prevStartAt });

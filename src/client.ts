@@ -10,7 +10,8 @@ import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDia
 
 type Prefs = BoardPrefs & { networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
-type GameView = GameSummary & HistoryPage<Entry> & { state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; runtime?: BoardOptions['runtime']; spectators?: boolean; now?: number };
+type UndoView = { token: string; request?: { by: Color; id: string } };
+type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; runtime?: BoardOptions['runtime']; spectators?: boolean; now?: number };
 type Account = { name: string; prefs?: Prefs; presets?: Preset[]; setup?: Setup; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: GameSummary[]; active: GameSummary[] };
 type ArchivePage = { games: GameSummary[]; total: number; hasMore: boolean };
@@ -36,7 +37,7 @@ let timeline: Timeline;
 let sandbox = new Timeline(openingDemo());
 const gameTimelines = new Map<string, Timeline>();
 let seed: { source?: GameSource; settings?: Settings } | undefined;
-let pending = false;
+let pending: 'move' | 'undo' | undefined;
 let sending: Promise<void> = Promise.resolve();
 let online = false;
 let pingStats = summarizePings([]);
@@ -313,6 +314,10 @@ function shell() {
   </div>`;
   board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
   $('#table-help').onclick = help;
+  $('#room-meta').addEventListener('click', event => {
+    const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-undo]');
+    if (button && !button.disabled) void takeBack(button.dataset.undo!);
+  });
   $('#flip-board').onclick = () => setPrefs({ ...prefs, flip: !prefs.flip });
   $('#toggle-coords').onclick = () => setPrefs({ ...prefs, coords: prefs.coords === false });
   $('#toggle-roads').onclick = () => setPrefs({ ...prefs, roads: prefs.roads === false });
@@ -523,10 +528,48 @@ function updateClocks() {
   }
   if (g?.status === 'live' && Number.isFinite(nextIn)) clockJob = setTimeout(updateClocks, clockDelay(nextIn));
 }
+function undoControls(): string {
+  const isSandbox = page === 'sandbox';
+  const analysis = isSandbox || game?.status === 'finished';
+  if (analysis && !isSandbox && !timeline.selected) return ''; // Never edit a recorded main line.
+  if (!analysis && (game?.status !== 'live' || game.role === 'spectator' || game.settings.order === 'kung-fu')) return '';
+  // A move in flight locks input, but doesn't change whether the displayed position can be undone.
+  const available = analysis ? timeline.canUndo(isSandbox) : !!game?.undo && timeline.atLive && pending !== 'undo';
+  const round = !analysis && game?.settings.order === 'simultak';
+  const unit = round ? 'round' : 'move';
+  const button = (operation: string, label: string, title: string) => `<button type="button" data-undo="${operation}" title="${title}"${available ? '' : ' disabled'}>${label}</button>`;
+  const request = game?.undo?.request;
+  if (request) return request.by === game?.role ? button('cancel', 'Cancel request', 'Withdraw your undo request')
+    : button('accept', 'Accept undo', `Take back the last ${unit}`) + button('decline', 'Decline', 'Keep playing from this position');
+  return !analysis && !game?.local ? button('request', 'Request undo', `Ask to take back the last ${unit}`)
+    : button('undo', round ? 'Undo round' : 'Undo', `Undo the last ${unit} (Ctrl/Cmd+Z)`);
+}
+async function takeBack(operation: string) {
+  if (pending) return;
+  if (page === 'sandbox' || game?.status === 'finished') {
+    if (operation !== 'undo' || !timeline.canUndo(page === 'sandbox')) return;
+    board?.cancel();
+    timeline.undo(page === 'sandbox');
+    statusText = ''; renderTable();
+    return;
+  }
+  if (!game?.undo || !timeline.atLive) return;
+  const { id, undo } = game, version = routeVersion;
+  pending = 'undo';
+  renderTable();
+  try {
+    await api(`games/${encodeURIComponent(id)}/undo`, 'POST', { operation, token: undo.token, requestId: undo.request?.id });
+  } catch (err) { if (routeVersion === version) anError(err); }
+  finally {
+    if (routeVersion === version) await fetchGame(true);
+    if (routeVersion === version) { pending = undefined; renderTable(); }
+  }
+}
 function renderMeta() {
   const box = $('#room-meta');
+  const undo = undoControls();
   if (!game) {
-    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules in a local, ephemeral sandbox.</p>`;
+    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules in a local, ephemeral sandbox.</p><div class="row controls">${undo}</div>`;
     if (box.dataset.content !== content) { box.dataset.content = content; box.innerHTML = content; }
     return;
   }
@@ -540,10 +583,14 @@ function renderMeta() {
     ${g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && interactive() && actor() === 'B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole === 'W' ? 'Black' : 'White'}</button>` : ''}
     ${g.status === 'finished' ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
-    <button type="button" id="room-rules">Rules</button>
+    <button type="button" id="room-rules">Rules</button>${undo}
     ${g.status === 'live' && player ? '<button type="button" class="danger" id="resign">Resign</button>' : ''}`;
   const you = g.role === 'W' || g.role === 'B' ? `You: ${roles[g.role]}` : g.role === 'local' ? 'Local' : 'Spectator';
-  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${g.status === 'finished' ? 'Play a move to start an analysis branch.' : esc(g.local ? 'Both colors play on this device.' : g.status === 'open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`)}</p><div class="row controls">${controls}</div>`;
+  const request = g.undo?.request;
+  const note = request ? (request.by === g.role ? 'Waiting for undo approval.' : `${roles[request.by]} asks to undo the last ${g.settings.order === 'simultak' ? 'round' : 'move'}.`)
+    : g.status === 'finished' ? 'Play a move to start an analysis branch.' : g.local ? 'Both colors play on this device.'
+    : g.status === 'open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`;
+  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${esc(note)}</p><div class="row controls">${controls}</div>`;
   if (box.dataset.content === content) return;
   box.dataset.content = content; box.innerHTML = content;
   box.querySelector<HTMLButtonElement>('#join-room')?.addEventListener('click', async event => {
@@ -613,11 +660,11 @@ async function submit(action: Action) {
     });
     return;
   }
-  pending = true;
+  pending = 'move';
   syncPieces();
-  try { await send(); if (page === 'game' && gameId === id) await fetchGame(true); }
+  try { await send(); if (version === routeVersion) await fetchGame(true); }
   catch (err) { anError(err); }
-  finally { if (page === 'game' && gameId === id) { pending = false; renderTable(); } }
+  finally { if (version === routeVersion) { pending = undefined; renderTable(); } }
 }
 /** Withdraw a queued kung-fu move; sent in order with the moves themselves. */
 function cancelQueued(action: Action) {
@@ -694,7 +741,7 @@ function showRules(s: Settings) {
   showDialog('Game rules', `<div class="dialog-body"><p class="muted">${esc(mainRules)}</p><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label, i) => `<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
 }
 function help() {
-  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd></dl></div>`);
+  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {
@@ -792,7 +839,7 @@ async function adjustWake() {
 function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
   refreshHistory = undefined;
-  game = undefined; gameId = ''; pending = false; localKungColor = 'W'; analysisColor = undefined; ++routeVersion; clearTimeout(clockJob);
+  game = undefined; gameId = ''; pending = undefined; localKungColor = 'W'; analysisColor = undefined; ++routeVersion; clearTimeout(clockJob);
   roomTiming = moveTiming = undefined;
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);
@@ -823,7 +870,12 @@ document.addEventListener('click', event => {
 window.addEventListener('popstate', route);
 document.addEventListener('visibilitychange', () => { void adjustWake(); if (!document.hidden) { updateClocks(); refresh(); } });
 document.addEventListener('keydown', event => {
-  if (!board || dialog.open || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
+  if (!board || dialog.open || event.defaultPrevented || event.altKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
+  if (event.ctrlKey || event.metaKey) {
+    const undo = main.querySelector<HTMLButtonElement>('button[data-undo="undo"]:enabled');
+    if (undo && !event.shiftKey && event.key.toLowerCase() === 'z') { event.preventDefault(); if (!event.repeat) undo.click(); }
+    return;
+  }
   const delta: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity };
   if (Object.hasOwn(delta, event.key)) { event.preventDefault(); stepTimeline(delta[event.key]); }
 });

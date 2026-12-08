@@ -28,6 +28,17 @@ test('sandbox forks on rewind and retains the entire main line', () => {
   assert.equal(branchBoard['0,1'][0].color, 'B');
 });
 
+test('a takeback keeps earlier review positions and returns a removed cursor to live play', () => {
+  const timeline = new Timeline(openingDemo());
+  timeline.move(11);
+  timeline.syncMain(timeline.main.slice(0, 14));
+  assert.equal(timeline.cursor, 11);
+  assert.equal(timeline.atLive, false);
+  timeline.syncMain(timeline.main.slice(0, 10));
+  assert.equal(timeline.cursor, 9);
+  assert.equal(timeline.atLive, true);
+});
+
 test('new analysis moves never modify the archived main line', () => {
   const timeline = new Timeline(openingDemo());
   timeline.append(entryAt(timeline, 0, 1), 'a2');
@@ -39,6 +50,99 @@ test('new analysis moves never modify the archived main line', () => {
   assert.equal(timeline.entries.length, 2);
   timeline.choose(1);
   assert.equal(timeline.entries.length, 17);
+});
+
+test('undo at the sandbox tip rolls back added and demo moves, but never the starting position', () => {
+  const demo = openingDemo();
+  const timeline = new Timeline([...demo]);
+  timeline.move(11);
+  assert.equal(timeline.canUndo(true), false);
+  timeline.undo(true);
+  assert.deepEqual(timeline.main, demo);
+  assert.equal(timeline.cursor, 11);
+
+  timeline.move(14);
+  timeline.append(entryAt(timeline, 0, 1), 'a2', true);
+  for (let i = demo.length - 1; i >= 0; i--) {
+    assert.equal(timeline.canUndo(true), true);
+    timeline.undo(true);
+    assert.equal(timeline.current, demo[i]);
+    assert.equal(timeline.atLive, true);
+  }
+  assert.equal(timeline.canUndo(true), false);
+  timeline.undo(true);
+  assert.deepEqual(timeline.main, [demo[0]]);
+});
+
+test('archived main is read-only; undoing the first analysis move returns to its fork', () => {
+  const demo = openingDemo();
+  const timeline = new Timeline([...demo]);
+  assert.equal(timeline.canUndo(false), false);
+  timeline.undo(false);
+  timeline.move(11);
+  timeline.append(entryAt(timeline, 0, 1), 'a2');
+  const first = timeline.current;
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  timeline.move(12);
+  assert.equal(timeline.canUndo(false), false);
+  timeline.undo(false);
+  assert.equal(timeline.entries.length, 14);
+
+  timeline.move(13);
+  assert.equal(timeline.canUndo(false), true);
+  timeline.undo(false);
+  assert.equal(timeline.current, first);
+  assert.equal(timeline.selected, 1);
+  timeline.undo(false);
+  assert.equal(timeline.selected, 0);
+  assert.equal(timeline.cursor, 11);
+  assert.deepEqual(timeline.branches, []);
+  assert.deepEqual(timeline.main, demo);
+});
+
+test('undoing a sandbox move keeps earlier forks and prunes variations that inherit the move', () => {
+  const timeline = new Timeline(openingDemo());
+  timeline.move(11);
+  timeline.append(entryAt(timeline, 0, 1), 'a2', true);
+  const earlier = timeline.selected;
+  const earlierTip = timeline.current;
+  timeline.choose(0);
+  timeline.move(13);
+  timeline.append(entryAt(timeline, 0, 2), 'a3', true);
+  timeline.choose(0);
+  timeline.undo(true); // position 13 (the later fork) still exists
+  assert.equal(timeline.branches.length, 2);
+  timeline.undo(true);
+  assert.deepEqual(timeline.branches.map(b => b.id), [earlier]);
+  timeline.choose(earlier);
+  assert.equal(timeline.current, earlierTip);
+});
+
+test('undo removes dependent descendants but reparents variations made in the shared prefix', () => {
+  const timeline = new Timeline(openingDemo());
+  timeline.move(11);
+  timeline.append(entryAt(timeline, 0, 1), 'a2'); // first move of the branch being undone
+  const parent = timeline.selected;
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  timeline.move(12);
+  timeline.append(entryAt(timeline, 1, 0), 'b1'); // child depends on a2
+  timeline.append(entryAt(timeline, 0, 4), 'a5');
+  timeline.move(13);
+  timeline.append(entryAt(timeline, 0, 2), 'a3'); // grandchild also depends on a2
+  timeline.move(0);
+  timeline.append(entryAt(timeline, 1, 0), 'b1'); // does not depend on a2
+  const survivor = timeline.selected;
+  const tip = timeline.current;
+
+  timeline.choose(parent);
+  timeline.undo(false);
+  assert.equal(timeline.branches.length, 4);
+  timeline.undo(false);
+  assert.equal(timeline.selected, 0);
+  assert.equal(timeline.cursor, 11);
+  assert.deepEqual(timeline.branches, [{ id: survivor, parentId: 0, forkIndex: 0, head: '1. b1' }]);
+  timeline.choose(survivor);
+  assert.equal(timeline.current, tip);
 });
 
 test('branching off a branch beyond main.length preserves every intermediate move', () => {
@@ -170,6 +274,14 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
   assert.equal(timeline.entries.at(-2)?.label, 'Flights land');
   assert.deepEqual(timeline.current.state.board['2,0'], [{ color: 'W', kind: 'C' }]);
   assert.deepEqual(timeline.current.state.board['0,4'], [{ color: 'W', kind: 'F' }]);
+
+  timeline.undo(false);
+  assert.deepEqual(timeline.branches, []);
+  assert.equal(timeline.current, frames[3]); // undo discards the synthetic landing as well
+  assert.equal(timeline.time, 4550);
+  timeline.seekTime(4900, 5000);
+  assert.equal(timeline.cursor, frames.length - 1);
+  assert.equal(timeline.canUndo(true), false); // last frame but still scrubbing
 });
 
 test('notation and entryLabel show snak paths without repeating unchanged directions, wrapping, duck targets, and annotations', () => {

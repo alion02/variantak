@@ -52,9 +52,325 @@ async function fixture(t: TestContext) {
 type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
 type View = { role: string; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
+  clocks?: Record<Color, number>; clockAt?: number; undo?: { token: string; request?: { by: Color; id: string } };
   running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
   history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function target(view: View) {
+  assert.ok(view.undo, 'Expected an undoable move');
+  assert.equal(typeof view.undo.token, 'string');
+  assert.ok(view.undo.token.length > 0);
+  return { token: view.undo.token };
+}
+function pending(view: View, by: Color) {
+  const { token } = target(view);
+  const requestId = view.undo?.request?.id;
+  assert.ok(typeof requestId === 'string' && requestId.length > 0, 'Expected a pending undo request');
+  assert.deepEqual(view.undo, { token, request: { by, id: requestId } });
+  return { token, requestId };
+}
+async function undoRoom(f: Fixture, setup: Settings, local = false) {
+  const a = f.browser(), b = f.browser();
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: setup, color: 'W', local }, 201);
+  const game = `/api/games/${id}`;
+  if (!local) await b(`${game}/join`, 'POST', {});
+  function client(req: ReturnType<Fixture['browser']>) {
+    const view = () => req<View>(game);
+    const post = (operation: string, args: object, status = 200) =>
+      req(`${game}/undo`, 'POST', { operation, ...args }, status);
+    return { view, post, request: async () => post('request', target(await view())),
+      move: (action: Action, status = 200) => req(`${game}/action`, 'POST', { action }, status) };
+  }
+  return { white: client(a), black: client(b), spectator: client(f.browser()) };
+}
+
+test('local undo truncates one move at a time, survives restart, and rejects a replayed token at the same ply', async t => {
+  const f = await fixture(t);
+  const { white, spectator } = await undoRoom(f, settings({ order: 'doubled' }), true);
+  const start = await white.view();
+  assert.equal(start.undo, undefined);
+  await white.post('undo', { token: 'no-moves' }, 409);
+  await white.move(flat(0));
+  const first = await white.view();
+  await white.post('request', target(first), 400);
+  await white.move(flat(1));
+  const second = await white.view();
+  assert.equal(second.actor, 'B'); // Doubled order: Black may still be the mover after undo.
+  await white.move(flat(2));
+  const third = target(await white.view());
+  await spectator.post('undo', third, 404);
+  await white.post('undo', target(second), 409);
+  await white.post('undo', third);
+  const rewound = await white.view();
+  assert.deepEqual(rewound.state, second.state);
+  assert.deepEqual(rewound.history, second.history);
+  await white.move(flat(2)); // Identical board, history length and move, but a new undo target.
+  await white.post('undo', third, 409);
+  await f.restart();
+  for (const prior of [second, first, start]) {
+    await white.post('undo', target(await white.view()));
+    const view = await white.view();
+    assert.deepEqual(view.state, prior.state);
+    assert.deepEqual(view.history, prior.history);
+    assert.equal(view.actor, prior.actor);
+  }
+  await f.restart();
+  assert.deepEqual((await white.view()).history, start.history);
+  assert.equal((await white.view()).undo, undefined);
+});
+
+test('online undo needs the opposite seat and the current request ID; neither spectators nor replay expose the capability', async t => {
+  const f = await fixture(t);
+  const { white, black, spectator } = await undoRoom(f, settings());
+  const start = await black.view();
+  await white.move(flat(0));
+  const moved = await black.view();
+  await black.post('request', {}, 409);
+  await black.post('undo', target(moved), 400);
+  await black.request(); // It need not be the mover who asks.
+  const first = pending(await white.view(), 'B');
+  const watching = await spectator.view();
+  assert.equal(watching.undo, undefined);
+  assert.ok(!JSON.stringify(watching).includes(first.token));
+  assert.ok(!JSON.stringify(watching).includes(first.requestId));
+  assert.ok(!JSON.stringify(moved.history).includes(target(moved).token));
+  await spectator.post('accept', first, 403);
+  await spectator.post('request', target(moved), 403);
+  await white.post('request', target(moved), 409); // A new requester cannot replace an outstanding request.
+  await black.post('accept', first, 403);
+  await black.post('decline', first, 403);
+  await white.post('cancel', first, 403);
+  for (const [seat, op] of [[white, 'accept'], [white, 'decline'], [black, 'cancel']] as const) {
+    await seat.post(op, { token: first.token }, 409);
+    await seat.post(op, { ...first, requestId: 'wrong' }, 409);
+  }
+  await white.post('decline', first);
+  assert.equal((await black.view()).undo?.request, undefined);
+  await black.request();
+  const second = pending(await black.view(), 'B');
+  assert.notEqual(second.requestId, first.requestId);
+  await white.post('accept', { ...second, requestId: first.requestId }, 409);
+  await black.post('cancel', second);
+  assert.equal((await white.view()).undo?.request, undefined);
+  assert.deepEqual((await white.view()).history, moved.history);
+
+  await white.request();
+  const old = pending(await black.view(), 'W');
+  await black.move(flat(0), 400); // Illegal moves do not expire consent.
+  assert.deepEqual(pending(await black.view(), 'W'), old);
+  await black.move(flat(1));
+  const next = await white.view();
+  assert.equal(next.undo?.request, undefined);
+  await black.post('accept', old, 409);
+  await white.post('request', { token: old.token }, 409);
+  await white.request();
+  const latest = pending(await black.view(), 'W');
+  await f.restart();
+  assert.deepEqual(pending(await black.view(), 'W'), latest);
+  await black.post('accept', latest);
+  await black.post('accept', latest, 409);
+  assert.deepEqual((await black.view()).history, moved.history);
+  await black.request();
+  await white.post('accept', pending(await white.view(), 'B'));
+  assert.deepEqual((await white.view()).state, start.state);
+  assert.equal((await black.view()).undo, undefined);
+});
+
+test('undoing pie restores seats, masked history, the opening offer, and pre-increment clocks', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = settings({ opening: 'pie' });
+  Object.assign(s.sides.W, { base: 60, increment: 3, fog: true });
+  Object.assign(s.sides.B, { base: 30, increment: 7, fog: true });
+  const { white, black } = await undoRoom(f, s);
+  const start = await white.view();
+  now += 1000;
+  await white.move(flat(4, 4));
+  const before = await Promise.all([white.view(), black.view()]);
+  assert.deepEqual(before[0].clocks, { W: 62_000, B: 30_000 });
+  assert.equal(before[1].history.at(-1)?.action, undefined);
+  now += 500;
+  await black.move({ type: 'pie' });
+  assert.deepEqual((await white.view()).clocks, { W: 29_500, B: 62_000 });
+  assert.equal((await black.view()).role, 'W');
+  await black.request();
+  now += 700;
+  await white.post('accept', pending(await white.view(), 'W'));
+  await f.restart();
+  for (const [i, seat] of [white, black].entries()) {
+    const restored = await seat.view();
+    assert.equal(restored.role, before[i].role);
+    assert.deepEqual(restored.state, before[i].state);
+    assert.deepEqual(restored.history, before[i].history);
+    assert.deepEqual(restored.clocks, { W: 62_000, B: 29_500 });
+    assert.equal(restored.clockAt, now);
+    assert.deepEqual(restored.running, ['B']);
+  }
+  // The same account can invoke pie again; undo through it and then undo the placement.
+  await black.move({ type: 'pie' });
+  await white.request();
+  await black.post('accept', pending(await black.view(), 'B'));
+  await black.request();
+  now += 300;
+  await white.post('accept', pending(await white.view(), 'B'));
+  const rewound = await white.view();
+  assert.deepEqual(rewound.state, start.state);
+  assert.deepEqual(rewound.clocks, { W: 59_000, B: 30_000 });
+  assert.equal(rewound.clockAt, now);
+  assert.deepEqual(rewound.running, ['W']);
+});
+
+test('online Simultak undo is unchanged by a private submission; acceptance discards it, resolution expires consent', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = settings({ order: 'simultak' });
+  Object.assign(s.sides.W, { base: 60, increment: 2 });
+  Object.assign(s.sides.B, { base: 30, increment: 3 });
+  const { white, black } = await undoRoom(f, s);
+  const start = await black.view();
+  now += 200;
+  await white.move(flat(0));
+  assert.equal((await black.view()).undo, undefined);
+  now += 500;
+  await black.move(flat(1));
+  const round = await black.view();
+  assert.equal(round.history.length, 3);
+  assert.deepEqual(round.clocks, { W: 61_800, B: 32_300 });
+  await black.request();
+  const offer = pending(await black.view(), 'B');
+  await white.move(flat(4, 4)); // Black must not learn of White's choice from an undo refresh.
+  const stillPending = await black.view();
+  assert.deepEqual(pending(stillPending, 'B'), offer);
+  assert.deepEqual(stillPending.history, round.history);
+  assert.deepEqual(stillPending.state, round.state);
+  now += 1400;
+  await white.post('accept', pending(await white.view(), 'B'));
+  for (const seat of [white, black]) {
+    const reset = await seat.view();
+    assert.deepEqual(reset.state, start.state);
+    assert.deepEqual(reset.history, start.history);
+    assert.equal(reset.submitted, false);
+    assert.equal(reset.ready, true);
+    assert.equal(reset.undo, undefined);
+    assert.deepEqual(reset.clocks, { W: 59_800, B: 29_300 });
+    assert.equal(reset.clockAt, now);
+    assert.deepEqual(reset.running, ['W', 'B']);
+  }
+  await black.move(flat(3));
+  assert.deepEqual((await black.view()).history, start.history); // The discarded secret wasn't paired with this move.
+  await white.move(flat(0));
+  const replay = await white.view();
+  await black.move(flat(1));
+  assert.deepEqual((await white.view()).undo, replay.undo);
+  await white.request(); // Request is also possible *after* an opponent privately submitted.
+  const stale = pending(await black.view(), 'W');
+  await white.move(flat(2));
+  assert.equal((await white.view()).undo?.request, undefined);
+  await black.post('accept', stale, 409);
+  await white.request();
+  await black.post('accept', pending(await black.view(), 'W'));
+  assert.deepEqual((await white.view()).state, replay.state);
+  assert.deepEqual((await white.view()).history, replay.history);
+});
+
+test('local Simultak undoes whole conflicts and resolutions, including bans, but not private submissions', async t => {
+  const f = await fixture(t);
+  const { white: local } = await undoRoom(f, settings({ order: 'simultak' }), true);
+  const start = await local.view();
+  const wall: Action = { type: 'place', kind: 'S', at: { x: 0, y: 0 } };
+  await local.move(flat(4));
+  await local.move(flat(4));
+  const earlier = await local.view();
+  await local.move(flat(0));
+  await local.move(wall);
+  const conflict = await local.view();
+  assert.deepEqual(conflict.banned, [flat(4), flat(0)]);
+  await local.move(flat(1));
+  const mid = await local.view();
+  assert.equal(mid.undo, undefined);
+  assert.deepEqual(mid.banned, [flat(4), wall]);
+  await local.post('undo', target(conflict), 409);
+  await local.move(flat(2));
+  const resolved = await local.view();
+  assert.equal(resolved.history.length, conflict.history.length + 2);
+  assert.deepEqual(resolved.banned, []);
+  await f.restart();
+  await local.post('undo', target(await local.view()));
+  const retry = await local.view();
+  assert.deepEqual(retry.state, conflict.state);
+  assert.deepEqual(retry.history, conflict.history);
+  assert.deepEqual(retry.banned, conflict.banned);
+  await local.move(flat(4), 400);
+  await local.move(flat(0), 400);
+  await local.move(flat(1));
+  assert.deepEqual((await local.view()).banned, mid.banned);
+  await local.move(wall, 400);
+  await local.move(flat(3));
+  await local.post('undo', target(await local.view()));
+  await local.post('undo', target(await local.view()));
+  const oneConflict = await local.view();
+  assert.deepEqual(oneConflict.history, earlier.history);
+  assert.deepEqual(oneConflict.banned, [flat(4)]);
+  await local.post('undo', target(oneConflict));
+  const clear = await local.view();
+  assert.deepEqual(clear.history, start.history);
+  assert.deepEqual(clear.banned, []);
+  assert.equal(clear.undo, undefined);
+  await local.move(flat(4));
+  await local.move(flat(4));
+  assert.deepEqual((await local.view()).history, earlier.history);
+});
+
+test('automatic Simultak passes are not private submissions and are restored on undo', async t => {
+  const f = await fixture(t);
+  const s = settings({ order: 'simultak' });
+  Object.assign(s.sides.W, { stones: 0, caps: 0 });
+  const { white: local } = await undoRoom(f, s, true);
+  const start = await local.view();
+  assert.equal(start.actor, 'B');
+  await local.move(flat(0));
+  const round = await local.view();
+  assert.deepEqual(round.history.slice(1).map(h => h.action), [{ type: 'pass' }, flat(0)]);
+  await local.post('undo', target(round));
+  const restored = await local.view();
+  assert.equal(restored.actor, 'B');
+  assert.deepEqual(restored.history, start.history);
+  await local.move(flat(1));
+  assert.deepEqual((await local.view()).history.slice(1).map(h => h.action), [{ type: 'pass' }, flat(1)]);
+});
+
+test('undo cannot revive a timed-out game or take back a real-time action', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = settings();
+  s.sides.B.base = 5;
+  const { white, black } = await undoRoom(f, s);
+  await white.move(flat(0));
+  await white.request();
+  const offer = pending(await black.view(), 'W');
+  now += 5000; // Exactly at the deadline: consent does not pause a clock or defeat flag fall.
+  await black.post('accept', offer, 409);
+  const finished = await black.view();
+  assert.equal(finished.status, 'finished');
+  assert.deepEqual(finished.state.result, { winner: 'W', reason: 'time' });
+  assert.equal(finished.undo, undefined);
+  await white.post('request', { token: offer.token }, 409);
+
+  const { white: realtime } = await undoRoom(f, settings({ order: 'kung-fu' }), true);
+  await realtime.move(flat(0));
+  now += 3100;
+  const live = await realtime.view();
+  assert.equal(live.status, 'live');
+  assert.equal(live.state.board['0,0'][0].kind, 'F');
+  assert.equal(live.undo, undefined);
+  await realtime.post('undo', { token: 'not-a-turn' }, 409);
+  assert.deepEqual((await realtime.view()).history, live.history);
+});
 
 test('ping replies without a cacheable body or an account session', async t => {
   const f = await fixture(t);
@@ -195,6 +511,7 @@ test('fog reveals the full board, history, and road result when a game ends by r
   for (const viewer of [a, b, observer]) {
     const end = await viewer<View>(game);
     assert.equal(end.status, 'finished');
+    assert.equal(end.undo, undefined);
     assert.deepEqual(end.state.result, { winner: 'W', reason: 'road' });
     assert.equal(end.visible, undefined);
     assert.deepEqual(Object.keys(end.state.board).sort(), ['0,0', '1,0', '2,0', '2,1', '2,2']);
@@ -512,6 +829,8 @@ test('a creator can remove an open room, but not a started one', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
+  assert.equal((await a<View>(`/api/games/${id}`)).undo, undefined);
+  await a(`/api/games/${id}/undo`, 'POST', { operation: 'request', token: 'not-started' }, 409);
   await b(`/api/games/${id}`, 'DELETE', undefined, 403);
   await a(`/api/games/${id}`, 'DELETE');
   await a(`/api/games/${id}`, 'GET', undefined, 404);

@@ -185,6 +185,71 @@ test('a migrated in-flight spread resumes with viewer-specific history deltas af
   assert.deepEqual(frames.at(-1)?.action, action);
 });
 
+test('an existing SQLite store upgrades in place and persists undo requests and snapshots', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-upgrade-'));
+  const file = join(dir, 'store.sqlite');
+  const settings = testSettings(), state = initialState(settings);
+  const game: Game = {
+    id: 'old', seats: {}, settings, status: 'live', created: 0, local: true, spectators: false,
+    state, history: [{ state, label: 'Start' }],
+  };
+  let store = new Store(file);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  store.insertGame(game);
+  store.close();
+  // Recreate the pre-undo schema with an existing game and initialized meta row.
+  const oldDb = new DatabaseSync(file);
+  try { oldDb.exec('ALTER TABLE games DROP COLUMN undo_request'); } finally { oldDb.close(); }
+  store = new Store(file);
+  assert.deepEqual(store.loadLiveGames(), [game]);
+
+  const undo = { token: 'turn', clocks: { W: 1000, B: 0 } };
+  game.history.push({ state, actor: 'W', undo });
+  store.updateGame({ game, prevHistoryLen: 1, prevStartAt: undefined });
+  game.undoRequest = { by: 'W', id: 'request' };
+  store.updateGame({ game, prevHistoryLen: 2, prevStartAt: undefined });
+  store.close();
+  store = new Store(file);
+  assert.deepEqual(store.loadLiveGames(), [game]);
+  assert.deepEqual(store.getGameMeta(game.id)?.game.undoRequest, game.undoRequest);
+  assert.deepEqual(store.getHistoryEntry(game.id, 1)?.undo, undo);
+});
+
+test('rewinding a round atomically removes the stored tail and invalidates archived views', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-rewind-'));
+  const file = join(dir, 'store.sqlite');
+  const settings = testSettings({ order: 'simultak' }), start = initialState(settings);
+  const end: State = { ...start, ply: 2, result: { winner: 'W', reason: 'road' } };
+  const archive: Game = {
+    id: 'round', seats: {}, settings, status: 'finished', created: 0, local: true, spectators: false,
+    state: end, history: [
+      { state: start, label: 'Start' }, { state: { ...start, ply: 1 }, actor: 'W' },
+      { state: end, actor: 'B', undo: { token: 'old-round' } },
+    ], undoRequest: { by: 'B', id: 'request' },
+  };
+  let store = new Store(file);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  store.insertGame(archive);
+  const rewind: Game = { ...archive, status: 'live', state: start, history: archive.history.slice(0, 1) };
+  delete rewind.undoRequest;
+  const update = { game: rewind, prevHistoryLen: 3, prevStartAt: undefined };
+
+  // The second update violates the history FK; neither the game nor its tail deletion may commit.
+  assert.throws(() => store.updateGamesBatch([update, { ...update, game: { ...rewind, id: 'missing' }, prevHistoryLen: 0 }]), /FOREIGN KEY/);
+  assert.deepEqual(store.getGame(archive.id), archive); // Repopulates finished cache after rollback.
+  store.updateGame(update);
+  assert.equal(store.getGameMeta(archive.id)?.historyLength, 1);
+  assert.equal(store.getHistoryEntry(archive.id, 2), undefined);
+  assert.deepEqual(store.getGame(archive.id), rewind);
+
+  // Reuse the removed sequence numbers without colliding with (or resurrecting) the old round.
+  rewind.history.push({ state: start, actor: 'W' }, { state: start, actor: 'B', undo: { token: 'new-round' } });
+  store.updateGame({ game: rewind, prevHistoryLen: 1, prevStartAt: undefined });
+  store.close();
+  store = new Store(file);
+  assert.deepEqual(store.getGame(archive.id), rewind);
+});
+
 test('a malformed legacy snapshot neither commits partial rows nor prevents a repaired import', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'variantak-corrupt-'));
   t.after(async () => { await rm(dir, { recursive: true, force: true }); });

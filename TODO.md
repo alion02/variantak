@@ -6,7 +6,6 @@
 - redesign the in-game sidebar (it has a lot of text, it's a bit inconsistent, and has buttons jumping around as the text updates; still figuring out how to change)
 - check if the client has access to extra information that it doesn't surface to the user in any way
 - make the rules modal in game fully be a table, with shared data crossing white/black columns
-- undo function
 - fix wall placement hover (it's offset)
 - thue-morse should have an indicator of the upcoming turn order (horizontal bar with many black/white squares)
 - duck should only be moved once at the end of two turns (in turn order doubled or thue morse)

@@ -9,11 +9,16 @@ export type Preset = { name: string; settings: Settings };
 export type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
 export type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 export type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
-export type History = { action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[] };
+export type History = {
+  action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[];
+  // Server-private; only the final entry of an undoable turn or Simultak round carries this snapshot.
+  undo?: { token: string; clocks?: Record<Color, number> };
+};
 export type Game = {
   id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
   created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
   state: State; history: History[]; clocks?: Record<Color, number>; clockAt?: number;
+  undoRequest?: { by: Color; id: string };
   choices?: Partial<Record<Color, Action>>; bans?: Record<Color, Action[]>; runtime?: KungFu;
 };
 export type GameSummaryRow = {
@@ -46,7 +51,7 @@ type GameRow = {
   id: string; status: Game['status']; created: number; local: number; spectators: number;
   invite: string | null; seat_w: string | null; seat_b: string | null; pie_at: number | null;
   result: string | null; settings: string; state: string; clocks: string | null;
-  clock_at: number | null; choices: string | null; bans: string | null; runtime: string | null;
+  clock_at: number | null; choices: string | null; bans: string | null; runtime: string | null; undo_request: string | null;
 };
 type SummarySqlRow = {
   id: string; status: Game['status']; created: number; local: number; spectators: number;
@@ -104,6 +109,7 @@ function hydrateGame(row: GameRow, history: History[]): Game {
     ...(row.choices !== null ? { choices: JSON.parse(row.choices) as Partial<Record<Color, Action>> } : {}),
     ...(row.bans !== null ? { bans: JSON.parse(row.bans) as Record<Color, Action[]> } : {}),
     ...(row.runtime !== null ? { runtime: JSON.parse(row.runtime) as KungFu } : {}),
+    ...(row.undo_request !== null ? { undoRequest: JSON.parse(row.undo_request) as Game['undoRequest'] } : {}),
   };
 }
 
@@ -163,6 +169,7 @@ export class Store {
   private readonly stmtUpdateGame: StatementSync;
   private readonly stmtInsertHistory: StatementSync;
   private readonly stmtUpdateHistoryEntry: StatementSync;
+  private readonly stmtTruncateHistory: StatementSync;
   private readonly stmtDeleteGame: StatementSync;
 
   private readonly stmtListOpen: StatementSync;
@@ -235,7 +242,8 @@ export class Store {
           clock_at INTEGER,
           choices TEXT,
           bans TEXT,
-          runtime TEXT
+          runtime TEXT,
+          undo_request TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_games_status_created ON games(status, created DESC);
         CREATE INDEX IF NOT EXISTS idx_games_seat_w ON games(seat_w, status, created DESC) WHERE seat_w IS NOT NULL;
@@ -248,6 +256,11 @@ export class Store {
           PRIMARY KEY (game_id, seq)
         );
       `);
+
+      // CREATE TABLE IF NOT EXISTS leaves existing SQLite stores at their old schema.
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'undo_request'").get()) {
+        this.db.exec('ALTER TABLE games ADD COLUMN undo_request TEXT');
+      }
 
       this.stmtAccountBySession = this.db.prepare(
         'SELECT a.id, a.name, a.data FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = ?',
@@ -280,17 +293,18 @@ export class Store {
       this.stmtInsertGame = this.db.prepare(`
         INSERT INTO games (
           id, status, created, local, spectators, invite, seat_w, seat_b, pie_at,
-          result, settings, state, clocks, clock_at, choices, bans, runtime
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          result, settings, state, clocks, clock_at, choices, bans, runtime, undo_request
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       this.stmtUpdateGame = this.db.prepare(`
         UPDATE games SET
           status = ?, seat_w = ?, seat_b = ?, pie_at = ?, result = ?,
-          state = ?, clocks = ?, clock_at = ?, choices = ?, bans = ?, runtime = ?
+          state = ?, clocks = ?, clock_at = ?, choices = ?, bans = ?, runtime = ?, undo_request = ?
         WHERE id = ?
       `);
       this.stmtInsertHistory = this.db.prepare('INSERT INTO game_history (game_id, seq, entry) VALUES (?, ?, ?)');
       this.stmtUpdateHistoryEntry = this.db.prepare('UPDATE game_history SET entry = ? WHERE game_id = ? AND seq = ?');
+      this.stmtTruncateHistory = this.db.prepare('DELETE FROM game_history WHERE game_id = ? AND seq >= ?');
       this.stmtDeleteGame = this.db.prepare('DELETE FROM games WHERE id = ?');
 
       const summarySelect = `
@@ -564,6 +578,7 @@ export class Store {
       game.choices ? JSON.stringify(game.choices) : null,
       game.bans ? JSON.stringify(game.bans) : null,
       game.runtime ? JSON.stringify(game.runtime) : null,
+      game.undoRequest ? JSON.stringify(game.undoRequest) : null,
     );
     for (let i = 0; i < game.history.length; i++) {
       this.stmtInsertHistory.run(game.id, i, JSON.stringify(game.history[i]));
@@ -583,9 +598,11 @@ export class Store {
       game.choices ? JSON.stringify(game.choices) : null,
       game.bans ? JSON.stringify(game.bans) : null,
       game.runtime ? JSON.stringify(game.runtime) : null,
+      game.undoRequest ? JSON.stringify(game.undoRequest) : null,
       game.id,
     );
-    if (prevHistoryLen > 0 && game.history[0]?.at !== prevStartAt) {
+    if (game.history.length < prevHistoryLen) this.stmtTruncateHistory.run(game.id, game.history.length);
+    if (prevHistoryLen > 0 && game.history[0] && game.history[0].at !== prevStartAt) {
       this.stmtUpdateHistoryEntry.run(JSON.stringify(game.history[0]), game.id, 0);
     }
     for (let i = prevHistoryLen; i < game.history.length; i++) {

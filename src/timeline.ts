@@ -177,7 +177,12 @@ export class Timeline {
   get atLive(): boolean { return !this.selected && this.index < 0 && this.time === undefined; }
   get isTimed(): boolean { return !this.selected && this.entries.length > 0 && this.entries[0].at !== undefined; }
   get branches(): BranchSummary[] {
-    return this.lines.map(({ id, parentId, forkIndex, head }) => ({ id, parentId, forkIndex, head }));
+    const depths = new Map([[0, 0]]);
+    return this.lines.map(({ id, parentId, forkIndex, head }) => {
+      const depth = depths.get(parentId)!; // parents precede children
+      depths.set(id, depth + 1);
+      return { id, parentId, forkIndex, head: '> '.repeat(depth) + head };
+    });
   }
 
   get stepIndices(): number[] {
@@ -267,6 +272,9 @@ export class Timeline {
     const prevEntry = !this.selected && this.index >= 0 ? this.current : undefined;
     const prevTime = this.time;
     this.main = main;
+    // A takeback can remove the position being reviewed. Follow the new tip
+    // rather than leaving an out-of-range cursor that later jumps on its own.
+    if (!this.selected && !this.isTimed && this.index >= main.length - 1) this.move(this.index);
     if (!unmasked || this.selected || this.index < 0 || prevTime === undefined) return;
     if ((prevEntry?.action || prevEntry?.spread) && prevTime === prevEntry.at) {
       const match = main.findIndex(h => h.at === prevTime && (sameMove(h, prevEntry) || sameSpread(h, prevEntry)));
@@ -304,14 +312,28 @@ export class Timeline {
     }
   }
 
-  private depthOf(parentId: number): number {
-    let depth = 0;
-    let cur = parentId;
-    while (cur) {
-      depth++;
-      cur = this.lines.find(l => l.id === cur)?.parentId ?? 0;
+  /** Only the sandbox may edit main; recorded games may undo local analysis moves only. */
+  canUndo(editMain: boolean): boolean {
+    return this.index < 0 && this.time === undefined && this.entries.length > 1
+      && (editMain || this.lines.some(l => l.id === this.selected));
+  }
+
+  undo(editMain: boolean): void {
+    if (!this.canUndo(editMain)) return;
+    const branch = this.lines.find(l => l.id === this.selected);
+    const removeBranch = branch && this.cursor === branch.moveIndex;
+    // A first branch move may also have inserted a synthetic 'Flights land' entry.
+    const keepThrough = removeBranch ? branch.forkIndex : this.cursor - 1;
+    const affected = new Set([this.selected]);
+    for (const line of this.lines) {
+      if (affected.has(line.parentId) && line.forkIndex > keepThrough) affected.add(line.id);
     }
-    return depth;
+    if (!removeBranch) {
+      this.entries.pop();
+      affected.delete(this.selected);
+    }
+    // remove() reparents children that forked in the surviving prefix.
+    for (const id of affected) this.remove(id);
   }
 
   append(entry: Entry, name: string, editMain = false, settings?: Settings) {
@@ -349,8 +371,7 @@ export class Timeline {
     const moveIndex = branchEntries.length;
     branchEntries.push(entry);
     const moveNum = Math.floor(basePly / 2) + 1;
-    const depth = this.depthOf(parentId);
-    const head = `${'> '.repeat(depth)}${entry.actor === 'B' ? `${moveNum}…` : `${moveNum}.`} ${name}`;
+    const head = `${entry.actor === 'B' ? `${moveNum}…` : `${moveNum}.`} ${name}`;
     const id = ++this.serial;
     this.lines.push({ id, parentId, forkIndex, moveIndex, head, entries: branchEntries });
     this.selected = id;

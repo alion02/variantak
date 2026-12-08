@@ -16,6 +16,8 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 
 ## Play
 
+- From the latest position in a live turn-based game, **Undo** takes back the last move locally. Online, choose **Request undo**; the other player can accept or decline while the clocks keep running. A takeback restores the clock balances just before the move's increment. In Simultak, it takes back a complete round and clears any choices for the next one. Moves saved before undo support, live kung-fu moves, and finished game records cannot be taken back.
+- **Undo** (or `Ctrl+Z` / `Cmd+Z`) also works at the tip of the sandbox or an analysis branch without changing a recorded game. The timeline arrows only change the position you are viewing.
 - Use **Watch** in the lobby to spectate a live game. A named challenge is visible only to the two players before it is accepted. After it starts, **Allow spectators** controls whether others can watch it and later review it in **History**. Local games are always private.
 - With no piece selected, left-click an empty square to place a flat or your stack to pick it up. Right-click an empty square for an available capstone, otherwise a wall. To choose a piece for your next left-click, use **Next piece** (click the selected button again to clear it) or the reserves beside the board (click the stones for a flat, again for a wall, or the capstones for a capstone).
 - With **Place on own stacks** enabled, select a piece and left-click a stack you control. Any piece can cover a flat; only a capstone can cover a wall, flattening it. Nothing can cover a capstone.
