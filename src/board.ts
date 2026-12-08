@@ -810,7 +810,7 @@ export class Board {
         square,
         left: coords ? label : 0,
         right: reserves && !vertical ? 1.75 * square : 0,
-        top: prefs.turn !== false ? label * (this.settings.order === 'thue-morse' ? 3.2 : 2.2) / 1.4 : 0,
+        top: prefs.turn !== false ? label * 2.2 / 1.4 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0,
         bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
       };
     };
@@ -1251,21 +1251,20 @@ export class Board {
       mark.style.width = `${(color === 'W' ? share : 100 - share).toFixed(2)}%`;
       track.append(mark);
     }
+    section.append(bars, track);
     if (settings.order === 'thue-morse' && !state.result) {
       const strip = element('div', 'tak-turn-order');
-      strip.append(element('small', '', 'Now'));
       const sequence: string[] = [];
-      for (let offset = 0; offset < 16 && Number.isSafeInteger(state.ply + offset); offset++) {
+      for (let offset = 0; offset < 20 && Number.isSafeInteger(state.ply + offset); offset++) {
         const color = scheduledTurn(state.ply, state.turn, settings.order, offset);
         sequence.push(COLORS[color]);
         strip.append(element('span', `p${PLAYER[color]}`));
       }
-      strip.title = `Thue-Morse turn order, starting now: ${sequence.join(', ')}`;
+      strip.title = `Thue-Morse turn order, starting with the current turn: ${sequence.join(', ')}`;
       strip.setAttribute('role', 'img');
       strip.setAttribute('aria-label', strip.title);
       section.append(strip);
     }
-    section.append(bars, track);
     return section;
   }
 

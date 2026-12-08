@@ -187,7 +187,7 @@ function renderedPieces(layer: FakeElement) {
   });
 }
 
-test('Thue-Morse turn strip starts with the viewed turn, including an inverted TPS schedule', () => {
+test('Thue-Morse turn strip shows 20 turns starting with the viewed turn, including an inverted TPS schedule', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings();
     settings.order = 'thue-morse';
@@ -197,8 +197,8 @@ test('Thue-Morse turn strip starts with the viewed turn, including an inverted T
     const strip = () => root.querySelector('.tak-turn-order');
     const colors = () => strip()?.children.filter(n => n.tagName === 'span').map(n => n.className === 'p1' ? 'W' : 'B').join('');
     update();
-    assert.equal(colors(), 'WBBWBWWBBWWBWBBW');
-    assert.match(strip()!.attrs.get('aria-label')!, /starting now: White, Black, Black, White/);
+    assert.equal(colors(), 'WBBWBWWBBWWBWBBWBWWB');
+    assert.match(strip()!.attrs.get('aria-label')!, /starting with the current turn: White, Black, Black, White/);
 
     settings.tps = 'x5/x5/x5/x5/x5 1 2'; // White instead of the usual Black at ply 2.
     const state = initialState(settings);

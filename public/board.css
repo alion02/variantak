@@ -25,12 +25,10 @@
 
 /* Turn indicator and flat count */
 .tak-turn { grid-column: 2; grid-row: 1; position: relative; }
-.tak-turn-order { display: flex; align-items: center; justify-content: center; gap: 0.09em; height: 1em; color: var(--axis-text); }
-.tak-turn-order small { font-size: 0.6em; margin-right: 0.25em; }
-.tak-turn-order span { box-sizing: border-box; width: 0.63em; height: 0.63em; border: 1px solid #888; }
-.tak-turn-order span:first-of-type { margin-right: 0.18em; outline: 1px solid var(--axis-text); }
-.tak-turn-order .p1 { background: white; }
-.tak-turn-order .p2 { background: black; }
+.tak-turn-order { display: grid; grid-template-columns: repeat(20, 1fr); gap: 0; height: calc(var(--tak-board) / 20); }
+.tak-turn-order span { width: 100%; height: 100%; }
+.tak-turn-order .p1 { background: var(--q-color-player1); }
+.tak-turn-order .p2 { background: var(--q-color-player2); }
 .tak-turn-names { display: flex; height: 1.75em; line-height: 1.75em; overflow: hidden; text-align: left; }
 .tak-bar { position: relative; overflow: hidden; white-space: nowrap; min-width: 0; }
 .tak-bar.p1 { background: var(--q-color-player1); color: var(--p1-text); }
