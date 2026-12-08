@@ -103,7 +103,7 @@ test('a later impossible reservation truncates the recorded spread and drops the
   state = runKungFu(run, state, s, 4050)[0].state;
   const completed = runKungFu(run, state, s, 4100)[0];
   assert.deepEqual(completed.action, { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] });
-  assert.equal(completed.label, 'Spread stopped');
+  assert.ok(!('label' in completed));
   assert.deepEqual(completed.state.board['1,0'].map(p => p.kind), ['F', 'C']);
   assert.equal(run.flights.length, 0);
 });
@@ -360,7 +360,7 @@ test('split kung-fu timings and torus apply per player and stack controller', ()
   submitKungFu(run, state, s, flatAt(1, 'C', 2), 'B', 4820);
   state = runKungFu(run, state, s, 4820)[0].state;
   const stopped = runKungFu(run, state, s, 4880)[0];
-  assert.equal(stopped.label, 'Spread stopped');
+  assert.deepEqual(stopped.spread?.drops, [{ at: { x: 1, y: 1 }, count: 2 }]);
   assert.equal(stopped.state.board['1,1'].at(-1)?.color, 'W');
   assert.equal(run.squares['1,1'], 5080);
 });

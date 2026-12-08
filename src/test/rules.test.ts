@@ -251,6 +251,26 @@ test('duck must move to an empty different square and totally blocks a spread', 
   assert.throws(() => applyAction(start, kung, place(0, 1)), /duck/);
 });
 
+test('doubled and Thue-Morse move the duck exactly when a run hands over to the other color', () => {
+  const moves = [place(0, 0), place(1, 0), spread(p(1, 0), [2, 0, 1]), spread(p(0, 0), [0, 1, 1]),
+    place(3, 0), place(4, 0), place(1, 1)];
+  for (const [order, turns] of [['doubled', 'WBBWWBBW'], ['thue-morse', 'WBBWBWWB']] as const) {
+    const s = normalizeSettings({ ...open, order, sides: { W: { duck: true }, B: { duck: true } } });
+    let state = initialState(s);
+    for (const [i, move] of moves.entries()) {
+      const handoff = turns[i] !== turns[i + 1];
+      const duck = p(i % 5, 4);
+      const withDuck = { ...move, duck };
+      assert.throws(() => applyAction(state, s, handoff ? move : withDuck), /duck/, `${order} ply ${i}`);
+      const next = applyAction(state, s, handoff ? withDuck : move);
+      assert.deepEqual(next.duck, handoff ? duck : state.duck);
+      assert.equal(next.duckBy, handoff ? state.turn : state.duckBy);
+      assert.equal(next.turn, turns[i + 1]);
+      state = next;
+    }
+  }
+});
+
 test('flat outcomes include komi and honor asymmetric termination triggers', () => {
   const s = normalizeSettings({ ...open, size: 3, komi: 0.5, sides: {
     W: { stones: 1, flatOut: false, fill: false }, B: { stones: 1 },

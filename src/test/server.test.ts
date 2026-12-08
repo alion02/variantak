@@ -637,6 +637,34 @@ test('simultak fog blind probes do not dodge the swap opening', async t => {
   assert.deepEqual(after.state.board['1,1'], [{ color: 'W', kind: 'S' }]);
 });
 
+test('fogged doubled actions spend a blind probe without moving or revealing the duck', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ order: 'doubled' });
+  for (const side of Object.values(s.sides)) side.fog = side.duck = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  const duck = { x: 4, y: 4 };
+  await a(`${game}/action`, 'POST', { action: { ...flat(0), duck } });
+  // An early relocation is illegal regardless of whether the placement would hit the hidden duck.
+  await b(`${game}/action`, 'POST', { action: { ...flat(4, 4), duck: { x: 3, y: 3 } } }, 400);
+  await b(`${game}/action`, 'POST', { action: flat(4, 4) });
+  const probed = (await b<View>(game)).state;
+  assert.equal(probed.ply, 2);
+  assert.equal(probed.turn, 'B');
+  assert.equal(probed.duck, undefined);
+  assert.deepEqual(probed.board, {});
+  // Black now owes the duck. Choosing White's hidden stone forfeits the whole action.
+  await b(`${game}/action`, 'POST', { action: flat(2, 2) }, 400);
+  await b(`${game}/action`, 'POST', { action: { ...flat(2, 2), duck: { x: 0, y: 0 } } });
+  const after = (await a<View>(game)).state;
+  assert.equal(after.turn, 'W');
+  assert.deepEqual(after.duck, duck);
+  assert.equal(after.duckBy, 'W');
+  assert.deepEqual((await b<View>(game)).state.board, {});
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();

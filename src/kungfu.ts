@@ -16,7 +16,7 @@ export type KungFu = {
   pending: Pending[];
   serial: number;
 };
-export type KungFuChange = { state: State; actor: Color; action?: Action; spread?: SpreadView; label?: string; flights: FlightView[] };
+export type KungFuChange = { state: State; actor: Color; action?: Action; spread?: SpreadView; flights: FlightView[] };
 export type KungFuView = Pick<KungFu, 'startAt' | 'placements' | 'squares'> & {
   flights: FlightView[];
   /** The viewer's own queued moves. */
@@ -237,7 +237,6 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
     actor,
     action: executed,
     spread: { id: serial, from: action.from, drops, carry },
-    ...(remaining.length ? { label: 'Spread stopped' } : {}),
   };
 }
 

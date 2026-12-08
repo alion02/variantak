@@ -9,6 +9,22 @@ const entryAt = (timeline: Timeline, x: number, y: number) => {
   return { state: applyAction(old, settings, action), actor: old.turn, action };
 };
 
+test('review reuses its step index until a move, takeback or replacement history changes it', () => {
+  const start = { state: initialState(settings) };
+  const timeline = new Timeline([start]);
+  timeline.append(entryAt(timeline, 0, 0), 'a1', true);
+  const steps = timeline.stepIndices;
+  timeline.move(0);
+  assert.equal(timeline.stepIndices, steps);
+  timeline.stepBy(1);
+  timeline.undo(true);
+  assert.deepEqual(timeline.stepIndices, [0]);
+  timeline.append(entryAt(timeline, 1, 0), 'b1', true);
+  assert.deepEqual(timeline.stepIndices, [0, 1]);
+  timeline.syncMain([start, { state: start.state }]); // Same length, but the second frame is not a move.
+  assert.deepEqual(timeline.stepIndices, [0]);
+});
+
 test('sandbox forks on rewind and retains the entire main line', () => {
   const timeline = new Timeline(openingDemo());
   assert.equal(timeline.cursor, 14);
@@ -325,8 +341,66 @@ test('notation and entryLabel show snak paths without repeating unchanged direct
   assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');
   assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3 (conflict)');
   assert.equal(entryLabel({ state: dummy, label: 'Conflict' }, settings), 'Conflict');
-  assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1> (spread stopped)');
+  assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1>');
   assert.equal(entryLabel({ state: dummy }, settings), 'Hidden move');
+});
+
+test('doubled and Thue-Morse pair each turn without holes regardless of White/Black order', () => {
+  const expected = {
+    doubled: [
+      { moveNum: 1, W: 1, B: 2 },
+      { moveNum: 2, W: 4, B: 3 },
+      { moveNum: 3, W: 5, B: 6 },
+      { moveNum: 4, W: 8, B: 7 },
+    ],
+    'thue-morse': [
+      { moveNum: 1, W: 1, B: 2 },
+      { moveNum: 2, W: 4, B: 3 },
+      { moveNum: 3, W: 6, B: 5 },
+      { moveNum: 4, W: 7, B: 8 },
+    ],
+  };
+  for (const order of ['doubled', 'thue-morse'] as const) {
+    const s = { ...settings, order };
+    const entries: Entry[] = [{ state: initialState(s) }];
+    for (let i = 0; i < 8; i++) {
+      const state = entries[i].state;
+      const action = { type: 'place', kind: 'F', at: { x: i % 4, y: Math.floor(i / 4) } } as const;
+      entries.push({ action, actor: state.turn, state: applyAction(state, s, action) });
+    }
+    assert.deepEqual(moveRows(entries, order), expected[order]);
+
+    const timeline = new Timeline(entries);
+    timeline.move(2);
+    const firstState = timeline.current.state;
+    const firstAction = { type: 'place', kind: 'F', at: { x: 4, y: 0 } } as const;
+    timeline.append({ action: firstAction, actor: firstState.turn, state: applyAction(firstState, s, firstAction) }, 'e1', false, s);
+    assert.equal(timeline.branches[0].head, '2… e1');
+    assert.deepEqual(moveRows(timeline.entries, order).at(-1), { moveNum: 2, B: 3 });
+
+    const secondState = timeline.current.state;
+    const secondAction = { type: 'place', kind: 'F', at: { x: 4, y: 1 } } as const;
+    timeline.append({ action: secondAction, actor: secondState.turn, state: applyAction(secondState, s, secondAction) }, 'e2', false, s);
+    assert.deepEqual(moveRows(timeline.entries, order).at(-1), { moveNum: 2, W: 4, B: 3 });
+  }
+});
+
+test('alternating odd-ply TPS and kung-fu separate turns, while simultak keeps rounds together', () => {
+  const base = initialState(settings);
+  const entries: Entry[] = [{ state: base }, ...(['W', 'W', 'B'] as const).map((actor, i) => ({
+    state: { ...base, ply: i + 1 }, actor,
+  }))];
+  assert.deepEqual(moveRows(entries, 'kung-fu'), [{ moveNum: 1, W: 1 }, { moveNum: 1, W: 2 }, { moveNum: 2, B: 3 }]);
+  // As if starting from a Black-to-move TPS (odd ply), then resolving a W/B round.
+  assert.deepEqual(moveRows(entries.slice(1), 'simultak'), [{ moveNum: 1, W: 1, B: 2 }]);
+  // In alternating from a Black-to-move TPS (ply 1), Black finishes turn 1 and White starts turn 2.
+  const oddAlt: Entry[] = [
+    { state: { ...base, ply: 1, turn: 'B' } },
+    { state: { ...base, ply: 2, turn: 'W' }, actor: 'B' },
+    { state: { ...base, ply: 3, turn: 'B' }, actor: 'W' },
+    { state: { ...base, ply: 4, turn: 'W' }, actor: 'B' },
+  ];
+  assert.deepEqual(moveRows(oddAlt, 'alternating'), [{ moveNum: 1, B: 1 }, { moveNum: 2, W: 2, B: 3 }]);
 });
 
 test('kung-fu spread resolves in place in sidebar move rows from takeoff through each drop', () => {
@@ -381,11 +455,11 @@ test('kung-fu spread resolves in place in sidebar move rows from takeoff through
   assert.equal(entryLabel({ state: base, actor: 'W', spread: { id: 3, from: b3, drops: [{ at: c3, count: 1 }], to: { x: 3, y: 2 }, carry: 3 } }, s), '3b3>1…');
 
   // Live resolution updates Row 1 White in place without shifting later moves or duplicating move numbers
-  assert.deepEqual(moveRows([e0, e1]), [{ moveNum: 1, W: 1 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3]), [{ moveNum: 1, W: 1, B: 2 }, { moveNum: 2, W: 3 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3, e4]), [{ moveNum: 1, W: 4, B: 2 }, { moveNum: 2, W: 3 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5]), [{ moveNum: 1, W: 5, B: 2 }, { moveNum: 2, W: 3 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5, e6, e7, e8]), [
+  assert.deepEqual(moveRows([e0, e1], s.order), [{ moveNum: 1, W: 1 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3], s.order), [{ moveNum: 1, W: 1, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4], s.order), [{ moveNum: 1, W: 4, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5], s.order), [{ moveNum: 1, W: 5, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5, e6, e7, e8], s.order), [
     { moveNum: 1, W: 6, B: 2 },
     { moveNum: 2, W: 3, B: 7 },
     { moveNum: 3, W: 8 },

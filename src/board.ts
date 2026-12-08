@@ -1,5 +1,6 @@
 import {
-  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, isLegalSpreadPrefix, key, legalSpreadSteps, opposite, settleFlights, swapPending,
+  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, isLegalSpreadPrefix,
+  key, legalSpreadSteps, needsDuck, opposite, scheduledTurn, settleFlights, swapPending,
 } from './rules.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
@@ -82,6 +83,12 @@ function signature(value: unknown): string {
     const obj = v as Record<string, unknown>;
     return Object.fromEntries(Object.keys(obj).sort().map(k => [k, obj[k]]));
   });
+}
+/** Rise within the displayed pile: the carryable top starts back at square level. */
+function stackRise(kind: Kind, z: number, total: number, carry: number): number {
+  const small = Math.max(0, total - carry);
+  const level = z < small ? z : z - small;
+  return SPACING * (kind === 'S' && total > 1 ? level - 1 : level);
 }
 function komiText(komi: number): string {
   const abs = Math.abs(komi);
@@ -545,10 +552,6 @@ export class Board {
     return this.options!.banned?.some(a => actionId(a, this.settings, this.actor) === id) ?? false;
   }
 
-  private needsDuck(action: Action): boolean {
-    return this.side.duck && (action.type === 'place' || action.type === 'spread' && this.settings.order !== 'kung-fu');
-  }
-
   /** Legal duck squares after an action, or an error if the action itself is illegal. */
   private duckChoices(action: Action): { state?: State; targets: Set<string>; error?: string } {
     const trial = this.preview(action, true);
@@ -572,9 +575,9 @@ export class Board {
   }
 
   private propose(action: Action): boolean {
-    const needsDuck = this.needsDuck(action);
-    if (!needsDuck && this.isBanned(action)) { this.status('That move is unavailable this round.'); return false; }
-    if (needsDuck) {
+    const moveDuck = needsDuck(this.settledState, this.settings, this.actor, action.type);
+    if (!moveDuck && this.isBanned(action)) { this.status('That move is unavailable this round.'); return false; }
+    if (moveDuck) {
       const { state, targets, error } = this.duckChoices(action);
       if (!state) { this.status(error ?? 'Illegal move.'); return false; }
       if (targets.size) {
@@ -807,7 +810,7 @@ export class Board {
         square,
         left: coords ? label : 0,
         right: reserves && !vertical ? 1.75 * square : 0,
-        top: prefs.turn !== false ? label * 2.2 / 1.4 : 0,
+        top: prefs.turn !== false ? label * (this.settings.order === 'thue-morse' ? 3.2 : 2.2) / 1.4 : 0,
         bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
       };
     };
@@ -874,12 +877,7 @@ export class Board {
     const carry = Math.max(1, this.settings.sides[owner.color].carry);
     const total = pieces.length + held.length;
     const overflow = Math.max(0, total - 10 - carry);
-    const rise = (piece: Piece, z: number) => {
-      let y = SPACING * z;
-      if (total > carry && z >= total - carry) y -= SPACING * (total - carry);
-      if (piece.kind === 'S' && total > 1) y -= SPACING;
-      return y;
-    };
+    const rise = (piece: Piece, z: number) => stackRise(piece.kind, z, total, carry);
     pieces.forEach((piece, z) => {
       if (z < overflow) return;
       const small = total - z > carry;
@@ -1042,10 +1040,11 @@ export class Board {
     }
   }
 
-  /** Keep a reserve ghost above the full-size part of its destination stack. */
-  private placementRise(at: Pos): number {
-    const stack = this.stackAt(at);
-    return SPACING * Math.min(stack.length, Math.max(1, this.carry));
+  /** Draw the ghost where the new top stone will sit once the destination pile is laid out. */
+  private placementGhost(layer: HTMLElement, at: Pos, piece: Piece) {
+    const z = this.stackAt(at).length;
+    const rise = stackRise(piece.kind, z, z + 1, Math.max(1, this.settings.sides[piece.color].carry));
+    this.put(layer, this.piece(piece, { ghost: true }), this.point(at), rise, 1);
   }
 
   /** Ghosts preview what a click on the hovered square does. */
@@ -1073,13 +1072,13 @@ export class Board {
       if (!target || !next || same(target, this.current(this.draft))) return;
       cell.classList.add('is-aim');
       this.aimCell = cell;
-      this.put(layer, this.piece(next, { ghost: true }), this.point(target), this.placementRise(target), 1);
+      this.placementGhost(layer, target, next);
       return;
     }
     if (!cell.classList.contains('is-legal')) return;
     const kind = this.placementAt(hovered, false);
     if (kind && !this.samePlacement(hovered, kind)) {
-      this.put(layer, this.piece({ color: this.reserveColor, kind }, { ghost: true }), this.point(hovered), this.placementRise(hovered), 1);
+      this.placementGhost(layer, hovered, { color: this.reserveColor, kind });
     }
   }
 
@@ -1252,6 +1251,20 @@ export class Board {
       mark.style.width = `${(color === 'W' ? share : 100 - share).toFixed(2)}%`;
       track.append(mark);
     }
+    if (settings.order === 'thue-morse' && !state.result) {
+      const strip = element('div', 'tak-turn-order');
+      strip.append(element('small', '', 'Now'));
+      const sequence: string[] = [];
+      for (let offset = 0; offset < 16 && Number.isSafeInteger(state.ply + offset); offset++) {
+        const color = scheduledTurn(state.ply, state.turn, settings.order, offset);
+        sequence.push(COLORS[color]);
+        strip.append(element('span', `p${PLAYER[color]}`));
+      }
+      strip.title = `Thue-Morse turn order, starting now: ${sequence.join(', ')}`;
+      strip.setAttribute('role', 'img');
+      strip.setAttribute('aria-label', strip.title);
+      section.append(strip);
+    }
     section.append(bars, track);
     return section;
   }
@@ -1341,7 +1354,7 @@ export class Board {
       const { action } = premove;
       if (action.type === 'place') {
         const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
-        this.put(layer, this.piece({ color, kind: action.kind }, { ghost: true }), this.point(action.at), this.placementRise(action.at), 1);
+        this.placementGhost(layer, action.at, { color, kind: action.kind });
         if (action.duck) this.put(layer, this.piece('duck', { ghost: true }), this.point(action.duck), 0, 1);
       } else if (action.type === 'spread') {
         // While its stack is in hand, the queued spread is about to be replaced or withdrawn.

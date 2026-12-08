@@ -73,25 +73,27 @@ export function entryLabel(entry: Entry, settings: Settings): string {
   const move = entry.action ? notation(entry.action, settings, entry.actor)
     : entry.spread ? formatSpread(entry.spread.from, entry.spread.drops, settings, entry.actor, entry.spread.to, entry.spread.carry)
     : undefined;
-  if (move && entry.label) return `${move} (${entry.label.toLowerCase()})`;
-  if (entry.label) return entry.label;
+  // Older replays annotated interrupted flights; show just the executed drops.
+  const label = entry.label === 'Spread stopped' ? undefined : entry.label;
+  if (move && label) return `${move} (${label.toLowerCase()})`;
+  if (label) return label;
   if (move) return move;
   return 'Hidden move';
 }
 
-/** Whether an entry is a move or terminal event rather than an intermediate kung-fu flight frame. */
-export function isStepEntry(entries: readonly Entry[], index: number): boolean {
-  if (index <= 0) return index === 0 && entries.length > 0;
+/** Only the latest frame of each spread is a step. Batch callers track later ids in one reverse pass. */
+export function isStepEntry(entries: readonly Entry[], index: number, laterSpreads?: ReadonlySet<number>): boolean {
   const entry = entries[index];
-  if (!entry) return false;
+  if (!entry || index === 0) return !!entry;
   if (entry.spread) {
+    if (laterSpreads) return !laterSpreads.has(entry.spread.id);
     for (let i = index + 1; i < entries.length; i++) if (entries[i].spread?.id === entry.spread.id) return false;
     return true;
   }
   return !!(entry.action || entry.label || entry.state.result || entry.state.ply !== entries[index - 1].state.ply);
 }
 
-export function moveRows(entries: readonly Entry[]): MoveRow[] {
+export function moveRows(entries: readonly Entry[], order: Settings['order'] = 'alternating'): MoveRow[] {
   const firstBySpread = new Map<number, number>();
   const latestBySpread = new Map<number, number>();
   for (let i = 1; i < entries.length; i++) {
@@ -124,7 +126,9 @@ export function moveRows(entries: readonly Entry[]): MoveRow[] {
       continue;
     }
     const color = entry.actor ?? entries[i - 1].state.turn;
-    if (row && (row[color] !== undefined || (color === 'W' && row.B !== undefined))) {
+    // Pair White and Black within the same turn regardless of who acted first;
+    // keep both actions of a Simultak round together even from an odd-ply TPS.
+    if (row && (row[color] !== undefined || (order !== 'simultak' && row.moveNum !== moveNum))) {
       rows.push(row);
       row = undefined;
     }
@@ -164,6 +168,7 @@ export function openingDemo(): Entry[] {
 export class Timeline {
   private lines: Branch[] = [];
   private serial = 0;
+  private stepCache?: { entries: Entry[]; tip?: Entry; indices: number[] };
   selected = 0;
   index = -1;
   time?: number;
@@ -185,22 +190,37 @@ export class Timeline {
     });
   }
 
-  get stepIndices(): number[] {
-    const entries = this.entries;
+  get stepIndices(): readonly number[] {
+    const entries = this.entries, tip = entries.at(-1);
+    // Online snapshots replace the array; local moves and takebacks change its tip.
+    if (this.stepCache?.entries === entries && this.stepCache.tip === tip) return this.stepCache.indices;
     const out: number[] = [];
-    for (let i = 0; i < entries.length; i++) if (isStepEntry(entries, i)) out.push(i);
-    return out;
+    const seen = new Set<number>();
+    // Only the latest frame of each spread is a step. A reverse pass avoids
+    // searching the remaining history for every flight in a long replay.
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (isStepEntry(entries, i, seen)) out.push(i);
+      const id = entries[i].spread?.id;
+      if (id !== undefined) seen.add(id);
+    }
+    this.stepCache = { entries, tip, indices: out.reverse() };
+    return this.stepCache.indices;
+  }
+
+  stepPosition(steps: readonly number[]): number {
+    const cursor = this.cursor;
+    let hi = steps.length, lo = 0;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (steps[mid] <= cursor) lo = mid + 1;
+      else hi = mid;
+    }
+    return Math.max(0, lo - 1);
   }
 
   get activeStep(): number {
-    const cursor = this.cursor;
     const steps = this.stepIndices;
-    let active = steps[0] ?? 0;
-    for (const s of steps) {
-      if (s <= cursor) active = s;
-      else break;
-    }
-    return active;
+    return steps[this.stepPosition(steps)] ?? 0;
   }
 
   timeRange(liveEnd?: number): { start: number; end: number; current: number } | undefined {
@@ -232,8 +252,8 @@ export class Timeline {
       this.move(delta < 0 ? 0 : this.entries.length - 1);
       return;
     }
-    const active = this.activeStep;
-    const pos = Math.max(0, steps.indexOf(active));
+    const pos = this.stepPosition(steps);
+    const active = steps[pos];
     if (delta < 0) {
       const activeAt = this.entries[active]?.at;
       const afterActive = this.cursor > active || (this.time !== undefined && activeAt !== undefined && this.time > activeAt);

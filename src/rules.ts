@@ -417,8 +417,9 @@ export function swapPending(state: State, settings: Settings, actor: Color): boo
   return state.ply < 2;
 }
 
+type ScheduledOrder = Exclude<Settings['order'], 'simultak' | 'kung-fu'>;
 
-function orderedColor(ply: number, order: Settings['order']): Color {
+function orderedColor(ply: number, order: ScheduledOrder): Color {
   if (order === 'doubled') return ply % 4 === 1 || ply % 4 === 2 ? 'B' : 'W';
   if (order === 'thue-morse') {
     let odd = false;
@@ -428,11 +429,15 @@ function orderedColor(ply: number, order: Settings['order']): Color {
   return ply % 2 ? 'B' : 'W';
 }
 
+/** The actor at a scheduled offset, relative to the actual turn (a TPS can invert the colors). */
+export function scheduledTurn(ply: number, actor: Color, order: ScheduledOrder, offset: number): Color {
+  return orderedColor(ply, order) === orderedColor(ply + offset, order) ? actor : opposite(actor);
+}
+
 function nextTurn(state: State, settings: Settings, actor: Color, options: ApplyOptions): Color {
   const { order } = settings;
   if (options.deferTurn || order === 'simultak' || order === 'kung-fu') return state.turn;
-  // Preserve an explicitly supplied TPS turn even if its color differs from the schedule.
-  return orderedColor(state.ply, order) === orderedColor(state.ply + 1, order) ? actor : opposite(actor);
+  return scheduledTurn(state.ply, actor, order, 1);
 }
 
 function sandwich(state: State, settings: Settings, actor: Color): boolean {
@@ -462,8 +467,12 @@ export function duckKnown(state: State, settings: Settings, color: Color, visibl
   return !!state.duck && (visible.has(key(state.duck)) || state.duckBy === color);
 }
 
-function needsDuck(settings: Settings, actor: Color, type: Action['type']): boolean {
-  return settings.sides[actor].duck && (type === 'place' || (type === 'spread' && settings.order !== 'kung-fu'));
+export function needsDuck(state: State, settings: Settings, actor: Color, type: Action['type']): boolean {
+  const { order } = settings;
+  if (!settings.sides[actor].duck) return false;
+  // Use the scheduled handoff even in previews, where turn advancement is deferred.
+  if ((order === 'doubled' || order === 'thue-morse') && scheduledTurn(state.ply, actor, order, 1) === actor) return false;
+  return type === 'place' || (type === 'spread' && order !== 'kung-fu');
 }
 
 function* duckTargets(state: State, settings: Settings): Generator<Pos> {
@@ -628,6 +637,9 @@ export function applyAction(
     // The caller swaps seats. Consuming the offer does not consume Black's board move.
     return { ...state, last: [] };
   }
+  const moveDuck = needsDuck(state, settings, actor, action.type);
+  // This restriction is public even when a blind placement would forfeit the action.
+  if (!options.skipDuck && !moveDuck && action.duck !== undefined) throw new Error('Cannot move the duck on this action');
   if (action.type === 'pass') {
     // Exhaustion depends on the round's conflict bans, which are owned by the caller.
     if (settings.order !== 'simultak') throw new Error('Cannot pass');
@@ -667,21 +679,17 @@ export function applyAction(
     throw new Error('Invalid action');
   }
 
-  if (!options.skipDuck) {
-    if (needsDuck(settings, actor, action.type)) {
-      if (action.duck === undefined) {
-        // If the action fills the last playable square, there is nowhere to move the duck.
-        if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result) throw new Error('Choose an empty square for the duck');
-      } else {
-        const p = at(action.duck, settings, actor);
-        if (!playable(p, settings) || duckAt(state, p) || next.board[key(p)]?.length) {
-          throw new Error('The duck needs a new empty square');
-        }
-        next.duck = p;
-        next.duckBy = actor;
+  if (!options.skipDuck && moveDuck) {
+    if (action.duck === undefined) {
+      // If the action fills the last playable square, there is nowhere to move the duck.
+      if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result) throw new Error('Choose an empty square for the duck');
+    } else {
+      const p = at(action.duck, settings, actor);
+      if (!playable(p, settings) || duckAt(state, p) || next.board[key(p)]?.length) {
+        throw new Error('The duck needs a new empty square');
       }
-    } else if (action.duck !== undefined) {
-      throw new Error('Cannot move the duck on this action');
+      next.duck = p;
+      next.duckBy = actor;
     }
   }
   const footprint = options.skipDuck && action.duck !== undefined ? { ...action, duck: undefined } : action;
@@ -831,9 +839,9 @@ export function hasLegalAction(state: State, settings: Settings, color: Color, b
   const allowed = (action: Action) => !ids.has(actionId(action, settings, color));
   const options = { ignoreTurn: true, deferEnd: true, deferTurn: true, strictFog: true };
   const test = (action: Action): boolean => {
-    if (!needsDuck(settings, color, action.type) && !allowed(action)) return false;
     try {
-      if (!needsDuck(settings, color, action.type)) {
+      if (!needsDuck(state, settings, color, action.type)) {
+        if (!allowed(action)) return false;
         applyAction(state, settings, action, color, options);
         return true;
       }

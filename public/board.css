@@ -25,6 +25,12 @@
 
 /* Turn indicator and flat count */
 .tak-turn { grid-column: 2; grid-row: 1; position: relative; }
+.tak-turn-order { display: flex; align-items: center; justify-content: center; gap: 0.09em; height: 1em; color: var(--axis-text); }
+.tak-turn-order small { font-size: 0.6em; margin-right: 0.25em; }
+.tak-turn-order span { box-sizing: border-box; width: 0.63em; height: 0.63em; border: 1px solid #888; }
+.tak-turn-order span:first-of-type { margin-right: 0.18em; outline: 1px solid var(--axis-text); }
+.tak-turn-order .p1 { background: white; }
+.tak-turn-order .p2 { background: black; }
 .tak-turn-names { display: flex; height: 1.75em; line-height: 1.75em; overflow: hidden; text-align: left; }
 .tak-bar { position: relative; overflow: hidden; white-space: nowrap; min-width: 0; }
 .tak-bar.p1 { background: var(--q-color-player1); color: var(--p1-text); }
@@ -183,7 +189,8 @@
 .tak-piece-count { position: absolute; left: 0; right: 0; bottom: 25%; height: 50%; display: flex; align-items: center; justify-content: center; font-size: min(0.16em, 15px); font-weight: 700; }
 
 /* Reserves: one strip per colour, capstones at the far end, flats in a pile. */
-.tak-reserves { position: relative; display: flex; background: var(--q-color-board3); }
+/* Keep even the top reserve stone and cooldown below the grid's overlapping void tiles. */
+.tak-reserves { position: relative; z-index: 1; display: flex; background: var(--q-color-board3); }
 .tak-board.horizontal .tak-reserves { grid-column: 3; grid-row: 2; width: calc(1.75 * var(--tak-sq)); height: var(--tak-board); }
 .tak-board.vertical .tak-reserves { grid-column: 2; grid-row: 4; width: var(--tak-board); height: calc(1.1 * var(--tak-sq)); margin-bottom: var(--tak-label); }
 .tak-reserve { position: relative; flex: 1 1 0; min-width: 0; display: flex; }

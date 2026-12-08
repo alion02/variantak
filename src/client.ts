@@ -46,8 +46,7 @@ let moveTiming: number | undefined;
 let localKungColor: Color = 'W';
 let analysisColor: Color | undefined;
 let statusText = '';
-let focusHistory = '';
-let replayHTML = '';
+let renderMoves: ReturnType<typeof mountMoves> | undefined;
 let historyQuery = '';
 let historyMine = false;
 const historyPageSize = 50;
@@ -289,7 +288,7 @@ function defaultStatus() {
 }
 function shell() {
   const isSandbox = page === 'sandbox';
-  statusText = ''; replayHTML = ''; focusHistory = '';
+  statusText = '';
   main.innerHTML = `<div class="game-layout">
     <section class="board-stage" aria-label="Tak table"><div class="board-host" id="board-host"></div>
       <div class="board-tools"><button type="button" class="sm" id="flip-board" title="Flip board">Flip</button><button type="button" class="sm" id="toggle-coords" title="Coordinates">XY</button><button type="button" class="sm" id="toggle-roads" title="Road connections">Rd</button>${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : '<button type="button" class="sm" id="copy-room" title="Copy room link">Link</button>'}</div>
@@ -313,6 +312,7 @@ function shell() {
     </aside>
   </div>`;
   board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
+  renderMoves = mountMoves($('#move-table'));
   $('#table-help').onclick = help;
   $('#room-meta').addEventListener('click', event => {
     const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-undo]');
@@ -340,7 +340,7 @@ function shell() {
 }
 function resetSandbox() {
   board?.cancel();
-  sandbox = new Timeline(openingDemo()); timeline = sandbox; focusHistory = ''; replayHTML = ''; renderTable();
+  sandbox = new Timeline(openingDemo()); timeline = sandbox; renderTable();
   notify('Sandbox reset.');
 }
 function syncPieces() {
@@ -387,39 +387,55 @@ function scrubTime(at: number, endAt: number) {
   if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
   renderTable();
 }
-function renderMoves(entries: Entry[]) {
-  const settings = boardSettings();
-  const rows = moveRows(entries);
-  const activeStep = timeline.activeStep;
-  const cell = (i?: number, span = false) => i === undefined ? '<td>-</td>'
-    : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${i}"${activeStep === i ? ' aria-current="step"' : ''}>${esc(entryLabel(entries[i], settings))}</button></td>`;
-  let prevNum = 0;
-  const body = rows.length ? rows.map(r => {
-    const label = r.moveNum !== prevNum ? `${r.moveNum}.` : '';
-    prevNum = r.moveNum;
-    return `<tr><td>${label}</td>${r.span !== undefined ? cell(r.span, true) : `${cell(r.W)}${cell(r.B)}`}</tr>`;
-  }).join('') : '<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>';
-  const contents = `<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${body}</tbody></table>`;
-  const table = $('#move-table');
-  if (contents !== replayHTML) {
-    const oldScroll = table.scrollTop;
-    const focus = table.contains(document.activeElement) && document.activeElement?.matches(':focus-visible')
-      ? (document.activeElement as HTMLElement).dataset.step : undefined;
-    table.innerHTML = replayHTML = contents;
-    table.scrollTop = oldScroll;
-    if (focus) table.querySelector<HTMLButtonElement>(`[data-step="${focus}"]`)?.focus({ preventScroll: true });
-    table.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(b => b.onclick = () => selectPosition(Number(b.dataset.step)));
-  }
-  const cursorKey = `${timeline.selected}:${activeStep}:${entries.length}`;
-  if (cursorKey !== focusHistory) {
-    focusHistory = cursorKey;
-    const current = table.querySelector<HTMLElement>('[aria-current]');
+function mountMoves(table: HTMLElement) {
+  table.innerHTML = '<table><thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody></tbody></table>';
+  const body = table.querySelector('tbody')!;
+  table.onclick = event => {
+    const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-step]');
+    if (button) selectPosition(Number(button.dataset.step));
+  };
+  let previous: Entry[] | undefined, tip: Entry | undefined;
+  let rows: string[] = [];
+  let current: HTMLButtonElement | null = null;
+  let cursorKey = '';
+  return (entries: Entry[], activeStep: number) => {
+    // Scrubbing and no-change room updates only move the highlight. Sandbox and
+    // analysis can append/pop on the same array, so check its tip as well.
+    if (entries !== previous || entries.at(-1) !== tip) {
+      const settings = boardSettings();
+      const cell = (i?: number, span = false) => i === undefined ? '<td>-</td>'
+        : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${i}">${esc(entryLabel(entries[i], settings))}</button></td>`;
+      let prevNum = 0;
+      const next = moveRows(entries, settings.order).map(r => {
+        const label = r.moveNum !== prevNum ? `${r.moveNum}.` : '';
+        prevNum = r.moveNum;
+        return `<tr><td>${label}</td>${r.span !== undefined ? cell(r.span, true) : cell(r.W) + cell(r.B)}</tr>`;
+      });
+      if (!next.length) next.push('<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>');
+      const focus = table.contains(document.activeElement) && document.activeElement?.matches(':focus-visible')
+        ? (document.activeElement as HTMLElement) : undefined;
+      // A flight can resolve in an earlier row. Patch those rows and the tail,
+      // without replacing the rest of the scrollable, keyboard-accessible list.
+      for (let i = 0; i < Math.min(rows.length, next.length); i++) {
+        if (rows[i] !== next[i]) body.rows[i].outerHTML = next[i];
+      }
+      while (body.rows.length > next.length) body.deleteRow(-1);
+      if (next.length > rows.length) body.insertAdjacentHTML('beforeend', next.slice(rows.length).join(''));
+      if (focus?.dataset.step && !focus.isConnected) table.querySelector<HTMLButtonElement>(`[data-step="${focus.dataset.step}"]`)?.focus({ preventScroll: true });
+      previous = entries; tip = entries.at(-1); rows = next;
+    }
+    const key = `${timeline.selected}:${activeStep}:${entries.length}`;
+    if (cursorKey === key && (!current || current.isConnected)) return;
+    cursorKey = key;
+    current?.removeAttribute('aria-current');
+    current = activeStep ? table.querySelector<HTMLButtonElement>(`[data-step="${activeStep}"]`) : null;
     if (current) {
+      current.setAttribute('aria-current', 'step');
       const diff = current.getBoundingClientRect().top - table.getBoundingClientRect().top;
       if (diff < 26) table.scrollTop += diff - 26;
       else if (diff + current.offsetHeight > table.clientHeight) table.scrollTop += diff + current.offsetHeight - table.clientHeight;
     } else if (activeStep === 0) table.scrollTop = 0;
-  }
+  };
 }
 function renderTable() {
   if (!board || (page !== 'sandbox' && !game)) return;
@@ -437,17 +453,17 @@ function renderTable() {
   const turn = (game?.status === 'finished' || timeline.selected) && turnless && who ? who : state.turn;
   const prestart = game?.runtime && game.runtime.startAt > serverNow() && !reviewing && game.status === 'live';
   const steps = timeline.stepIndices;
-  const stepPos = Math.max(0, steps.indexOf(timeline.activeStep));
+  const stepPos = timeline.stepPosition(steps);
   const name = currentResult ? resultText(currentResult, !game?.local ? game?.players : undefined)
     : game?.status === 'open' ? 'Waiting for opponent'
-      : reviewing && !isDemo && game?.status === 'live' ? `Reviewing move ${stepPos}`
+      : reviewing && !isDemo && game?.status === 'live' ? `Reviewing position ${stepPos}`
         : settings.order === 'kung-fu' && game?.status === 'live' ? (prestart ? 'Starting shortly' : 'Both players active')
           : settings.order === 'simultak' && game?.status === 'live' ? (game.submitted ? 'Waiting for opponent' : game.local && who ? `${roles[who]} chooses a move` : 'Both players choose a move')
             : `${roles[turn]} to move`;
   const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Sandbox' : game?.role === 'spectator' ? 'Spectating' : who && !turnless && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
   const turnHtml = `<div class="turn-name"><span class="turn-stone${turn === 'B' ? ' black' : ''}"></span>${esc(name)}</div><span class="tag${badge === 'Your move' ? ' accent' : ''}">${badge}</span>`;
   const turnState = $('#turn-state'); if (turnState.innerHTML !== turnHtml) turnState.innerHTML = turnHtml;
-  renderMoves(entries);
+  renderMoves?.(entries, steps[stepPos] ?? 0);
   const range = $<HTMLInputElement>('#scrubber');
   const tr = timeline.timeRange(kungFuEnd());
   if (tr) {
@@ -730,15 +746,40 @@ function setPrefs(next: Prefs, sync = true) {
   }
 }
 function showRules(s: Settings) {
-  const kung = s.order === 'kung-fu';
-  const rows = ['Stones', 'Capstones', 'Carry', 'Clock', ...(kung ? ['Placement cooldown', 'Stack cooldown', 'Travel per square'] : []), 'Walls', 'Place on own stacks', 'Roads', 'Board fill', 'Flat out', 'Torus', 'Snak', 'Duck', 'Void', 'Void caps', 'Fog'];
-  const columns = (c: Color) => {
-    const v = s.sides[c];
-    return [v.stones, v.caps, v.carry, v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', ...(kung ? [`${v.placementMs} ms`, `${v.movementMs} ms`, `${v.travelMs} ms`] : []), v.walls, v.placeOnOwnStacks ?? false, v.road, v.fill, v.flatOut, v.torus, v.snak, v.duck, v.void, v.voidCaps, v.fog].map(x => typeof x === 'boolean' ? (x ? 'On' : 'Off') : String(x).replace(/^[a-z]/, c => c.toUpperCase()));
+  type Value = string | number | boolean;
+  const display = (v: Value) => typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v).replace(/^[a-z]/, c => c.toUpperCase());
+  const row = (label: string, white: Value, black: Value = white) => {
+    const cells = white === black ? `<td colspan="2">${esc(display(white))}</td>` : `<td>${esc(display(white))}</td><td>${esc(display(black))}</td>`;
+    return `<tr><th scope="row">${esc(label)}</th>${cells}</tr>`;
   };
-  const w = columns('W'), b = columns('B');
-  const mainRules = `${s.size}x${s.size} / ${orderLabels[s.order]} / ${openingLabels[s.opening]} / Komi ${s.komi}`;
-  showDialog('Game rules', `<div class="dialog-body"><p class="muted">${esc(mainRules)}</p><table class="data-table"><thead><tr><th>Rule</th><th>White</th><th>Black</th></tr></thead><tbody>${rows.map((label, i) => `<tr><th scope="row">${label}</th><td>${esc(w[i])}</td><td>${esc(b[i])}</td></tr>`).join('')}</tbody></table></div>`);
+  const perSide = (label: string, value: (side: Side) => Value) => row(label, value(s.sides.W), value(s.sides.B));
+  const rows = [
+    row('Board size', `${s.size}x${s.size}`),
+    row('Turn order', orderLabels[s.order]),
+    row('Opening', openingLabels[s.opening]),
+    row('Komi', s.komi),
+    perSide('Stones', v => v.stones),
+    perSide('Capstones', v => v.caps),
+    perSide('Carry', v => v.carry),
+    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed'),
+    ...(s.order === 'kung-fu' ? [
+      perSide('Placement cooldown', v => `${v.placementMs} ms`),
+      perSide('Stack cooldown', v => `${v.movementMs} ms`),
+      perSide('Travel per square', v => `${v.travelMs} ms`),
+    ] : []),
+    perSide('Walls', v => v.walls),
+    perSide('Place on own stacks', v => v.placeOnOwnStacks ?? false),
+    perSide('Roads', v => v.road),
+    perSide('Board fill', v => v.fill),
+    perSide('Flat out', v => v.flatOut),
+    perSide('Torus', v => v.torus),
+    perSide('Snak', v => v.snak),
+    perSide('Duck', v => v.duck),
+    perSide('Void', v => v.void),
+    perSide('Void caps', v => v.voidCaps),
+    perSide('Fog', v => v.fog),
+  ];
+  showDialog('Game rules', `<div class="dialog-body"><table class="data-table rules-table"><thead><tr><th scope="col">Rule</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 }
 function help() {
   showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
@@ -806,7 +847,7 @@ async function loadGame(id: string, version: number, report: boolean) {
     if (version !== routeVersion) return;
     if (game && err instanceof ApiError && err.status === 404) {
       // The room was removed while it was shown.
-      board?.destroy(); board = undefined; game = undefined;
+      board?.destroy(); board = undefined; renderMoves = undefined; game = undefined;
     }
     if (!game) {
       main.innerHTML = `<div class="page-wrap"><section class="panel"><h2 class="panel-head">Room unavailable</h2><div class="panel-body" role="alert"><p>${esc(err instanceof Error ? err.message : err)}. This room may be private or no longer exist.</p><a class="button" href="/" data-link>Back to lobby</a></div></section></div>`;
@@ -838,6 +879,7 @@ async function adjustWake() {
 }
 function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
+  renderMoves = undefined;
   refreshHistory = undefined;
   game = undefined; gameId = ''; pending = undefined; localKungColor = 'W'; analysisColor = undefined; ++routeVersion; clearTimeout(clockJob);
   roomTiming = moveTiming = undefined;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Board, type BoardOptions } from '../board.js';
-import { defaultSettings, initialState } from '../rules.js';
+import { applyAction, defaultSettings, initialState } from '../rules.js';
 import type { Action, Piece, Pos } from '../rules.js';
 
 class FakeClassList {
@@ -187,6 +187,44 @@ function renderedPieces(layer: FakeElement) {
   });
 }
 
+test('Thue-Morse turn strip starts with the viewed turn, including an inverted TPS schedule', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings();
+    settings.order = 'thue-morse';
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const update = (state = initialState(settings), prefs: BoardOptions['prefs'] = {}) =>
+      board.update({ state, prefs, settings, interactive: false });
+    const strip = () => root.querySelector('.tak-turn-order');
+    const colors = () => strip()?.children.filter(n => n.tagName === 'span').map(n => n.className === 'p1' ? 'W' : 'B').join('');
+    update();
+    assert.equal(colors(), 'WBBWBWWBBWWBWBBW');
+    assert.match(strip()!.attrs.get('aria-label')!, /starting now: White, Black, Black, White/);
+
+    settings.tps = 'x5/x5/x5/x5/x5 1 2'; // White instead of the usual Black at ply 2.
+    const state = initialState(settings);
+    update(state);
+    assert.equal(colors()?.slice(0, 6), 'WBWBBW');
+    assert.equal(root.querySelector('.tak-move-number')?.textContent, '2.');
+    update({ ...state, ply: 3 });
+    assert.equal(root.querySelector('.tak-move-number')?.textContent, '2.');
+    update({ ...state, ply: 4 });
+    assert.equal(root.querySelector('.tak-move-number')?.textContent, '3.');
+    update(state, { turn: false });
+    assert.equal(strip(), null);
+    update({ ...state, result: { winner: 'W', reason: 'resignation' } });
+    assert.equal(strip(), null);
+
+    settings.order = 'doubled';
+    update(state);
+    assert.equal(strip(), null);
+    assert.equal(root.querySelector('.tak-move-number')?.textContent, '2.');
+    settings.order = 'alternating';
+    update(state);
+    assert.equal(root.querySelector('.tak-move-number')?.textContent, '2.');
+    board.destroy();
+  });
+});
+
 test('kung-fu placement premove stays visible while hover hides matching piece and renders differing piece on top', () => {
   withFakeDom(({ root, docListeners, setPointTarget }) => {
     const settings = defaultSettings(5);
@@ -274,6 +312,34 @@ test('kung-fu placement premove stays visible while hover hides matching piece a
   });
 });
 
+test('a wall hover sits at the final placement height, including on a stack at or above the carry limit', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    settings.sides.W.placeOnOwnStacks = true;
+    const flat = { color: 'W', kind: 'F' } as const;
+    const wall = { color: 'W', kind: 'S' } as const;
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const location = (stone: FakeElement) => {
+      const { left, top, transform } = stone.parentElement!.style;
+      return [left, top, transform];
+    };
+    for (const depth of [0, 1, settings.sides.W.carry, settings.sides.W.carry + 2]) {
+      const state = initialState(settings);
+      state.board['1,0'] = Array(depth).fill(flat);
+      const options = { state, settings, interactive: true, prefs: { flip: true } };
+      board.update(options);
+      board.toggleKind('S');
+      const target = root.querySelectorAll('.tak-square').find(el => el.dataset.key === '1,0')!;
+      for (const fn of docListeners.get('pointermove') ?? []) fn({ target });
+      const preview = location(root.querySelector('.tak-hover')!.querySelector('.S')!);
+      board.update({ ...options, state: { ...state, board: { '1,0': [...state.board['1,0'], wall] } } });
+      assert.deepEqual(preview, location(root.querySelector('.tak-pieces')!.querySelector('.S')!), `depth ${depth}`);
+    }
+    board.destroy();
+  });
+});
+
 test('live snapshots retain unaffected squares but update adjacent roads, last move, legality and press targets', () => {
   withFakeDom(({ root, docListeners, setPointTarget }) => {
     const settings = defaultSettings(5);
@@ -314,6 +380,30 @@ test('live snapshots retain unaffected squares but update adjacent roads, last m
     board.update({ ...options, state: depleted });
     assert.ok(!untouched.classList.contains('is-legal'));
     assert.ok(root.querySelectorAll('.tak-reserve-pick').every(el => el.disabled));
+    board.destroy();
+  });
+});
+
+test('board submits the first action of a pair immediately and previews a duck on the second', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none'; settings.order = 'thue-morse';
+    settings.sides.B.duck = true;
+    const start = applyAction(initialState(settings), settings, { type: 'place', at: { x: 0, y: 0 }, kind: 'F' });
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, action => actions.push(action));
+    const click = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!.dispatch('click', { detail: 0 });
+    board.update({ state: start, settings, interactive: true });
+    click('1,0');
+    const first: Action = { type: 'place', at: { x: 1, y: 0 }, kind: 'F' };
+    assert.deepEqual(actions, [first]);
+
+    board.update({ state: applyAction(start, settings, first), settings, interactive: true });
+    click('1,0'); click('1,1');
+    assert.equal(root.children[0].dataset.phase, 'duck');
+    assert.deepEqual(actions, [first]);
+    click('1,0'); // The spread vacated the source, making it a valid duck target.
+    assert.deepEqual(actions[1], { type: 'spread', from: { x: 1, y: 0 }, drops: [{ at: { x: 1, y: 1 }, count: 1 }], duck: { x: 1, y: 0 } });
     board.destroy();
   });
 });
@@ -776,13 +866,14 @@ test('cooldowns expire or clear on snapshots; torus flights land, freeze and sto
   });
 });
 
-test('board CSS stacks the hover preview layer above premoves and below cooldowns', () => {
+test('board CSS stacks void tiles above reserves and previews between premoves and cooldowns', () => {
   const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
   const zIndex = (selector: string) => {
     const match = css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{[^}]*z-index:\\s*(\\d+)`));
     assert.ok(match, `missing z-index for ${selector}`);
     return Number(match[1]);
   };
+  assert.ok(zIndex('.tak-reserves') < zIndex('.tak-grid')); // the void ring belongs to the grid
   const pieces = zIndex('.tak-pieces');
   const premoves = zIndex('.tak-premoves');
   const hover = zIndex('.tak-hover');
