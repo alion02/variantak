@@ -143,7 +143,7 @@ function renderLobby(force = false) {
 async function removeRoom(id: string) {
   await api(`games/${encodeURIComponent(id)}`, 'DELETE');
   if (bootstrap) bootstrap.open = bootstrap.open.filter(g => g.id !== id);
-  if (page === 'lobby') renderLobby(); else navigate('/');
+  if (page === 'lobby') renderLobby(); else navigate('/new');
   updateHeader(); void fetchBootstrap();
 }
 function mountHistory() {
