@@ -1,10 +1,9 @@
 import { coord, defaultSettings, normalizeSettings, type Color, type Settings, type Side } from './rules.js';
+import type { GameVisibility, Setup } from './store.js';
 import { $, anError, api, bindForm, errorText, esc, notify } from './ui.js';
 
 export type Preset = { name: string; settings: Settings };
 export type GameSource = { id: string; index: number };
-/** The choices of the last created game; the next setup starts from them. */
-export type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
 export type CreateOptions = {
   presets: Preset[];
   setup?: Setup;
@@ -75,7 +74,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
   let usingSource = Boolean(source);
   let selectedPreset = '';
   let separate = JSON.stringify(settings.sides.W) !== JSON.stringify(settings.sides.B);
-  let opponent = '', color: Setup['color'] = remembered?.color ?? 'random', spectators = remembered?.spectators ?? true, local = remembered?.local ?? false;
+  let opponent = '', color: Setup['color'] = remembered?.color ?? 'random', local = remembered?.local ?? false;
+  let visibility: GameVisibility = remembered && !remembered.local ? remembered.visibility : 'full';
   // Every change is remembered right away, in order, skipping repeats and incomplete input.
   let lastSaved: string | undefined;
   let saveJob: ReturnType<typeof setTimeout> | undefined;
@@ -102,7 +102,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         <div class="panel"><div class="panel-head">Match &amp; rules</div><div class="panel-body">
           ${field('Opponent', `<input name="opponent" maxlength="24" placeholder="Anyone" value="${esc(opponent)}">`)}
           ${field('Your color', `<select name="color">${options([['random', 'Random'], ['W', 'White'], ['B', 'Black']], color)}</select>`)}
-          ${check('spectators', 'Allow spectators', spectators)}
+          ${field('Game visibility', `<select name="visibility">${options([['full', 'Full'], ['review', 'Review'], ['private', 'Private']], local ? 'private' : visibility)}</select>`)}
           ${check('local', 'Local game', local)}
           ${numberField('Komi', 'komi', settings.komi, -300, 300, 0.5)}
           ${field('Turn order', `<select name="order">${options([['alternating', 'Alternating'], ['doubled', 'Doubled'], ['thue-morse', 'Thue-Morse'], ['simultak', 'Simultak'], ['kung-fu', 'Kung-fu']], settings.order)}</select>`)}
@@ -123,10 +123,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     const form = $<HTMLFormElement>('#create-form', host);
     const elem = <T extends HTMLElement = HTMLInputElement>(name: string) => form.elements.namedItem(name) as unknown as T;
     const fail = (err: unknown) => { $('.form-error', form).textContent = errorText(err); };
+    const visibilitySelect = elem<HTMLSelectElement>('visibility');
     const displayConditional = () => {
-      elem('opponent').disabled = elem('local').checked;
-      elem('spectators').disabled = elem('local').checked;
-      $('#create-verb', form).textContent = elem('local').checked ? 'Start local game' : 'Create game';
+      const isLocal = elem('local').checked;
+      elem('opponent').disabled = isLocal;
+      visibilitySelect.value = isLocal ? 'private' : visibility;
+      visibilitySelect.disabled = isLocal;
+      $('#create-verb', form).textContent = isLocal ? 'Start local game' : 'Create game';
       const order = elem<HTMLSelectElement>('order').value;
       const opening = elem<HTMLSelectElement>('opening');
       // Without turns only the swapped first flat still makes sense as an opening.
@@ -143,7 +146,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       }
     };
     function capture() {
-      opponent = elem('opponent').value.trim(); color = elem('color').value as Setup['color']; spectators = elem('spectators').checked; local = elem('local').checked;
+      opponent = elem('opponent').value.trim(); color = elem('color').value as Setup['color']; local = elem('local').checked;
       separate = elem('separate').checked;
       if (source) usingSource = elem('source').checked;
       const num = (name: string) => elem(name).valueAsNumber;
@@ -157,7 +160,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       const white = readSide('W');
       settings = { ...settings, size: Number(elem('size').value), order: elem('order').value as Settings['order'], opening: elem('opening').value as Settings['opening'], komi: num('komi'), tps: usingSource ? '' : elem('tps').value.trim(), sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) } };
     }
-    const current = (): Setup => ({ settings: normalizeSettings(settings), color, spectators: !local && spectators, local });
+    const current = (): Setup => ({ settings: normalizeSettings(settings), color, visibility: local ? 'private' : visibility, local });
     const snapshot = (): Setup | undefined => { try { capture(); return current(); } catch { return undefined; } };
     function persist() {
       // A change that re-rendered the form bubbles to the replaced form too; the new form saves.
@@ -167,7 +170,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     }
     bindSteppers(form);
     displayConditional();
-    for (const name of ['order', 'local', 'W-void', 'B-void', ...(source ? ['source'] : [])]) if (elem(name)) elem(name).onchange = displayConditional;
+    visibilitySelect.onchange = () => { visibility = visibilitySelect.value as GameVisibility; };
+    for (const name of ['local', 'order', 'W-void', 'B-void', ...(source ? ['source'] : [])]) if (elem(name)) elem(name).onchange = displayConditional;
     elem('separate').onchange = () => { capture(); render(); $<HTMLInputElement>('[name=separate]', host).focus(); };
     elem<HTMLSelectElement>('size').onchange = () => {
       const previous = settings.size;
@@ -225,14 +229,14 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     };
     $('#reset-setup', form).onclick = () => {
       settings = defaultSettings(5); separate = false; selectedPreset = '';
-      opponent = ''; color = 'random'; spectators = true; local = false;
+      opponent = ''; color = 'random'; visibility = 'full'; local = false;
       render();
     };
     bindForm(form, async () => {
       capture(); const setup = current();
       clearTimeout(saveJob);
       await store(setup);
-      const { id } = await api<{ id: string }>('games', 'POST', { settings: setup.settings, opponent: !local ? opponent || undefined : undefined, color, spectators, local, source: usingSource ? source : undefined });
+      const { id } = await api<{ id: string }>('games', 'POST', { ...setup, opponent: !local ? opponent || undefined : undefined, source: usingSource ? source : undefined });
       opts.onCreated(id, setup);
     });
     form.addEventListener('input', () => persist());

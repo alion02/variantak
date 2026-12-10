@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../server.js';
 import { defaultSettings, settleFlights } from '../rules.js';
 import type { Action, Color, FlightView, Settings, State } from '../rules.js';
+import type { GameVisibility, Setup } from '../store.js';
 
 function settings(overrides: Partial<Settings> = {}): Settings {
   const out = defaultSettings(5);
@@ -51,7 +52,7 @@ async function fixture(t: TestContext) {
 }
 type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
-type View = { role: string; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
+type View = { role: string; visibility: GameVisibility; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
   clocks?: Record<Color, number>; clockAt?: number; undo?: { token: string; request?: { by: Color; id: string } };
   running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
   history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
@@ -413,11 +414,11 @@ test('private challenge, account confirmation, persistence, and archive position
   assert.equal((await a<View>(`/api/games/${fork.id}`)).state.board['0,0'][0].color, 'W');
 });
 
-test('a named challenge is private until accepted, then respects Allow spectators', async t => {
+test('a named challenge is private until accepted, then defaults to full visibility', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   await b('/api/account', 'PATCH', { name: 'Bob' });
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W', spectators: true }, 201);
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W' }, 201);
   const room = `/api/games/${id}`;
   assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).open, []);
   await observer(room, 'GET', undefined, 404);
@@ -428,6 +429,7 @@ test('a named challenge is private until accepted, then respects Allow spectator
   assert.deepEqual(lobby.active.map(g => [g.id, g.mine]), [[id, false]]);
   const watching = await observer<View>(room);
   assert.equal(watching.role, 'spectator');
+  assert.equal(watching.visibility, 'full');
   assert.equal(watching.ready, false);
   await observer(`${room}/action`, 'POST', { action: flat(0) }, 403);
   await a(`${room}/action`, 'POST', { action: flat(0) });
@@ -439,10 +441,10 @@ test('a named challenge is private until accepted, then respects Allow spectator
   assert.equal((await observer<View>(room)).status, 'finished');
 });
 
-test('a public room can be joined even if the game will not allow spectators', async t => {
+test('a private game is joinable while open, then only the players can see it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), spectators: false }, 201);
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), visibility: 'private' }, 201);
   const room = `/api/games/${id}`;
   assert.equal((await observer<Bootstrap>('/api/bootstrap')).open[0].id, id);
   assert.equal((await observer<View>(room)).status, 'open');
@@ -455,15 +457,69 @@ test('a public room can be joined even if the game will not allow spectators', a
   await a(`${room}/resign`, 'POST', {});
   assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).finished, []);
   await observer(room, 'GET', undefined, 404);
+  await observer('/api/games', 'POST', { settings: settings(), source: { id, index: 0 } }, 404);
+  assert.equal((await b<View>(room)).status, 'finished');
 });
 
-test('a local game stays private even if spectators are requested', async t => {
+test('review visibility hides a live game, then publishes the replay and a History update', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  await b('/api/account', 'PATCH', { name: 'Bob' });
+  const options = { settings: settings(), color: 'W', opponent: 'Bob', visibility: 'review' };
+  const { id } = await a<{ id: string }>('/api/games', 'POST', options, 201);
+  const room = `/api/games/${id}`;
+  await observer(room, 'GET', undefined, 404);
+  await b(`${room}/join`, 'POST', {});
+  await f.restart();
+  assert.equal((await b<View>(room)).visibility, 'review');
+  assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).active, []);
+  await observer(room, 'GET', undefined, 404);
+  await observer('/api/games', 'POST', { settings: settings(), source: { id, index: 0 } }, 404);
+  const history = () => observer<{ games: { id: string }[]; total: number }>('/api/history?q=bob');
+  assert.equal((await history()).total, 0);
+
+  const res = await fetch(`${f.origin()}/api/events`, { signal: AbortSignal.timeout(5000) });
+  const reader = res.body!.getReader();
+  try {
+    await a(`${room}/action`, 'POST', { action: flat(0) });
+    await b(`${room}/resign`, 'POST', {});
+    await a('/api/account', 'PATCH', { name: 'Alice' }); // Public list update delimits the stream.
+    let log = '';
+    const decoder = new TextDecoder();
+    while (log.split('data: {}\n\n').length < 3) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      log += decoder.decode(value, { stream: true });
+    }
+    assert.deepEqual([...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])), [{}, { games: [id] }, {}]);
+  } finally { await reader.cancel(); }
+
+  await f.restart();
+  const archive = await history();
+  assert.equal(archive.total, 1);
+  assert.deepEqual(archive.games.map(g => g.id), [id]);
+  assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).finished.map(g => g.id), [id]);
+  const replay = await observer<View>(room);
+  assert.equal(replay.status, 'finished');
+  assert.equal(replay.role, 'spectator');
+  assert.equal(replay.visibility, 'review');
+  assert.deepEqual(replay.history[1].action, flat(0));
+  await observer('/api/games', 'POST', { settings: settings(), source: { id, index: 1 }, local: true }, 201);
+});
+
+test('local games stay private even if full visibility is requested', async t => {
   const f = await fixture(t);
   const a = f.browser(), observer = f.browser();
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), local: true, spectators: true }, 201);
-  assert.equal((await a<View>(`/api/games/${id}`)).role, 'local');
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), local: true, visibility: 'full' }, 201);
+  const room = `/api/games/${id}`;
+  const view = await a<View>(room);
+  assert.equal(view.role, 'local');
+  assert.equal(view.visibility, 'private');
   assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).active, []);
-  await observer(`/api/games/${id}`, 'GET', undefined, 404);
+  await observer(room, 'GET', undefined, 404);
+  await a(`${room}/resign`, 'POST', {});
+  assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).finished, []);
+  await observer(room, 'GET', undefined, 404);
 });
 
 test('fog strips the start TPS, hidden stack, history move, and spectator state', async t => {
@@ -805,7 +861,8 @@ test('serves all browser modules and resolves clocks without a client move', asy
   await api.json();
   const s = settings();
   s.sides.W.base = 0.25;
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  await a('/api/games', 'POST', { settings: s, visibility: 'public' }, 400);
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W', visibility: 'review' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
   assert.deepEqual((await a<View>(game)).running, ['W']);
@@ -814,7 +871,7 @@ test('serves all browser modules and resolves clocks without a client move', asy
   const db = new DatabaseSync(f.file, { readOnly: true });
   try { assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(id)?.status, 'finished'); }
   finally { db.close(); }
-  const ended = await a<View>(game);
+  const ended = await f.browser()<View>(game); // Review-only replay is public after a timeout.
   assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
   assert.equal(ended.status, 'finished');
 });
@@ -824,17 +881,17 @@ test('remembers the last setup per account and marks a player\'s own and invited
   const a = f.browser(), b = f.browser(), c = f.browser();
   await a('/api/account', 'PATCH', { name: 'Alice' });
   await b('/api/account', 'PATCH', { name: 'Bob' });
-  type Setup = { settings: Settings; color: string; spectators: boolean; local: boolean };
   type Lists = { account: { setup?: Setup }; open: { id: string; mine: boolean; invited: boolean }[]; active: { id: string; mine: boolean }[] };
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
   await a('/api/account', 'PATCH', { setup: { settings: { ...settings(), order: 'kung-fu', opening: 'double' }, color: 'W' } }, 400);
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
   const chosen = settings({ size: 6, komi: 2, order: 'kung-fu', opening: 'swap', tps: 'x6/x6/x6/x6/x6/x6 1 1' });
-  await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', spectators: false, local: false } });
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: chosen, opponent: 'Bob', color: 'B', spectators: false }, 201);
+  await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', visibility: null } }, 400);
+  await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', visibility: 'review', local: false } });
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: chosen, opponent: 'Bob', color: 'B', visibility: 'review' }, 201);
   await f.restart();
   const mine = await a<Lists>('/api/bootstrap');
-  assert.deepEqual(mine.account.setup, { settings: (await a<View>(`/api/games/${id}`)).settings, color: 'B', spectators: false, local: false });
+  assert.deepEqual(mine.account.setup, { settings: (await a<View>(`/api/games/${id}`)).settings, color: 'B', visibility: 'review', local: false });
   assert.equal(mine.account.setup?.settings.size, 6);
   assert.equal(mine.account.setup?.settings.tps, chosen.tps);
   assert.deepEqual(mine.open.map(g => [g.id, g.mine, g.invited]), [[id, true, false]]);
@@ -848,9 +905,9 @@ test('remembers the last setup per account and marks a player\'s own and invited
   // Creating a game does not touch the remembered setup; the next edit replaces it.
   await a('/api/games', 'POST', { settings: settings(), local: true }, 201);
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup?.settings.size, 6);
-  await a('/api/account', 'PATCH', { setup: { settings: settings(), color: 'random', spectators: true, local: true } });
+  await a('/api/account', 'PATCH', { setup: { settings: settings(), color: 'random', visibility: 'full', local: true } });
   const next = (await a<Lists>('/api/bootstrap')).account.setup;
-  assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.spectators], [5, 'random', true, false]);
+  assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.visibility], [5, 'random', true, 'private']);
 });
 
 test('a creator can remove an open room, but not a started one', async t => {

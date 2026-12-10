@@ -10,8 +10,8 @@ import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
   normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt, duckKnown,
 } from './rules.js';
-import { normalizeName, Store } from './store.js';
-import type { Account, Game, GameSummaryRow, GameUpdate, History, Input, Setup } from './store.js';
+import { legacyVisibility, normalizeName, Store } from './store.js';
+import type { Account, Game, GameSummaryRow, GameUpdate, GameVisibility, History, Input, Setup } from './store.js';
 
 const colors = ['W', 'B'] as const;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -19,7 +19,7 @@ const cookieName = 'variantak';
 const maxBody = 128 * 1024;
 const transferLife = 5 * 60_000;
 type Access = Color | 'spectator' | 'local';
-type GameAccess = Pick<Game, 'local' | 'seats' | 'status' | 'invite' | 'spectators'>;
+type GameAccess = Pick<Game, 'local' | 'seats' | 'status' | 'invite' | 'visibility'>;
 
 class RequestError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -44,6 +44,12 @@ function yesNo(value: unknown, fallback: boolean, field: string): boolean {
   if (value === undefined) return fallback;
   if (typeof value !== 'boolean') return invalid(`Invalid ${field}`);
   return value;
+}
+function inputVisibility(input: Input, local: boolean): GameVisibility {
+  const { visibility } = input;
+  if (visibility === undefined) return local ? 'private' : legacyVisibility(yesNo(input.spectators, true, 'spectators'));
+  if (visibility !== 'full' && visibility !== 'review' && visibility !== 'private') return invalid('Invalid game visibility');
+  return local ? 'private' : visibility;
 }
 function inputPos(value: unknown): Pos {
   const { x, y } = object(value, 'square');
@@ -75,7 +81,7 @@ function inputSetup(value: unknown): Setup {
   const raw = object(value, 'setup');
   if (raw.color !== 'random' && !isColor(raw.color)) return invalid('Invalid color');
   const local = yesNo(raw.local, false, 'local play');
-  return { settings: normalizeSettings(raw.settings), color: raw.color, spectators: !local && yesNo(raw.spectators, true, 'spectators'), local };
+  return { settings: normalizeSettings(raw.settings), color: raw.color, visibility: inputVisibility(raw, local), local };
 }
 async function body(req: IncomingMessage): Promise<Input> {
   const chunks: Buffer[] = [];
@@ -359,7 +365,9 @@ function gameRole(game: GameAccess, account: Account): Access {
 }
 function isPublic(game: GameAccess): boolean {
   // A named challenge reserves the open seat, not the audience after the game starts.
-  return !game.local && (game.status === 'open' ? !game.invite : game.spectators);
+  if (game.local) return false;
+  if (game.status === 'open') return !game.invite;
+  return game.visibility === 'full' || (game.visibility === 'review' && game.status === 'finished');
 }
 function canView(game: GameAccess, account: Account): boolean {
   return isPublic(game) || gameRole(game, account) !== 'spectator' ||
@@ -477,7 +485,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       track(game);
       if (!listeners.size) continue;
       let recipients = gameAudience(game);
-      if (queued && game.history.length === historyLength) {
+      if (queued && game.status === 'live' && game.history.length === historyLength) {
         // Only a premove expired (no board/flight/result change). As at submit/cancel,
         // only its owner needs a refresh; don't announce an opponent's failed queue.
         const remaining = new Set(game.runtime!.pending);
@@ -616,7 +624,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       ...summary(game, account), state, role, history, historyKey, historyFrom, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
       submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
-      runtime, spectators: game.spectators, undo: target ? { token: target.token, request: game.undoRequest } : undefined,
+      runtime, visibility: game.visibility, undo: target ? { token: target.token, request: game.undoRequest } : undefined,
       // Real time animations run on the server clock; the browser estimates its offset from this.
       now: Date.now()
     };
@@ -640,7 +648,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function create(input: Input, account: Account, now: number): Game {
     const settings = normalizeSettings(input.settings);
     const local = yesNo(input.local, false, 'local play');
-    const spectators = !local && yesNo(input.spectators, true, 'spectators');
+    const visibility = inputVisibility(input, local);
     let invite: string | undefined;
     if (input.opponent !== undefined && input.opponent !== '') {
       if (local) return invalid('Local games do not have invitations');
@@ -664,7 +672,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     }
     const game: Game = {
       id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
-      settings, status: 'open', spectators, local, invite, state, history: [{ state, label: 'Start' }], created: now
+      settings, status: 'open', visibility, local, invite, state, history: [{ state, label: 'Start' }], created: now
     };
     if (local) startGame(game, now);
     return game;
@@ -900,7 +908,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           }
           store.updateGame({ game, prevHistoryLen, prevStartAt });
           reschedule(game);
-          notify(audience, [game.id], game.status === 'live' && game.pieAt === pieAt);
+          // Review games become public at finish, so use the new audience for that update.
+          const stillLive = game.status === 'live';
+          notify(stillLive ? audience : gameAudience(game), [game.id], stillLive && game.pieAt === pieAt);
           json({ id: game.id });
           return;
         }

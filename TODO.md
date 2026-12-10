@@ -8,8 +8,4 @@
 - figure out what to do with simultak duck
 - kung fu review should show cooldowns
 - add sounds
-- change "allow spectators" to "game visibility":
-    - full (default) (like current allow spectators=on)
-    - review (game can't be viewed live but after it's done can be reviewed from history) (migrate allow spectators=off to this)
-    - private (like current allow spectators=off)
 - review the logic for code paths that cannot possibly be reached, and simplify

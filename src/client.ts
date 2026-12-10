@@ -1,9 +1,10 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from './clock.js';
-import { mountCreate, type GameSource, type Preset, type Setup } from './create.js';
+import { mountCreate, type GameSource, type Preset } from './create.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
+import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, moveRows, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
@@ -11,7 +12,7 @@ import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDia
 type Prefs = BoardPrefs & { networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
 type UndoView = { token: string; request?: { by: Color; id: string } };
-type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; runtime?: BoardOptions['runtime']; spectators?: boolean; now?: number };
+type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; runtime?: BoardOptions['runtime']; visibility: GameVisibility; now?: number };
 type Account = { name: string; prefs?: Prefs; presets?: Preset[]; setup?: Setup; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: GameSummary[]; active: GameSummary[] };
 type ArchivePage = { games: GameSummary[]; total: number; hasMore: boolean };

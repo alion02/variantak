@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { createKungFu, runKungFu, submitKungFu } from '../kungfu.js';
 import { createApp } from '../server.js';
 import { defaultSettings, initialState } from '../rules.js';
-import { Store, type Game, type History } from '../store.js';
+import { Store, type Game, type GameVisibility, type History, type Setup } from '../store.js';
 import type { Action, Color, Settings, State } from '../rules.js';
 
 function testSettings(overrides: Partial<Settings> = {}): Settings {
@@ -80,7 +80,8 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
 
   const legacy = {
     accounts: {
-      [aliceId]: { id: aliceId, name: 'Alice', prefs: { flip: true }, presets: [{ name: 'P1', settings: s }] },
+      [aliceId]: { id: aliceId, name: 'Alice', prefs: { flip: true }, presets: [{ name: 'P1', settings: s }],
+        setup: { settings: s, color: 'W', local: false, spectators: false } },
       [bobId]: { id: bobId, name: 'Bob', prefs: {}, presets: [] },
     },
     sessions: { [aliceToken]: aliceId, [bobToken]: bobId },
@@ -95,7 +96,7 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
       },
       [finishedId]: {
         id: finishedId, seats: { W: aliceId, B: bobId }, settings: s, status: 'finished',
-        created: 900, local: false, spectators: true,
+        created: 900, local: false, spectators: false,
         state: { ...st1, result: { winner: 'W', reason: 'resignation' } },
         history: [
           { state: st0, label: 'Start' },
@@ -113,11 +114,15 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
   const alice = f.browser(`variantak=${aliceToken}`);
   const bob = f.browser(`variantak=${bobToken}`);
 
-  type Boot = { account: { name: string; prefs: Record<string, unknown>; transfer?: { code: string } }; active: { id: string }[]; finished: { id: string }[] };
+  type Boot = { account: { name: string; prefs: Record<string, unknown>; setup?: Setup; transfer?: { code: string } }; active: { id: string }[]; finished: { id: string }[] };
   const boot = await alice<Boot>('/api/bootstrap');
   assert.equal(boot.account.name, 'Alice');
   assert.deepEqual(boot.account.prefs, { flip: true });
+  assert.deepEqual(boot.account.setup, { settings: s, color: 'W', local: false, visibility: 'review' });
   assert.equal(boot.account.transfer?.code, 'ABCD');
+  const stranger = f.browser();
+  assert.equal((await stranger<{ visibility: GameVisibility }>(`/api/games/${liveId}`)).visibility, 'full');
+  assert.equal((await stranger<{ visibility: GameVisibility }>(`/api/games/${finishedId}`)).visibility, 'review');
   assert.deepEqual(boot.active.map(g => g.id), [liveId]);
   assert.deepEqual(boot.finished.map(g => g.id), [finishedId]);
 
@@ -143,7 +148,7 @@ test('a migrated in-flight spread resumes with viewer-specific history deltas af
   submitKungFu(runtime, start, settings, action, 'W', now);
   const [launch] = runKungFu(runtime, start, settings, now);
   const id = 'G'.repeat(24), W = 'W'.repeat(24), B = 'B'.repeat(24);
-  const game: Game = {
+  const game = {
     id, seats: { W, B }, settings, status: 'live', local: false, spectators: true, created: now - 3000,
     state: launch.state, runtime, history: [{ state: start, label: 'Start', at: now }, { ...launch, at: now }],
   };
@@ -185,12 +190,53 @@ test('a migrated in-flight spread resumes with viewer-specific history deltas af
   assert.deepEqual(frames.at(-1)?.action, action);
 });
 
+test('SQLite upgrades spectator flags without exposing local games or re-migrating new private games', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-visibility-'));
+  const file = join(dir, 'store.sqlite');
+  const settings = testSettings(), state = initialState(settings);
+  const game: Game = { id: 'review', seats: { W: 'alice' }, settings, state, history: [{ state }],
+    status: 'finished', created: 0, local: false, visibility: 'review' };
+  let store = new Store(file);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  store.createGuest({ id: 'alice', name: 'Alice', prefs: {}, presets: [] }, 'token');
+  store.insertGame(game);
+  store.insertGame({ ...game, id: 'full', visibility: 'full', status: 'live' });
+  store.insertGame({ ...game, id: 'local', visibility: 'private', local: true });
+  store.close();
+
+  // Restore the old SQLite schema and a remembered setup written by the old server.
+  const oldDb = new DatabaseSync(file);
+  try {
+    oldDb.exec(`
+      ALTER TABLE games ADD COLUMN spectators INTEGER NOT NULL DEFAULT 0;
+      UPDATE games SET spectators = 1 WHERE id = 'full';
+      ALTER TABLE games DROP COLUMN visibility;
+    `);
+    oldDb.prepare('UPDATE accounts SET data = ? WHERE id = ?')
+      .run(JSON.stringify({ setup: { settings, color: 'W', local: false, spectators: false } }), 'alice');
+  } finally { oldDb.close(); }
+
+  store = new Store(file);
+  assert.deepEqual(store.accountBySession('token')?.setup, { settings, color: 'W', local: false, visibility: 'review' });
+  for (const [id, visibility] of [['review', 'review'], ['full', 'full'], ['local', 'private']]) {
+    assert.equal(store.getGame(id)?.visibility, visibility);
+    assert.deepEqual(store.getHistoryEntry(id, 0), { state });
+  }
+  assert.deepEqual(store.listLive('stranger').map(g => g.id), ['full']);
+  assert.deepEqual(store.listFinished('stranger').map(g => g.id), ['review']);
+  store.insertGame({ ...game, id: 'private', visibility: 'private' });
+  store.close();
+  store = new Store(file);
+  assert.equal(store.getGame('private')?.visibility, 'private');
+  assert.deepEqual(store.listFinished('stranger').map(g => g.id), ['review']);
+});
+
 test('an existing SQLite store upgrades in place and persists undo requests and snapshots', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'variantak-upgrade-'));
   const file = join(dir, 'store.sqlite');
   const settings = testSettings(), state = initialState(settings);
   const game: Game = {
-    id: 'old', seats: {}, settings, status: 'live', created: 0, local: true, spectators: false,
+    id: 'old', seats: {}, settings, status: 'live', created: 0, local: true, visibility: 'private',
     state, history: [{ state, label: 'Start' }],
   };
   let store = new Store(file);
@@ -221,7 +267,7 @@ test('rewinding a round atomically removes the stored tail and invalidates archi
   const settings = testSettings({ order: 'simultak' }), start = initialState(settings);
   const end: State = { ...start, ply: 2, result: { winner: 'W', reason: 'road' } };
   const archive: Game = {
-    id: 'round', seats: {}, settings, status: 'finished', created: 0, local: true, spectators: false,
+    id: 'round', seats: {}, settings, status: 'finished', created: 0, local: true, visibility: 'private',
     state: end, history: [
       { state: start, label: 'Start' }, { state: { ...start, ply: 1 }, actor: 'W' },
       { state: end, actor: 'B', undo: { token: 'old-round' } },
@@ -276,7 +322,7 @@ test('compact history rows round-trip, support random access and migrate legacy 
     });
   }
   const game: Game = {
-    id: 'compact', seats: {}, settings, status: 'finished', created: 0, local: true, spectators: false,
+    id: 'compact', seats: {}, settings, status: 'finished', created: 0, local: true, visibility: 'private',
     state: { ...state, result: { winner: 'W', reason: 'road' } }, history,
   };
   const rawBytes = history.reduce((n, entry) => n + JSON.stringify(entry).length, 0);
@@ -355,13 +401,13 @@ test('paginates and filters /api/history and omits finished games on /api/bootst
   t.mock.method(Date, 'now', () => created);
   const finishedIds: string[] = [];
   for (let i = 0; i < 4; i++) {
-    const { id } = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', spectators: true }, 201);
+    const { id } = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', visibility: i % 2 === 0 ? 'full' : 'review' }, 201);
     await bob(`/api/games/${id}/join`, 'POST', {});
     await bob(`/api/games/${id}/resign`, 'POST', {});
     finishedIds.push(id);
   }
-  // One private finished game (no spectators) and one local finished game.
-  const priv = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', spectators: false }, 201);
+  // One private finished game and one local finished game.
+  const priv = await alice<{ id: string }>('/api/games', 'POST', { settings: testSettings(), color: 'W', visibility: 'private' }, 201);
   await bob(`/api/games/${priv.id}/join`, 'POST', {});
   await bob(`/api/games/${priv.id}/resign`, 'POST', {});
 
@@ -448,8 +494,8 @@ test('hot paths remain fast with hundreds of large finished games and 1,000 acco
   db.exec('BEGIN');
   const insAcc = db.prepare('INSERT INTO accounts (id, name, name_key, data) VALUES (?, ?, ?, ?)');
   const insGame = db.prepare(`
-    INSERT INTO games (id, status, created, local, spectators, invite, seat_w, seat_b, pie_at, result, settings, state)
-    VALUES (?, 'finished', ?, 0, 1, NULL, ?, ?, NULL, ?, ?, ?)
+    INSERT INTO games (id, status, created, local, visibility, invite, seat_w, seat_b, pie_at, result, settings, state)
+    VALUES (?, 'finished', ?, 0, 'full', NULL, ?, ?, NULL, ?, ?, ?)
   `);
   const insHist = db.prepare('INSERT INTO game_history (game_id, seq, entry) VALUES (?, ?, ?)');
   for (let i = 0; i < 1000; i++) {

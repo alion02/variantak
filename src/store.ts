@@ -7,7 +7,8 @@ import type { Action, Color, FlightView, Settings, SpreadView, State } from './r
 
 export type Input = Record<string, unknown>;
 export type Preset = { name: string; settings: Settings };
-export type Setup = { settings: Settings; color: Color | 'random'; spectators: boolean; local: boolean };
+export type GameVisibility = 'full' | 'review' | 'private';
+export type Setup = { settings: Settings; color: Color | 'random'; visibility: GameVisibility; local: boolean };
 export type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 export type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
 export type History = {
@@ -17,7 +18,7 @@ export type History = {
 };
 export type Game = {
   id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
-  created: number; local: boolean; spectators: boolean; invite?: string; pieAt?: number;
+  created: number; local: boolean; visibility: GameVisibility; invite?: string; pieAt?: number;
   state: State; history: History[]; clocks?: Record<Color, number>; clockAt?: number;
   undoRequest?: { by: Color; id: string };
   choices?: Partial<Record<Color, Action>>; bans?: Record<Color, Action[]>; runtime?: KungFu;
@@ -31,7 +32,7 @@ export type GameSummaryRow = {
   result?: State['result'];
   created: number;
   local: boolean;
-  spectators: boolean;
+  visibility: GameVisibility;
   invite?: string;
 };
 export type GameUpdate = {
@@ -39,23 +40,25 @@ export type GameUpdate = {
   prevHistoryLen: number;
   prevStartAt: number | undefined;
 };
+type StoredSetup = Omit<Setup, 'visibility'> & { visibility?: GameVisibility; spectators?: boolean };
+type LegacyGame = Omit<Game, 'visibility'> & { spectators?: boolean };
 type LegacyData = {
-  accounts: Record<string, Account>;
+  accounts: Record<string, Omit<Account, 'setup'> & { setup?: StoredSetup }>;
   sessions: Record<string, string>;
   transfers: Record<string, Transfer>;
-  games: Record<string, Game>;
+  games: Record<string, LegacyGame>;
 };
 
 type AccountRow = { id: string; name: string; data: string };
 type TransferRow = { code: string; owner: string; starter: string; claimant: string | null; expires: number };
 type GameRow = {
-  id: string; status: Game['status']; created: number; local: number; spectators: number;
+  id: string; status: Game['status']; created: number; local: number; visibility: GameVisibility;
   invite: string | null; seat_w: string | null; seat_b: string | null; pie_at: number | null;
   result: string | null; settings: string; state: string; clocks: string | null;
   clock_at: number | null; choices: string | null; bans: string | null; runtime: string | null; undo_request: string | null;
 };
 type SummarySqlRow = {
-  id: string; status: Game['status']; created: number; local: number; spectators: number;
+  id: string; status: Game['status']; created: number; local: number; visibility: GameVisibility;
   invite: string | null; seat_w: string | null; seat_b: string | null;
   player_w: string | null; player_b: string | null; settings: string; result: string | null;
 };
@@ -178,14 +181,20 @@ export function resolveDbPath(dataFile: string): { dbFile: string; legacyJson?: 
   return { dbFile: `${dataFile}.sqlite`, legacyJson: dataFile };
 }
 
+export const legacyVisibility = (spectators: boolean | undefined): GameVisibility => spectators === false ? 'review' : 'full';
+
+function restoreSetup({ settings, color, local, visibility, spectators }: StoredSetup): Setup {
+  return { settings, color, local, visibility: local ? 'private' : visibility ?? legacyVisibility(spectators) };
+}
+
 function parseAccount(row: AccountRow): Account {
-  const extra = JSON.parse(row.data) as { prefs?: Input; presets?: Preset[]; setup?: Setup };
+  const extra = JSON.parse(row.data) as { prefs?: Input; presets?: Preset[]; setup?: StoredSetup };
   return {
     id: row.id,
     name: row.name,
     prefs: extra.prefs ?? {},
     presets: extra.presets ?? [],
-    ...(extra.setup !== undefined ? { setup: extra.setup } : {}),
+    ...(extra.setup !== undefined ? { setup: restoreSetup(extra.setup) } : {}),
   };
 }
 
@@ -208,7 +217,7 @@ function hydrateGame(row: GameRow, history: History[]): Game {
     status: row.status,
     created: row.created,
     local: row.local !== 0,
-    spectators: row.spectators !== 0,
+    visibility: row.local ? 'private' : row.visibility,
     ...(row.invite !== null ? { invite: row.invite } : {}),
     ...(row.pie_at !== null ? { pieAt: row.pie_at } : {}),
     state: JSON.parse(row.state) as State,
@@ -242,7 +251,7 @@ function hydrateSummary(row: SummarySqlRow): GameSummaryRow {
     result: row.result !== null ? (JSON.parse(row.result) as State['result']) : undefined,
     created: row.created,
     local: row.local !== 0,
-    spectators: row.spectators !== 0,
+    visibility: row.local ? 'private' : row.visibility,
     ...(row.invite !== null ? { invite: row.invite } : {}),
   };
 }
@@ -340,7 +349,7 @@ export class Store {
           status TEXT NOT NULL,
           created INTEGER NOT NULL,
           local INTEGER NOT NULL,
-          spectators INTEGER NOT NULL,
+          visibility TEXT NOT NULL DEFAULT 'full' CHECK (visibility IN ('full', 'review', 'private')),
           invite TEXT,
           seat_w TEXT,
           seat_b TEXT,
@@ -370,6 +379,14 @@ export class Store {
       // CREATE TABLE IF NOT EXISTS leaves existing SQLite stores at their old schema.
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'undo_request'").get()) {
         this.db.exec('ALTER TABLE games ADD COLUMN undo_request TEXT');
+      }
+      if (this.db.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'spectators'").get()) {
+        this.transaction(() => this.db.exec(`
+          ALTER TABLE games ADD COLUMN visibility TEXT NOT NULL DEFAULT 'full' CHECK (visibility IN ('full', 'review', 'private'));
+          UPDATE games SET visibility = CASE WHEN local != 0 THEN 'private' ELSE 'review' END
+            WHERE local != 0 OR spectators = 0;
+          ALTER TABLE games DROP COLUMN spectators;
+        `));
       }
 
       this.stmtAccountBySession = this.db.prepare(
@@ -405,7 +422,7 @@ export class Store {
       this.stmtGetHistoryEntry = this.db.prepare('SELECT entry FROM game_history WHERE game_id = ? AND seq = ?');
       this.stmtInsertGame = this.db.prepare(`
         INSERT INTO games (
-          id, status, created, local, spectators, invite, seat_w, seat_b, pie_at,
+          id, status, created, local, visibility, invite, seat_w, seat_b, pie_at,
           result, settings, state, clocks, clock_at, choices, bans, runtime, undo_request
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
@@ -420,44 +437,36 @@ export class Store {
       this.stmtTruncateHistory = this.db.prepare('DELETE FROM game_history WHERE game_id = ? AND seq >= ?');
       this.stmtDeleteGame = this.db.prepare('DELETE FROM games WHERE id = ?');
 
-      const summarySelect = `
-        SELECT g.id, g.status, g.created, g.local, g.spectators, g.invite,
+      const summaryCols = `
+        SELECT g.id, g.status, g.created, g.local, g.visibility, g.invite,
                g.seat_w, g.seat_b, aw.name AS player_w, ab.name AS player_b,
                g.settings, g.result
+      `;
+      const summaryFrom = `
         FROM games g
         LEFT JOIN accounts aw ON aw.id = g.seat_w
         LEFT JOIN accounts ab ON ab.id = g.seat_b
       `;
       this.stmtListOpen = this.db.prepare(`
-        ${summarySelect}
+        ${summaryCols} ${summaryFrom}
         WHERE g.status = 'open'
           AND ((g.local = 0 AND g.invite IS NULL) OR g.seat_w = ? OR g.seat_b = ? OR g.invite = ?)
         ORDER BY g.created DESC, g.rowid ASC
       `);
       this.stmtListLive = this.db.prepare(`
-        ${summarySelect}
+        ${summaryCols} ${summaryFrom}
         WHERE g.status = 'live'
-          AND ((g.local = 0 AND g.spectators = 1) OR g.seat_w = ? OR g.seat_b = ?)
-        ORDER BY g.created DESC, g.rowid ASC
-      `);
-      this.stmtListFinishedAll = this.db.prepare(`
-        ${summarySelect}
-        WHERE g.status = 'finished'
-          AND ((g.local = 0 AND g.spectators = 1) OR g.seat_w = ? OR g.seat_b = ?)
+          AND ((g.local = 0 AND g.visibility = 'full') OR g.seat_w = ? OR g.seat_b = ?)
         ORDER BY g.created DESC, g.rowid ASC
       `);
 
       const finishedPublicFrom = `
-        FROM games g
-        LEFT JOIN accounts aw ON aw.id = g.seat_w
-        LEFT JOIN accounts ab ON ab.id = g.seat_b
+        ${summaryFrom}
         WHERE g.status = 'finished'
-          AND ((g.local = 0 AND g.spectators = 1) OR g.seat_w = ? OR g.seat_b = ?)
+          AND ((g.local = 0 AND g.visibility IN ('full', 'review')) OR g.seat_w = ? OR g.seat_b = ?)
       `;
       const finishedMineFrom = `
-        FROM games g
-        LEFT JOIN accounts aw ON aw.id = g.seat_w
-        LEFT JOIN accounts ab ON ab.id = g.seat_b
+        ${summaryFrom}
         WHERE g.id IN (
           SELECT id FROM games WHERE seat_w = ? AND status = 'finished'
           UNION
@@ -465,11 +474,7 @@ export class Store {
         )
       `;
       const queryFilter = " AND (INSTR(COALESCE(aw.name_key, ''), ?) > 0 OR INSTR(COALESCE(ab.name_key, ''), ?) > 0)";
-      const summaryCols = `
-        SELECT g.id, g.status, g.created, g.local, g.spectators, g.invite,
-               g.seat_w, g.seat_b, aw.name AS player_w, ab.name AS player_b,
-               g.settings, g.result
-      `;
+      this.stmtListFinishedAll = this.db.prepare(`${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC`);
       this.stmtCountFinishedPublic = this.db.prepare(`SELECT COUNT(*) AS count ${finishedPublicFrom}`);
       this.stmtListFinishedPublicPage = this.db.prepare(`${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
       this.stmtCountFinishedPublicQuery = this.db.prepare(`SELECT COUNT(*) AS count ${finishedPublicFrom}${queryFilter}`);
@@ -527,7 +532,7 @@ export class Store {
             account.id,
             account.name,
             normalizeName(account.name),
-            serializeAccountData(account),
+            serializeAccountData({ ...account, setup: account.setup && restoreSetup(account.setup) }),
           );
         }
         for (const [token, accountId] of Object.entries(legacy.sessions)) {
@@ -536,8 +541,8 @@ export class Store {
         for (const [code, t] of Object.entries(legacy.transfers)) {
           this.stmtInsertTransfer.run(code, t.owner, t.starter, t.claimant ?? null, t.expires);
         }
-        for (const game of Object.values(legacy.games)) {
-          this.insertGameInner(game);
+        for (const { spectators, ...game } of Object.values(legacy.games)) {
+          this.insertGameInner({ ...game, visibility: game.local ? 'private' : legacyVisibility(spectators) });
         }
       }
       this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('initialized', '1')").run();
@@ -718,7 +723,7 @@ export class Store {
       game.status,
       game.created,
       game.local ? 1 : 0,
-      game.spectators ? 1 : 0,
+      game.local ? 'private' : game.visibility,
       game.invite ?? null,
       game.seats.W ?? null,
       game.seats.B ?? null,
