@@ -183,7 +183,7 @@ test('swap opening makes each player place an opposing flat before anything else
   state = runKungFu(run, state, s, 4100)[0].state;
   assert.deepEqual(state.board['2,0'], [{ color: 'W', kind: 'F' }]);
   assert.equal(state.swap, undefined);
-  assert.deepEqual([state.reserves.W.stones, state.reserves.B.stones], [20, 20]);
+  assert.deepEqual([state.reserves!.W.stones, state.reserves!.B.stones], [20, 20]);
   submitKungFu(run, state, s, flatAt(4, 'S'), 'W', 4400);
   state = runKungFu(run, state, s, 4400)[0].state;
   assert.deepEqual(state.board['4,0'], [{ color: 'W', kind: 'S' }]);
@@ -223,10 +223,10 @@ test('a validated spread still rechecks opening debt at launch', () => {
   const run = createKungFu(1000);
   const state = initialState(s);
   // White may move its stone while Black has no spare flat for the swap.
-  state.reserves.B.stones = 0;
+  state.reserves!.B.stones = 0;
   submitKungFu(run, state, s, spread(0, 1), 'W', 3000);
   // A returned void piece before takeoff makes the opening placement compulsory again.
-  const returned = { ...state, reserves: { ...state.reserves, B: { ...state.reserves.B, stones: 1 } } };
+  const returned = { ...state, reserves: { ...state.reserves!, B: { ...state.reserves!.B, stones: 1 } } };
   assert.deepEqual(runKungFu(run, returned, s, 4000), []);
   assert.deepEqual(run.flights, []);
   assert.deepEqual(run.pending, []);
@@ -313,8 +313,8 @@ test('every kung-fu change carries an atomic flights snapshot conserving stones 
   assert.deepEqual(trace.map(e => e.flights.length), [1, 1, 1, 1, 0]);
   for (const event of trace) {
     const settled = settleFlights(event.state, s, event.flights);
-    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves.W.stones;
-    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves.W.caps;
+    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
+    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
     assert.equal(whiteStones, 21);
     assert.equal(whiteCaps, 1);
   }
@@ -356,7 +356,7 @@ test('split kung-fu timings and torus apply per player and stack controller', ()
   }, 'W', 4800);
   state = runKungFu(run, state, s, 4800)[0].state;
   s.sides.B.caps = 2;
-  state = { ...state, reserves: { ...state.reserves, B: { ...state.reserves.B, caps: 1 } } };
+  state = { ...state, reserves: { ...state.reserves!, B: { ...state.reserves!.B, caps: 1 } } };
   submitKungFu(run, state, s, flatAt(1, 'C', 2), 'B', 4820);
   state = runKungFu(run, state, s, 4820)[0].state;
   const stopped = runKungFu(run, state, s, 4880)[0];
@@ -434,7 +434,7 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   });
   assert.equal(events1[0].flights.length, 1);
   const settled1 = settleFlights(events1[0].state, roadS, events1[0].flights);
-  assert.equal(Object.values(settled1.board).flat().length + settled1.reserves.W.stones, 21);
+  assert.equal(Object.values(settled1.board).flat().length + settled1.reserves!.W.stones, 21);
 
   // 2. Lifting a wall off own flat (or own stone off opponent's flat) at takeoff uncovers a completed road immediately.
   const uncoverS = settings('x5/x5/x5/x5/11S,1,1,1,1 1 2');

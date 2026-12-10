@@ -39,9 +39,11 @@ export type Action = (
   | { type: 'pie' }
   | { type: 'pass' }
 ) & { duck?: Pos };
+export type Reserves = Record<Color, { stones: number; caps: number }>;
 export type State = {
   board: Record<string, Piece[]>;
-  reserves: Record<Color, { stones: number; caps: number }>;
+  /** Absent while fog withholds the counts from this viewer; nothing may assume a number. */
+  reserves?: Reserves;
   ply: number;
   turn: Color;
   duck?: Pos;
@@ -286,6 +288,7 @@ export function parseTPS(tps: string, settings: Settings): State {
   const rows = diagram.split('/');
   if (rows.length !== settings.size) throw new Error('TPS does not match the board size');
   const state = emptyState(settings);
+  const reserves = state.reserves!;
   state.turn = player === '1' ? 'W' : 'B';
   state.ply = 2 * (moveNumber - 1) + (player === '2' ? 1 : 0);
   for (const [rowIndex, row] of rows.entries()) {
@@ -312,7 +315,7 @@ export function parseTPS(tps: string, settings: Settings): State {
         for (let i = 0; i < digits.length; i++) {
           const piece: Piece = { color: digits[i] === '1' ? 'W' : 'B', kind: i === digits.length - 1 ? kind : 'F' };
           const stock = piece.kind === 'C' ? 'caps' : 'stones';
-          if (--state.reserves[piece.color][stock] < 0) throw new Error('TPS exceeds the starting reserves');
+          if (--reserves[piece.color][stock] < 0) throw new Error('TPS exceeds the starting reserves');
           stack.push(piece);
         }
         state.board[key(p)] = stack;
@@ -335,7 +338,8 @@ export function settleFlights(
   for (const flight of ordered) {
     const k = key(flight.to);
     if (!playable(flight.to, settings)) {
-      if (settings.sides[flight.actor].void !== 'return') continue;
+      // A fogged view carries no counts for the returning pieces to go back into.
+      if (settings.sides[flight.actor].void !== 'return' || !next.reserves) continue;
       const reserves = { W: { ...next.reserves.W }, B: { ...next.reserves.B } };
       for (const piece of flight.pieces) reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
       next = { ...next, reserves };
@@ -416,7 +420,9 @@ export function swapPending(state: State, settings: Settings, actor: Color): boo
     if (!state.swap.includes(actor)) return false;
     // Without stones to hand over (e.g. opponent spent theirs in kung-fu or after a failed probe), start with your own.
     const need = opening === 'double' && actor === 'W' ? 2 : 1;
-    if ((order === 'kung-fu' || !state.swap.includes(opposite(actor))) && state.reserves[opposite(actor)].stones < need) return false;
+    // A fogged view carries no counts, so the opening is still offered; the real state refuses an empty reserve.
+    const stock = state.reserves?.[opposite(actor)];
+    if ((order === 'kung-fu' || !state.swap.includes(opposite(actor))) && stock && stock.stones < need) return false;
     return true;
   }
   if (order === 'kung-fu') return false;
@@ -461,7 +467,7 @@ function canPie(state: State, settings: Settings, actor: Color): boolean {
   return settings.opening === 'pie' && state.ply === 1 && actor === 'B' && state.turn === 'B' && state.last.length > 0;
 }
 
-function copyReserves(reserves: State['reserves']): State['reserves'] {
+function copyReserves(reserves: Reserves): Reserves {
   return { W: { ...reserves.W }, B: { ...reserves.B } };
 }
 
@@ -488,6 +494,15 @@ function* duckTargets(state: State, settings: Settings): Generator<Pos> {
   }
 }
 
+/** The pieces one placement puts down, including the colours an opening borrows. */
+export function placementPieces(state: State, settings: Settings, actor: Color, kind: Kind): Piece[] {
+  const whiteOpening = actor === 'W' && swapPending(state, settings, 'W');
+  const color = swapPending(state, settings, actor) ? opposite(actor) : actor;
+  const piece = { color, kind };
+  return sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
+    : whiteOpening && settings.opening === 'double' ? [piece, piece] : [piece];
+}
+
 function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kind: Kind): Piece[] {
   if (!playable(p, settings) || duckAt(state, p)) throw new Error('Cannot place on this square');
   if (kind !== 'F' && kind !== 'S' && kind !== 'C') throw new Error('Invalid piece kind');
@@ -498,12 +513,10 @@ function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kin
       (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)) {
     throw new Error('Opening placement cannot be on an edge');
   }
-  const color = swapPending(state, settings, actor) ? opposite(actor) : actor;
-  const piece = { color, kind };
-  const pieces: Piece[] = sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
-    : whiteOpening && settings.opening === 'double' ? [piece, piece] : [piece];
-  const stock = copyReserves(state.reserves);
-  for (const placed of pieces) {
+  const pieces = placementPieces(state, settings, actor, kind);
+  // Without counts the placement passes here, so the real state is what wastes the turn.
+  const stock = state.reserves && copyReserves(state.reserves);
+  if (stock) for (const placed of pieces) {
     if (--stock[placed.color][placed.kind === 'C' ? 'caps' : 'stones'] < 0) throw new Error('Not enough pieces in reserve');
   }
   return pieces;
@@ -667,8 +680,11 @@ export function applyAction(
     }
     next = settleSwap(next, actor);
     next.board = { ...state.board, [k]: coverStack(stack, pieces) };
-    next.reserves = copyReserves(state.reserves);
-    for (const piece of pieces) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']--;
+    if (state.reserves) {
+      const reserves = copyReserves(state.reserves);
+      for (const piece of pieces) reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']--;
+      next.reserves = reserves;
+    }
   } else if (action.type === 'spread') {
     if (!Array.isArray(action.drops) || !action.drops.length || action.drops.length > 9 ||
         !action.drops.every(drop => drop && Number.isSafeInteger(drop.count) && drop.count > 0 && drop.count <= 9)) {
@@ -678,9 +694,10 @@ export function applyAction(
     const ctx = { state, settings, side: settings.sides[actor], visible: options.visible };
     const cursor = spreadCursor(ctx, action.from, carry, action.drops, actor);
     next.board = cursor.board;
-    if (cursor.lost.length) {
-      next.reserves = copyReserves(state.reserves);
-      for (const piece of cursor.lost) next.reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
+    if (cursor.lost.length && state.reserves) {
+      const reserves = copyReserves(state.reserves);
+      for (const piece of cursor.lost) reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
+      next.reserves = reserves;
     }
   } else {
     throw new Error('Invalid action');
@@ -786,7 +803,7 @@ export function finish(state: State, settings: Settings, actor: Color): State {
   // Fill is a privilege of the mover; exhaustion follows the owner of the reserve.
   // A duck blocks the last vacancy but does not score a flat.
   const full = settings.sides[actor].fill && [...squares(settings)].every(p => duckAt(state, p) || state.board[key(p)]?.length);
-  const out = COLORS.some(color => settings.sides[color].flatOut &&
+  const out = COLORS.some(color => settings.sides[color].flatOut && !!state.reserves &&
     state.reserves[color].stones === 0 && state.reserves[color].caps === 0);
   if (!full && !out) return state;
   const { W, B } = flatCount(state, settings);

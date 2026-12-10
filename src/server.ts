@@ -169,18 +169,13 @@ function publicSquares(state: State, settings: Settings, actor?: Color): Set<str
   if (state.duck && known) out.add(key(state.duck));
   return out;
 }
-function maskState(state: State, settings: Settings, visible: Set<string>, actor?: Color, flights?: readonly FlightView[]): State {
+/** Fogged views carry the board only: the counts stay on the server and the viewer derives its own. */
+function maskState(state: State, visible: Set<string>): State {
   const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
-  const reserves = {
-    W: { stones: settings.sides.W.stones, caps: settings.sides.W.caps },
-    B: { stones: settings.sides.B.stones, caps: settings.sides.B.caps }
-  };
-  for (const stack of Object.values(board)) for (const { color, kind } of stack) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
-  if (flights) for (const flight of flights) for (const { color, kind } of flight.pieces) reserves[color][kind === 'C' ? 'caps' : 'stones']--;
-  if (actor) reserves[actor] = state.reserves[actor];
   // Fog hides the duck too: placing onto it unseen is a blind probe.
   const duck = state.duck && visible.has(key(state.duck)) ? state.duck : undefined;
-  return { ...state, board, reserves, duck, duckBy: duck && state.duckBy, last: state.last.filter(p => visible.has(key(p))) };
+  const { reserves: _, ...rest } = state;
+  return { ...rest, board, duck, duckBy: duck && state.duckBy, last: state.last.filter(p => visible.has(key(p))) };
 }
 
 /** Do not turn hidden duck targets or hidden blockers into a server error oracle. */
@@ -190,8 +185,9 @@ function validateMove(state: State, settings: Settings, action: Action, actor: C
     return applyAction(state, settings, action, actor, options);
   }
   const squares = publicSquares(state, settings, actor);
-  const apparent = maskState(state, settings, squares, actor);
-  apparent.reserves = state.reserves; // Openings may consume the opponent's reserves.
+  // The apparent state carries no counts, so paying for a placement is the real state's business:
+  // an empty reserve wastes the turn like any other blind probe instead of being refused outright.
+  const apparent = maskState(state, squares);
   // Spreading into fog is always illegal (known information), while blind placements and blind ducks forfeit the turn.
   const candidate = applyAction(apparent, settings, action, actor, { ...options, visible: squares });
   try { return applyAction(state, settings, action, actor, options); }
@@ -299,9 +295,10 @@ function resolveRound(game: Game): void {
       else delete board[square];
     }
   }
-  const reserves = { W: { ...snapshot.reserves.W }, B: { ...snapshot.reserves.B } };
+  const stock = snapshot.reserves!;
+  const reserves = { W: { ...stock.W }, B: { ...stock.B } };
   for (const c of colors) for (const k of ['stones', 'caps'] as const) {
-    reserves[c][k] = white.reserves[c][k] + blackState.reserves[c][k] - snapshot.reserves[c][k];
+    reserves[c][k] = white.reserves![c][k] + blackState.reserves![c][k] - stock[c][k];
   }
   const last = [...white.last, ...blackState.last];
   const moved = white.duck !== snapshot.duck ? white : blackState;
@@ -381,7 +378,8 @@ function initialFrom(game: Pick<Game, 'settings'>, entry: History | undefined, s
   if ([...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k => settings.holes.includes(k))) {
     return invalid('A starting piece or duck is on a hole');
   }
-  const reserves = { W: { ...snapshot.reserves.W }, B: { ...snapshot.reserves.B } };
+  const stock = snapshot.reserves!;
+  const reserves = { W: { ...stock.W }, B: { ...stock.B } };
   for (const c of colors) for (const k of ['stones', 'caps'] as const) {
     reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
     if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
@@ -556,7 +554,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       (actor ? game.settings.sides[actor].fog : role !== 'local');
     const visible = masked ? publicSquares(game.state, game.settings, actor) : undefined;
     const runtime = game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []);
-    const state = visible ? maskState(game.state, game.settings, visible, actor, runtime?.flights) : game.state;
+    const state = visible ? maskState(game.state, visible) : game.state;
     // Kung-fu history is append-only within a role and status. Finishing a fog game
     // must replace the masked prefix with the revealed archive, not just append to it.
     const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}` : undefined;
@@ -607,7 +605,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const shownSpread = spreadKnown ? spread : (spread && !spread.to ? knownSpreads.get(spread.id) : undefined);
       if (fogIndex && index >= fogIndex.scanned) fogIndex.visible.push(index);
       return [{
-        state: maskState(state, game.settings, seen, seat, shownFlights),
+        state: maskState(state, seen),
         action: known ? shown : undefined,
         ...(shownSpread ? { spread: shownSpread } : {}),
         actor: moved,

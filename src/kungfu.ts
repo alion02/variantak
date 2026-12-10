@@ -131,7 +131,8 @@ function land(state: State, s: Settings, actor: Color, at: Pos, pieces: Piece[])
   const k = key(at);
   if (!playable(at, s)) {
     if (s.sides[actor].void !== 'return') return state;
-    const reserves = { W: { ...state.reserves.W }, B: { ...state.reserves.B } };
+    const stock = state.reserves!;
+    const reserves = { W: { ...stock.W }, B: { ...stock.B } };
     for (const piece of pieces) reserves[piece.color][piece.kind === 'C' ? 'caps' : 'stones']++;
     return { ...state, reserves };
   }

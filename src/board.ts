@@ -41,6 +41,8 @@ export interface BoardOptions {
     at?: number;
   };
   banned?: Action[];
+  /** Own counts the viewer derived from the placements it knows about; absent when it cannot track them. */
+  ownReserves?: { stones: number; caps: number };
   /** The server's clock, which real time timestamps refer to. */
   now?: () => number;
   /** Adaptive presentation clock for live flight interpolation, never for game timers or replay. */
@@ -172,7 +174,8 @@ export class Board {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, actor]);
+    // The seat and the derived counts, rather than the side to move: under fog only the viewer's own is exact.
+    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, options.actor, options.ownReserves]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
@@ -284,14 +287,35 @@ export class Board {
     return duck && (!this.isFog(duck) || duckBy === this.actor) ? duck : undefined;
   }
 
+  /**
+   * The counts behind one colour's reserve: exact in the clear, derived from the viewer's own
+   * placements under fog, and otherwise an estimate over the pieces this view shows, marked unknown.
+   */
+  private reserveOf(color: Color): { stones: number; caps: number; known: boolean } {
+    const state = this.settledState;
+    if (!this.allowedVisibility && state.reserves) return { ...state.reserves[color], known: true };
+    const own = color === this.options!.actor ? this.options!.ownReserves : undefined;
+    if (own) return { ...own, known: true };
+    const count = { stones: this.settings.sides[color].stones, caps: this.settings.sides[color].caps };
+    for (const stack of Object.values(state.board)) for (const piece of stack) {
+      if (piece.color !== color) continue;
+      if (piece.kind === 'C') count.caps--; else count.stones--;
+    }
+    return { stones: Math.max(0, count.stones), caps: Math.max(0, count.caps), known: false };
+  }
+
   private canPlaceKind(kind: Kind) {
     if (!this.options || this.forcedFlat && kind !== 'F') return false;
-    const state = this.settledState;
-    const reserve = state.reserves[this.reserveColor];
+    const reserve = this.reserveOf(this.reserveColor);
     if (kind === 'S' && !this.side.walls) return false;
+    // A count the viewer cannot pin down never rules a placement out; the server wastes it if empty.
+    if (!reserve.known) return true;
     if (kind === 'C') return reserve.caps > 0;
     if (this.settings.opening === 'double' && this.actor === 'W' && this.openingSwap) return reserve.stones >= 2;
-    if (this.settings.opening === 'danish' && this.actor === 'W' && this.forcedFlat && state.reserves[opposite(this.actor)].stones === 0) return false;
+    if (this.settings.opening === 'danish' && this.actor === 'W' && this.forcedFlat) {
+      const other = this.reserveOf(opposite(this.actor));
+      if (other.known && other.stones === 0) return false;
+    }
     return reserve.stones > 0;
   }
 
@@ -1245,7 +1269,7 @@ export class Board {
     if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
     const duck = this.pendingDuck ? undefined : this.duck;
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
-    const reserveLook = showReserves && runtime ? JSON.stringify([(this.pendingDuck?.state ?? state).reserves, this.kind,
+    const reserveLook = showReserves && runtime ? JSON.stringify([(['W', 'B'] as const).map(color => this.reserveOf(color)), this.kind,
       this.reserveColor, playing, this.canPlaceKind('F'), this.canPlaceKind('S'), this.canPlaceKind('C')]) : '';
     const moveNumber = `${Math.floor(state.ply / 2) + 1}.`;
     if (patch) {
@@ -1300,7 +1324,9 @@ export class Board {
     const least = 100 / settings.size;
     const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
     const section = element('section', 'tak-turn');
-    section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}, Black ${flats.B}${komi ? `, komi ${komi}` : ''}`);
+    // Under fog only the viewer's own flats are all accounted for; the other side's total is a guess.
+    const unknown = (color: Color) => this.allowedVisibility && color !== this.options!.actor ? '?' : '';
+    section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`);
     const bars = element('div', 'tak-turn-names');
     for (const color of ['W', 'B'] as const) {
       const n = PLAYER[color];
@@ -1316,7 +1342,7 @@ export class Board {
       const count = !showFlats ? (extra && `+${extra}`) : !extra ? String(flats[color]) : color === 'W' ? `${extra}+${flats.W}` : `${flats.B}+${extra}`;
       const inner = element('div', 'tak-bar-inner');
       const name = element('span', 'tak-bar-name', names?.[color] || COLORS[color]);
-      const number = element('span', 'tak-bar-flats', count);
+      const number = element('span', 'tak-bar-flats', count && showFlats ? `${count}${unknown(color)}` : count);
       inner.append(...(color === 'W' ? [name, number] : [number, name]));
       bar.append(inner);
       bars.append(bar);
@@ -1352,13 +1378,14 @@ export class Board {
   private renderReserves(): HTMLElement {
     const section = element('section', 'tak-reserves');
     section.setAttribute('aria-label', 'Piece reserves');
-    const state = this.pendingDuck?.state ?? this.options!.state;
     const vertical = this.vertical;
     const length = vertical ? this.settings.size / 2 : this.settings.size;
     for (const color of ['W', 'B'] as const) {
-      const { stones, caps } = state.reserves[color];
+      const { stones, caps, known } = this.reserveOf(color);
       const start = this.settings.sides[color];
       const mine = color === this.reserveColor;
+      // A count the server withholds is shown as the guess it is, with a question mark behind it.
+      const unknown = known ? '' : '?';
       const card = element('div', 'tak-reserve');
       card.dataset.color = color;
       this.reserveCards.set(color, card);
@@ -1379,12 +1406,12 @@ export class Board {
         button.disabled = !this.canPlay() || !mine || !this.canPlaceKind(kind);
         const selected = mine && (kind === this.kind || kind === 'F' && this.kind === 'S');
         button.setAttribute('aria-pressed', String(selected));
-        button.setAttribute('aria-label', `${COLORS[color]}: ${count} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
+        button.setAttribute('aria-label', `${COLORS[color]}: ${count}${unknown} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
         button.title = kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
         for (let i = 0; i < shown; i++) {
           const head = i === shown - 1;
           const stone = this.piece({ color, kind: head && selected && this.kind === 'S' ? 'S' : kind },
-            { raised: head && selected, text: head && kind === 'C' && count > 3 ? String(count) : '' });
+            { raised: head && selected, text: head && kind === 'C' && count > 3 ? `${count}${unknown}` : '' });
           stone.style.setProperty('--tak-at', String(base + i * step));
           stone.style.setProperty('--tak-raise', head && selected ? '1' : '0');
           stone.style.zIndex = String(i + 1);
@@ -1395,7 +1422,7 @@ export class Board {
       }
       const meter = element('span', 'tak-cd');
       meter.setAttribute('aria-hidden', 'true');
-      const label = element('span', 'tak-reserve-count', String(stones));
+      const label = element('span', 'tak-reserve-count', `${stones}${unknown}`);
       label.setAttribute('aria-hidden', 'true');
       card.append(meter, label);
       section.append(card);

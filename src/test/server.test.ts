@@ -545,6 +545,27 @@ test('fog strips the start TPS, hidden stack, history move, and spectator state'
   assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
 });
 
+test('fog withholds reserve counts and wastes the turn an empty reserve cannot pay for', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ size: 3 });
+  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.stones = 1;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  await b(`${game}/action`, 'POST', { action: flat(2, 2) });
+  assert.equal((await a<View>(game)).state.reserves, undefined); // the counts never leave the server
+
+  // White's one stone went to a1, so this placement is accepted and wastes the turn like a blind probe.
+  await a(`${game}/action`, 'POST', { action: flat(1, 0) });
+  const white = await a<View>(game), black = await b<View>(game);
+  assert.equal(white.state.turn, 'B'); // the turn was consumed
+  assert.equal(white.state.board['1,0'], undefined); // and no piece was placed
+  assert.ok(black.state.board['2,2']); // Black's own flat is on the board, just outside White's view
+});
+
 test('fog reveals the full board, history, and road result when a game ends by road', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
@@ -994,8 +1015,8 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   for (const h of finished.history) {
     assert.equal(typeof h.at, 'number');
     const settled = settleFlights(h.state, ks, h.flights);
-    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves.W.stones;
-    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves.W.caps;
+    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
+    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
     assert.equal(whiteStones, 21);
     assert.equal(whiteCaps, 1);
   }
@@ -1005,8 +1026,8 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
     settings: { ...ks, tps: '' }, source: { id, index: midPlaceIdx }, local: true,
   }, 201);
   const forked = await a<View>(`/api/games/${forkId}`);
-  const forkStones = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + forked.state.reserves.W.stones;
-  const forkCaps = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + forked.state.reserves.W.caps;
+  const forkStones = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + forked.state.reserves!.W.stones;
+  const forkCaps = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + forked.state.reserves!.W.caps;
   assert.equal(forkStones, 21);
   assert.equal(forkCaps, 1);
   assert.deepEqual(forked.state.board['2,0'], [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }]);

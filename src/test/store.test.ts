@@ -323,7 +323,7 @@ test('compact history rows round-trip, support random access and migrate legacy 
     const k = `${at.x},${at.y}`;
     const color: Color = i % 2 ? 'W' : 'B';
     const kind = i % 3 === 0 ? 'S' : i % 5 === 0 ? 'C' : 'F';
-    const reserves = { W: { ...state.reserves.W }, B: { ...state.reserves.B } };
+    const reserves = { W: { ...state.reserves!.W }, B: { ...state.reserves!.B } };
     reserves[color][kind === 'C' ? 'caps' : 'stones'] = Math.max(0, reserves[color][kind === 'C' ? 'caps' : 'stones'] - 1);
     state = {
       ...state, board: { ...state.board, [k]: [...(state.board[k] ?? []), { color, kind }] },

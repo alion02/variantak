@@ -6,7 +6,7 @@ import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './r
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
-import { entryLabel, moveRows, notation, openingDemo, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
+import { entryLabel, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
 type Prefs = BoardPrefs & { networkStats: boolean };
@@ -500,10 +500,12 @@ function renderTable() {
       ? { startAt: 0, placements: {}, squares: {}, flights: entry.flights, at: scrubAt }
       : undefined;
   renderBoardNetwork();
+  const mask = viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined;
   board.update({
     state, settings, actor: who, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
-    visible: viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined,
+    visible: mask,
+    ownReserves: mask ? ownReserves(settings, entries, timeline.cursor, who) : undefined,
     runtime,
     banned: live ? game?.banned : undefined,
     now: serverNow,
@@ -629,8 +631,9 @@ function renderMeta() {
       const current = timeline.current;
       const settled = settleFlights(current.state, g.settings, current.flights);
       const sides = structuredClone(g.settings.sides);
+      const stock = settled.reserves!;
       for (const c of ['W', 'B'] as const) {
-        let stones = settled.reserves[c].stones, caps = settled.reserves[c].caps;
+        let stones = stock[c].stones, caps = stock[c].caps;
         for (const stack of Object.values(settled.board)) for (const p of stack) {
           if (p.color === c) { if (p.kind === 'C') caps++; else stones++; }
         }

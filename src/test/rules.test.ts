@@ -81,19 +81,19 @@ test('reads TPS bottom-first stacks, active color, reserve counts and a duck', (
 test('swap, double, Danish and no-edge openings charge the right reserves', () => {
   const swap = playOpening('swap');
   assert.deepEqual(swap.after.board['2,2'], [piece('B')]);
-  assert.equal(swap.after.reserves.B.stones, swap.before.reserves.B.stones - 1);
+  assert.equal(swap.after.reserves!.B.stones, swap.before.reserves!.B.stones - 1);
   assert.throws(() => applyAction(swap.after, swap.s, place(3, 3, 'S')), /opening/i);
   const afterBlack = applyAction(swap.after, swap.s, place(3, 3));
   assert.deepEqual(afterBlack.board['3,3'], [piece('W')]);
-  assert.equal(afterBlack.reserves.W.stones, swap.before.reserves.W.stones - 1);
+  assert.equal(afterBlack.reserves!.W.stones, swap.before.reserves!.W.stones - 1);
   assert.deepEqual(swap.before.board, {});
 
   const double = playOpening('double');
   assert.deepEqual(double.after.board['2,2'], [piece('B'), piece('B')]);
-  assert.equal(double.after.reserves.B.stones, double.before.reserves.B.stones - 2);
+  assert.equal(double.after.reserves!.B.stones, double.before.reserves!.B.stones - 2);
   const danish = playOpening('danish');
   assert.deepEqual(danish.after.board['2,2'], [piece('B'), piece('W')]);
-  assert.equal(danish.after.reserves.W.stones, danish.before.reserves.W.stones - 1);
+  assert.equal(danish.after.reserves!.W.stones, danish.before.reserves!.W.stones - 1);
   assert.deepEqual(applyAction(danish.after, danish.s, place(3, 3, 'C')).board['3,3'], [piece('B', 'C')]);
   const noedge = playOpening('noedge');
   assert.throws(() => applyAction(noedge.before, noedge.s, place(0, 2)), /edge/);
@@ -107,8 +107,8 @@ test('place on own stacks appends to an actor-controlled stack and charges only 
   for (const kind of ['F', 'S', 'C'] as const) {
     const next = applyAction(before, s, place(0, 0, kind));
     assert.deepEqual(next.board['0,0'], [piece('B'), piece('B'), piece('W'), piece('W', kind)]);
-    assert.deepEqual(next.reserves.W, { stones: before.reserves.W.stones - Number(kind !== 'C'), caps: before.reserves.W.caps - Number(kind === 'C') });
-    assert.deepEqual(next.reserves.B, before.reserves.B);
+    assert.deepEqual(next.reserves!.W, { stones: before.reserves!.W.stones - Number(kind !== 'C'), caps: before.reserves!.W.caps - Number(kind === 'C') });
+    assert.deepEqual(next.reserves!.B, before.reserves!.B);
     assert.deepEqual(next.last, [p(0, 0)]);
     assert.throws(() => applyAction(before, s, place(1, 0, kind)), /occupied/); // Only the top determines control.
     assert.throws(() => applyAction(next, s, place(1, 0, kind)), /occupied/); // Disabled for Black.
@@ -116,7 +116,7 @@ test('place on own stacks appends to an actor-controlled stack and charges only 
   assert.deepEqual(before.board['0,0'], [piece('B'), piece('B'), piece('W')]);
   s.sides.W.walls = false;
   assert.throws(() => applyAction(before, s, place(0, 0, 'S')), /Walls/);
-  const emptyReserve = { ...before, reserves: { ...before.reserves, W: { stones: 0, caps: 0 } } };
+  const emptyReserve = { ...before, reserves: { ...before.reserves!, W: { stones: 0, caps: 0 } } };
   assert.throws(() => applyAction(emptyReserve, s, place(0, 0)), /reserve/);
   assert.throws(() => applyAction(emptyReserve, s, place(0, 0, 'C')), /reserve/);
 });
@@ -132,7 +132,7 @@ test('only a capstone can cover a friendly wall; reserve placement cannot cover 
   const next = applyAction(before, s, place(0, 0, 'C'));
   assert.deepEqual(next.board['0,0'], [piece('B'), piece('W'), piece('W', 'C')]);
   assert.deepEqual(before.board['0,0'], [piece('B'), piece('W', 'S')]);
-  assert.deepEqual(next.reserves.W, { stones: before.reserves.W.stones, caps: 0 });
+  assert.deepEqual(next.reserves!.W, { stones: before.reserves!.W.stones, caps: 0 });
   assert.deepEqual(next.result, { winner: 'W', reason: 'road' });
   assert.deepEqual(initialState({ ...s, tps: formatTPS(next, s) }).board, next.board);
 });
@@ -251,8 +251,8 @@ test('void drops outside and into holes can be lost or returned to each piece ow
   s.sides.W.voidCaps = true;
   const returned = applyAction(start, s, action);
   assert.deepEqual(returned.board, { '0,0': [piece('W')] });
-  assert.equal(returned.reserves.B.stones, start.reserves.B.stones + 1);
-  assert.equal(returned.reserves.W.caps, start.reserves.W.caps + 1);
+  assert.equal(returned.reserves!.B.stones, start.reserves!.B.stones + 1);
+  assert.equal(returned.reserves!.W.caps, start.reserves!.W.caps + 1);
   s.sides.W.void = 'remove';
   assert.deepEqual(applyAction(start, s, action).reserves, start.reserves);
   s.sides.W.void = 'off';
@@ -457,7 +457,7 @@ test('a void spread never goes further than one square off the board', () => {
   assert.equal(steps.some(step => step.at.x === -1 && step.at.y === 1), true);
   const along = applyAction(start, s, spread(p(0, 0), [-1, 0, 1], [-1, 1, 1], [0, 1, 1]));
   assert.deepEqual(along.board, { '0,1': [piece('W')] });
-  assert.equal(along.reserves.W.stones, start.reserves.W.stones + 2);
+  assert.equal(along.reserves!.W.stones, start.reserves!.W.stones + 2);
 });
 
 test('turnless orders keep the swap opening and reject the other openings', () => {
@@ -477,7 +477,7 @@ test('turnless orders keep the swap opening and reject the other openings', () =
   assert.throws(() => applyAction(first, s, spread(p(0, 0), [1, 0, 1]), 'B'), /placement/);
   const second = applyAction(first, s, place(1, 0), 'B');
   assert.deepEqual(second.board['1,0'], [piece('W')]);
-  assert.deepEqual([second.reserves.W.stones, second.reserves.B.stones], [start.reserves.W.stones - 1, start.reserves.B.stones - 1]);
+  assert.deepEqual([second.reserves!.W.stones, second.reserves!.B.stones], [start.reserves!.W.stones - 1, start.reserves!.B.stones - 1]);
   assert.equal(swapPending(second, s, 'W') || swapPending(second, s, 'B'), false);
   assert.deepEqual(applyAction(second, s, place(2, 0, 'S'), 'W').board['2,0'], [piece('W', 'S')]);
 });
@@ -533,7 +533,7 @@ test('settleFlights and formatTPS round-trip stacks, duck, swap debt, wall crush
   // Wait: W's capstone arrives at 200 (flattening B's wall to [BF, WC]); B's flat at 300 lands on [BF, WC] in emergency settle.
   const settled = settleFlights(mid, s, flights);
   assert.deepEqual(settled.board['1,0'], [piece('B'), piece('W', 'C'), piece('B')]);
-  assert.equal(settled.reserves.W.stones, 19);
+  assert.equal(settled.reserves!.W.stones, 19);
   const tpsMid = formatTPS(mid, s, [flights[1], flights[2]]);
   const roundTrip = initialState({ ...s, tps: tpsMid });
   assert.deepEqual(roundTrip.board['1,0'], [piece('B'), piece('W', 'C')]);

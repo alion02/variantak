@@ -396,7 +396,7 @@ test('live snapshots retain unaffected squares but update adjacent roads, last m
     assert.equal(square('4,4'), untouched); // an implicit placement needs no local redraw
 
     // A global legality change still reaches an untouched square and the reserve buttons.
-    const depleted = { ...next, reserves: { ...next.reserves, W: { stones: 0, caps: 0 } } };
+    const depleted = { ...next, reserves: { ...next.reserves!, W: { stones: 0, caps: 0 } } };
     board.update({ ...options, state: depleted });
     assert.ok(!untouched.classList.contains('is-legal'));
     assert.ok(root.querySelectorAll('.tak-reserve-pick').every(el => el.disabled));
@@ -497,6 +497,50 @@ function liveSpreadTable(ctx: FakeDom, stacks: Record<string, Piece[]>, override
 const whiteFlat = { color: 'W', kind: 'F' } as const;
 const blackFlat = { color: 'B', kind: 'F' } as const;
 const spreadFromA1 = { type: 'spread', from: { x: 0, y: 0 } } as const;
+
+test('a fogged view marks the counts it cannot know with a question mark', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    const state = { ...initialState(settings), board: { '0,0': [whiteFlat], '4,4': [blackFlat] } };
+    // What the server sends under fog: only the squares this viewer can see.
+    const masked = { ...state, board: { '0,0': [whiteFlat] } };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const update = (changes: Partial<BoardOptions> = {}) =>
+      board.update({ state, settings, actor: 'W' as const, interactive: true, ...changes });
+    const reserves = () => root.querySelectorAll('.tak-reserve')
+      .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
+    const flats = () => root.querySelectorAll('.tak-bar-flats').map(el => el.textContent);
+    const picks = () => root.querySelectorAll('.tak-reserve-pick').map(el => el.disabled);
+    const own = String(state.reserves!.W.stones), theirs = String(state.reserves!.B.stones);
+
+    update();
+    assert.deepEqual(reserves(), [`W:${own}`, `B:${theirs}`]);
+    assert.deepEqual(flats(), ['1', '1']);
+
+    // The server sends no counts: White's own is derived from its placements, Black's is a guess.
+    update({ state: masked, visible: ['0,0'], ownReserves: { stones: 20, caps: 1 } });
+    assert.deepEqual(reserves(), ['W:20', `B:${theirs}?`]);
+    assert.deepEqual(flats(), ['1', '0?']);
+    assert.match(root.querySelector('.tak-turn')!.attrs.get('aria-label')!, /White 1, Black 0\?/);
+
+    // A count the viewer cannot pin down never blocks a placement; a known empty one does.
+    update({ state: masked, visible: ['0,0'], ownReserves: { stones: 0, caps: 0 } });
+    assert.ok(picks().every(disabled => disabled));
+    update({ state: masked, visible: ['0,0'], ownReserves: undefined });
+    assert.ok(picks().some(disabled => !disabled));
+    assert.deepEqual(reserves(), ['W:20?', `B:${theirs}?`]);
+
+    update({ actor: undefined, state: masked, visible: ['0,0'] }); // A spectator knows neither reserve.
+    assert.deepEqual(reserves(), ['W:20?', `B:${theirs}?`]);
+    assert.deepEqual(flats(), ['1?', '0?']);
+
+    update({ actor: 'W', visible: undefined }); // An unmasked view is exact again.
+    assert.deepEqual(reserves(), [`W:${own}`, `B:${theirs}`]);
+    assert.deepEqual(flats(), ['1', '1']);
+    board.destroy();
+  });
+});
 
 test('a kung-fu draft keeps its drops as flats enter and leave the entered path', () => {
   withFakeDom(ctx => {

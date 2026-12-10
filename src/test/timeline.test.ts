@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, defaultSettings, initialState, settleFlights } from '../rules.js';
-import { entryLabel, moveRows, notation, openingDemo, sandboxSettings as settings, Timeline, type Entry } from '../timeline.js';
+import { applyAction, defaultSettings, initialState, settleFlights, type Color, type State } from '../rules.js';
+import { entryLabel, moveRows, notation, openingDemo, ownReserves, sandboxSettings as settings, Timeline, type Entry } from '../timeline.js';
 
 const entryAt = (timeline: Timeline, x: number, y: number) => {
   const old = timeline.current.state;
@@ -469,4 +469,27 @@ test('kung-fu spread resolves in place in sidebar move rows from takeoff through
   assert.deepEqual(tl.stepIndices, [0, 2, 3, 5]);
   tl.syncMain([e0, e1, e2, e3, e4, e5, e6, e7, e8]);
   assert.deepEqual(tl.stepIndices, [0, 2, 3, 6, 7, 8]);
+});
+
+test('own reserve counts follow the viewer placements, including the colours an opening borrows', () => {
+  const s = defaultSettings(5); // The swap opening: each side places the opponent's flat.
+  const start = initialState(s);
+  const place = (state: State, actor: Color, x: number): Entry => {
+    const action = { type: 'place' as const, kind: 'F' as const, at: { x, y: 0 } };
+    return { state: applyAction(state, s, action, actor), actor, action };
+  };
+  const white = place(start, 'W', 0);
+  const black = place(white.state, 'B', 1);
+  const entries: Entry[] = [{ state: start }, white, black];
+
+  assert.deepEqual(ownReserves(s, entries, 0, 'W'), { stones: 21, caps: 1 });
+  assert.deepEqual(ownReserves(s, entries, 1, 'W'), { stones: 21, caps: 1 }); // White's own flat was Black's
+  assert.deepEqual(ownReserves(s, entries, 1, 'B'), { stones: 20, caps: 1 });
+  assert.deepEqual(ownReserves(s, entries, 2, 'W'), { stones: 20, caps: 1 }); // Black placed White's flat
+  assert.deepEqual(ownReserves(s, entries, 2, 'B'), { stones: 20, caps: 1 });
+  assert.equal(ownReserves(s, entries, 2, undefined), undefined); // a spectator owns no reserve
+
+  // A void spread can hand back pieces the viewer never saw leave.
+  const returned = { ...s, sides: { ...s.sides, W: { ...s.sides.W, void: 'return' as const } } };
+  assert.equal(ownReserves(returned, entries, 2, 'W'), undefined);
 });

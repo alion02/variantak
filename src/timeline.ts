@@ -1,5 +1,5 @@
 import {
-  actionId, applyAction, coord, defaultSettings, initialState, settleFlights,
+  actionId, applyAction, coord, defaultSettings, initialState, placementPieces, settleFlights,
   type Action, type Color, type Drop, type FlightView, type Pos, type Settings, type SpreadView, type State,
 } from './rules.js';
 
@@ -79,6 +79,27 @@ export function entryLabel(entry: Entry, settings: Settings): string {
   if (label) return label;
   if (move) return move;
   return 'Hidden move';
+}
+
+/**
+ * A viewer's own reserve counts, derived from the placements it knows about. Undefined when a void
+ * spread can hand pieces back that the viewer never saw leave, which would make it a guess.
+ */
+export function ownReserves(
+  settings: Settings, entries: readonly Entry[], upto: number, viewer?: Color,
+): { stones: number; caps: number } | undefined {
+  if (!viewer || settings.sides.W.void === 'return' || settings.sides.B.void === 'return') return undefined;
+  let stones = settings.sides[viewer].stones, caps = settings.sides[viewer].caps;
+  for (let i = 0; i <= upto && i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.action?.type !== 'place' || !entry.actor) continue;
+    const before = i ? entries[i - 1].state : initialState(settings);
+    for (const placed of placementPieces(before, settings, entry.actor, entry.action.kind)) {
+      if (placed.color !== viewer) continue;
+      if (placed.kind === 'C') caps--; else stones--;
+    }
+  }
+  return { stones: Math.max(0, stones), caps: Math.max(0, caps) };
 }
 
 /** Only the latest frame of each spread is a step. Batch callers track later ids in one reverse pass. */
