@@ -14,4 +14,3 @@
     - private (like current allow spectators=off)
 - optimize the db size without losing information (i heard that the kung fu records are excessively large)
 - review the logic for code paths that cannot possibly be reached, and simplify
-- stack movement direction ghost preview should show all the remaining pieces to drop, not just the bottommost one

@@ -180,10 +180,30 @@ function withFakeDom(fn: (ctx: FakeDom) => void) {
 }
 
 function renderedPieces(layer: FakeElement) {
-  return layer.children.filter(c => c.classList.contains('tak-piece')).map(box => {
+  return layer.querySelectorAll('.tak-piece').map(box => {
     const stone = box.children[0];
     const kind = stone.classList.contains('duck') ? 'duck' : stone.classList.contains('C') ? 'C' : stone.classList.contains('S') ? 'S' : 'F';
-    return { left: box.style.left, top: box.style.top, kind, ghost: box.classList.contains('is-ghost') };
+    // A preview fades as a group: the pieces in it are opaque and carry no ghost class of their own.
+    return { left: box.style.left, top: box.style.top, kind, ghost: !!box.parentElement?.classList.contains('tak-ghost') };
+  });
+}
+
+function ghostGroups(layer: FakeElement) {
+  return layer.children.filter(child => child.classList.contains('tak-ghost'));
+}
+
+/** The pieces of the one preview group in a layer, bottom first, as the finished stack will hold them. */
+function previewPieces(layer: FakeElement) {
+  const groups = ghostGroups(layer);
+  assert.equal(groups.length, 1);
+  return groups[0].children.map(box => {
+    const stone = box.children[0];
+    const kind = stone.classList.contains('duck') ? 'duck' : stone.classList.contains('C') ? 'C' : stone.classList.contains('S') ? 'S' : 'F';
+    return {
+      color: stone.classList.contains('p1') ? 'W' : stone.classList.contains('p2') ? 'B' : undefined,
+      kind, left: box.style.left, top: box.style.top, rise: box.style.transform,
+      ownGhost: box.classList.contains('is-ghost'),
+    };
   });
 }
 
@@ -626,7 +646,11 @@ test('a click or key press along the row or column aims the drop beside the lift
     click('0,0');
     moveTo(square('4,0'));
     assert.ok(square('4,0').classList.contains('is-aim'));
-    assert.deepEqual(renderedPieces(hover()), [{ left: '20%', top: '80%', kind: 'F', ghost: true }]);
+    // Both stones still in hand are previewed there, not just the one a left click lets go of.
+    assert.deepEqual(renderedPieces(hover()), [
+      { left: '20%', top: '80%', kind: 'F', ghost: true },
+      { left: '20%', top: '80%', kind: 'F', ghost: true },
+    ]);
     press('2');
     assert.deepEqual(actions, [{ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }]);
     assert.ok(!square('4,0').classList.contains('is-aim'));
@@ -644,6 +668,115 @@ test('a click or key press along the row or column aims the drop beside the lift
     ]);
     board.destroy();
   });
+});
+
+test('a spread preview shows every remaining piece in one group, where the finished stack will put them', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    const state = initialState(settings);
+    const hand: Piece[] = [{ color: 'W', kind: 'F' }, { color: 'B', kind: 'F' }, { color: 'W', kind: 'S' }];
+    state.board = { '0,0': hand, '1,0': [{ color: 'B', kind: 'F' }] };
+    const actions: Action[] = [];
+    const board = new Board(root as unknown as HTMLElement, action => actions.push(action));
+    board.update({ state, settings, actor: 'W', interactive: true });
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const point = (id: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square(id) }); };
+    const press = (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); };
+
+    square('0,0').dispatch('click', { detail: 0 });
+    point('2,0');
+    const hover = root.querySelector('.tak-hover')!;
+    const preview = previewPieces(hover);
+    // The whole hand is previewed on the square the aim reaches, not just its bottommost stone.
+    assert.deepEqual(preview.map(p => [p.color, p.kind]), [['W', 'F'], ['B', 'F'], ['W', 'S']]);
+    assert.ok(preview.every(p => p.left === '20%' && p.top === '80%'));
+    assert.ok(preview.every(p => !p.ownGhost), 'pieces in a preview are opaque on their own');
+
+    // Dropping the whole hand there puts those pieces exactly where the preview drew them.
+    press('Enter');
+    assert.deepEqual(actions, [{ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 3 }] }]);
+    board.update({ state: applyAction(state, settings, actions[0], 'W'), settings, actor: 'W', interactive: true });
+    const landed = root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece')
+      .filter(box => box.style.left === '20%' && box.style.top === '80%');
+    assert.equal(landed.length, 4);
+    assert.deepEqual(landed.slice(-3).map(box => box.style.transform), preview.map(p => p.rise));
+    board.destroy();
+  });
+});
+
+test('a capstone aimed at a wall previews alone on a flattened wall, and hands the wall back afterwards', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    const state = initialState(settings);
+    state.board = { '0,0': [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }], '1,0': [{ color: 'B', kind: 'S' }] };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    board.update({ state, settings, actor: 'W', interactive: true });
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const point = (id?: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null }); };
+    const wall = () => root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece').find(box => box.children[0].classList.contains('S'))!;
+
+    square('0,0').dispatch('click', { detail: 0 });
+    point('1,0');
+    // The rules only let a lone capstone, as the final drop, cover a wall: the flat stays behind.
+    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['B', 'F'], ['W', 'C']]);
+    assert.ok(wall().classList.contains('is-crushed'));
+
+    // Moving the pointer away ends the preview and gives the wall back to the pieces layer.
+    point();
+    assert.equal(root.querySelector('.tak-hover')!.childElementCount, 0);
+    assert.ok(!wall().classList.contains('is-crushed'));
+    board.destroy();
+  });
+});
+
+test('placing a capstone on a wall previews the flattened wall too', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    settings.sides.W.placeOnOwnStacks = true;
+    const state = initialState(settings);
+    state.board = { '1,0': [{ color: 'W', kind: 'S' }] };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    board.update({ state, settings, actor: 'W', interactive: true });
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const wall = () => root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece').find(box => box.children[0].classList.contains('S'))!;
+
+    board.toggleKind('C');
+    for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square('1,0') });
+    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['W', 'F'], ['W', 'C']]);
+    assert.ok(wall().classList.contains('is-crushed'));
+    board.destroy();
+  });
+});
+
+test('a void preview stops before a capstone the side may not drop there', () => {
+  withFakeDom(({ root, docListeners }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    settings.sides.W.void = 'return';
+    settings.sides.W.snak = 'full';
+    const state = initialState(settings);
+    const flat = { color: 'W', kind: 'F' } as const;
+    state.board = { '4,0': [flat, flat, { color: 'W', kind: 'C' }] };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    board.update({ state, settings, actor: 'W', interactive: true });
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+
+    square('4,0').dispatch('click', { detail: 0 });
+    for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square('5,0') });
+    assert.ok(square('5,0').classList.contains('is-aim'));
+    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['W', 'F'], ['W', 'F']]);
+    board.destroy();
+  });
+});
+
+test('board CSS fades a preview as one group, never piece by piece', () => {
+  const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
+  assert.ok(!css.includes('.tak-piece.is-ghost'), 'no per-piece ghost styling');
+  assert.match(css, /\.tak-ghost \{[^}]*opacity: 0\.45/);
+  assert.match(css, /\.tak-premoves \.tak-ghost \{[^}]*opacity: 0\.6/);
 });
 
 test('aiming along a row stops at the void instead of reaching across it', () => {

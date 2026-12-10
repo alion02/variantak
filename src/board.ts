@@ -52,7 +52,7 @@ type DropCount = number | 'friendly' | 'all';
 type Draft = { from: Pos; held: Piece[]; drops: SpreadAction['drops']; direction?: Pos };
 type Flight = NonNullable<BoardOptions['runtime']>['flights'][number];
 type Premove = NonNullable<NonNullable<BoardOptions['runtime']>['pending']>[number];
-type PieceLook = { small?: boolean; raised?: boolean; ghost?: boolean; text?: string };
+type PieceLook = { small?: boolean; raised?: boolean; text?: string };
 const DIRS: Pos[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
 const KINDS: Record<Kind, string> = { F: 'Flat', S: 'Wall', C: 'Capstone' };
 const COLORS: Record<Color, string> = { W: 'White', B: 'Black' };
@@ -131,6 +131,10 @@ export class Board {
   private restoreFocus = false;
   private countdown?: HTMLElement;
   private reserveCards = new Map<Color, HTMLElement>();
+  /** The top piece of every stack in the pieces layer, by square. */
+  private stackTops = new Map<string, HTMLElement>();
+  /** Pieces-layer nodes a preview hides (a flattened wall), by the layer that previews them. */
+  private hidden = new Map<HTMLElement, Set<HTMLElement>>();
   private observer: ResizeObserver;
 
   constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void,
@@ -838,7 +842,7 @@ export class Board {
   }
 
   private piece(piece: Piece | 'duck', look: PieceLook = {}): HTMLElement {
-    const box = element('span', `tak-piece${look.ghost ? ' is-ghost' : ''}`);
+    const box = element('span', 'tak-piece');
     box.setAttribute('aria-hidden', 'true');
     if (piece === 'duck') {
       box.append(element('span', 'tak-stone duck'));
@@ -878,11 +882,14 @@ export class Board {
     const total = pieces.length + held.length;
     const overflow = Math.max(0, total - 10 - carry);
     const rise = (piece: Piece, z: number) => stackRise(piece.kind, z, total, carry);
+    let head: HTMLElement | undefined;
     pieces.forEach((piece, z) => {
       if (z < overflow) return;
       const small = total - z > carry;
-      this.put(layer, this.piece(piece, { small }), where, rise(piece, z) - (small ? SPACING * overflow : 0), z + 1);
+      head = this.piece(piece, { small });
+      this.put(layer, head, where, rise(piece, z) - (small ? SPACING * overflow : 0), z + 1);
     });
+    if (head) this.stackTops.set(key(at), head);
     held.forEach((piece, i) => this.put(layer, this.piece(piece, { raised: i === 0 }), where, rise(piece, pieces.length + i) + LIFT, 30 + i));
   }
 
@@ -1040,11 +1047,76 @@ export class Board {
     }
   }
 
-  /** Draw the ghost where the new top stone will sit once the destination pile is laid out. */
-  private placementGhost(layer: HTMLElement, at: Pos, piece: Piece) {
-    const z = this.stackAt(at).length;
-    const rise = stackRise(piece.kind, z, z + 1, Math.max(1, this.settings.sides[piece.color].carry));
-    this.put(layer, this.piece(piece, { ghost: true }), this.point(at), rise, 1);
+  /** A preview group: its pieces stay opaque, the group as a whole is what fades. */
+  private ghostGroup(layer: HTMLElement): HTMLElement {
+    const group = element('span', 'tak-ghost');
+    layer.append(group);
+    return group;
+  }
+
+  /** Let a layer's previews give back the pieces they hid in the pieces layer. */
+  private release(layer: HTMLElement) {
+    const mine = this.hidden.get(layer);
+    if (!mine) return;
+    for (const node of mine) {
+      let kept = false;
+      for (const [other, nodes] of this.hidden) if (other !== layer && nodes.has(node)) kept = true;
+      if (!kept) node.classList.remove('is-crushed');
+    }
+    this.hidden.delete(layer);
+  }
+
+  /** Take the wall a preview flattens out of the pieces layer, so it does not show through. */
+  private flatten(layer: HTMLElement, at: Pos) {
+    const node = this.stackTops.get(key(at));
+    if (!node) return;
+    node.classList.add('is-crushed');
+    const mine = this.hidden.get(layer) ?? new Set<HTMLElement>();
+    mine.add(node);
+    this.hidden.set(layer, mine);
+  }
+
+  /**
+   * Draw what a move lays on `at`, in the place the finished stack will put it. Only the
+   * incoming pieces are drawn; the stack already there stays in the pieces layer, except that
+   * a lone capstone flattens the wall it covers, and that wall is drawn flat here instead.
+   */
+  private drawGhost(layer: HTMLElement, group: HTMLElement, at: Pos, incoming: Piece[]) {
+    if (!incoming.length) return;
+    const base = this.stackAt(at);
+    const crush = incoming.length === 1 && incoming[0].kind === 'C' && top(base)?.kind === 'S';
+    const stack = crush ? [...base.slice(0, -1), { ...base[base.length - 1], kind: 'F' as const }] : base;
+    const carry = Math.max(1, this.settings.sides[top(incoming)!.color].carry);
+    const total = stack.length + incoming.length;
+    const overflow = Math.max(0, total - 10 - carry);
+    const where = this.point(at);
+    const draw = (piece: Piece, z: number) => {
+      const small = total - z > carry;
+      this.put(group, this.piece(piece, { small }), where, stackRise(piece.kind, z, total, carry) - (small ? SPACING * overflow : 0), z + 1);
+    };
+    if (crush) {
+      draw(stack[stack.length - 1], stack.length - 1);
+      this.flatten(layer, at);
+    }
+    incoming.forEach((piece, i) => draw(piece, stack.length + i));
+  }
+
+  /**
+   * The pieces a drop lays on `at`, by the rules: the whole remaining hand, except that a wall
+   * takes only a lone capstone as the final drop, and the void takes no capstone unless the
+   * side allows it.
+   */
+  private dropOnto(at: Pos, held: Piece[]): Piece[] {
+    if (!held.length) return [];
+    if (this.isVoid(at) && !this.side.voidCaps) {
+      const cap = held.findIndex(piece => piece.kind === 'C');
+      return cap < 0 ? held : held.slice(0, cap);
+    }
+    if (top(this.stackAt(at))?.kind === 'S') {
+      const last = top(held)!;
+      return last.kind === 'C' ? [last] : [];
+    }
+    return held;
   }
 
   /** Ghosts preview what a click on the hovered square does. */
@@ -1052,6 +1124,7 @@ export class Board {
     const layer = this.hoverLayer;
     if (!layer || !this.options) return;
     layer.replaceChildren();
+    this.release(layer);
     this.aimCell?.classList.remove('is-aim');
     this.aimCell = undefined;
     // Keyboard focus stands in for the pointer; a square merely focused by a click does not.
@@ -1061,24 +1134,25 @@ export class Board {
     if (!cell || !hovered || !this.canPlay()) return;
     if (this.pendingDuck) {
       if (!cell.classList.contains('is-legal')) return;
-      this.put(layer, this.piece('duck', { ghost: true }), this.point(hovered), 0, 1);
+      this.put(this.ghostGroup(layer), this.piece('duck'), this.point(hovered), 0, 1);
       return;
     }
     if (this.draft) {
       // Any square along the row or column of a legal drop aims that drop, so the ghost sits
       // on the square the click or key press would actually reach, not on the hovered one.
       const target = this.aim(this.draft, hovered);
-      const next = this.draft.held[0]; // the stone a left click lets go of first
-      if (!target || !next || same(target, this.current(this.draft))) return;
+      if (!target || same(target, this.current(this.draft))) return;
+      const incoming = this.dropOnto(target, this.draft.held);
+      if (!incoming.length) return;
       cell.classList.add('is-aim');
       this.aimCell = cell;
-      this.placementGhost(layer, target, next);
+      this.drawGhost(layer, this.ghostGroup(layer), target, incoming);
       return;
     }
     if (!cell.classList.contains('is-legal')) return;
     const kind = this.placementAt(hovered, false);
     if (kind && !this.samePlacement(hovered, kind)) {
-      this.placementGhost(layer, hovered, { color: this.reserveColor, kind });
+      this.drawGhost(layer, this.ghostGroup(layer), hovered, [{ color: this.reserveColor, kind }]);
     }
   }
 
@@ -1163,6 +1237,7 @@ export class Board {
 
     const pieces = element('div', 'tak-pieces');
     pieces.setAttribute('aria-hidden', 'true');
+    this.stackTops.clear();
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const at = { x, y };
       if (!current || !same(current, at)) this.renderStack(pieces, at, this.stackAt(at));
@@ -1183,6 +1258,8 @@ export class Board {
       this.premoveLayer = element('div', 'tak-premoves');
       this.hoverLayer = element('div', 'tak-hover');
       this.flightLayer = element('div', 'tak-flights');
+      // Both preview layers are new, so whatever the old ones hid is gone with them.
+      this.hidden.clear();
       for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer]) layer.setAttribute('aria-hidden', 'true');
       this.countdown = element('div', 'tak-countdown');
       this.countdown.hidden = true;
@@ -1331,6 +1408,7 @@ export class Board {
     const layer = this.premoveLayer;
     if (!layer) return;
     layer.replaceChildren();
+    this.release(layer);
     const ns = 'http://www.w3.org/2000/svg';
     const size = this.settings.size;
     const svg = document.createElementNS(ns, 'svg');
@@ -1353,8 +1431,9 @@ export class Board {
       const { action } = premove;
       if (action.type === 'place') {
         const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
-        this.placementGhost(layer, action.at, { color, kind: action.kind });
-        if (action.duck) this.put(layer, this.piece('duck', { ghost: true }), this.point(action.duck), 0, 1);
+        const group = this.ghostGroup(layer);
+        this.drawGhost(layer, group, action.at, [{ color, kind: action.kind }]);
+        if (action.duck) this.put(group, this.piece('duck'), this.point(action.duck), 0, 1);
       } else if (action.type === 'spread') {
         // While its stack is in hand, the queued spread is about to be replaced or withdrawn.
         if (this.draft && same(this.draft.from, action.from)) continue;
