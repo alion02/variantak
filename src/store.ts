@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { KungFu } from './kungfu.js';
 import type { Action, Color, FlightView, Settings, SpreadView, State } from './rules.js';
 
@@ -60,6 +61,114 @@ type SummarySqlRow = {
 };
 
 const finishedCacheLimit = 16;
+
+// History entries share almost all of each full position snapshot. Store a
+// compressed JSON patch against the previous entry, and a full snapshot every
+// HISTORY_KEYFRAME entries so a single archived position can be forked without
+// replaying the whole game. Legacy rows remain plain JSON text and are compacted
+// once in place by Store's migration.
+const HISTORY_KEYFRAME = 64;
+const HISTORY_FULL = 1;
+const HISTORY_DELTA = 2;
+// The dictionary bytes are part of the on-disk format: older compact rows can
+// only be inflated with the exact same dictionary. If this list must change,
+// introduce a new entry marker/version and keep the old dictionary for reads.
+const historyFields = [
+  'state', 'board', 'reserves', 'ply', 'turn', 'duck', 'duckBy', 'result', 'last', 'swap',
+  'action', 'spread', 'flights', 'actor', 'label', 'at', 'undo', 'from', 'to', 'depart',
+  'arrive', 'pieces', 'color', 'kind', 'count', 'drops', 'carry', 'id', 'type', 'place',
+  'pass', 'pie', 'x', 'y', 'stones', 'caps', 'winner', 'reason', 'W', 'B', 'F', 'S', 'C',
+];
+const HISTORY_DICTIONARY = Buffer.from(
+  historyFields.flatMap(a => historyFields.map(b => `${a}/${b}/`)).join('') +
+  Array.from({ length: 81 }, (_, i) => `${i % 9},${Math.floor(i / 9)}`).join('/'),
+  'utf8',
+);
+type StoredHistoryEntry = string | Uint8Array;
+type HistoryPatch = [string] | [string, unknown];
+
+const escapePath = (path: readonly (string | number)[]): string => path
+  .map(segment => String(segment).replace(/~/g, '~0').replace(/\//g, '~1'))
+  .join('/');
+const unescapePath = (path: string): string[] => path
+  .split('/')
+  .map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+
+function diffHistory(prev: unknown, next: unknown, path: (string | number)[], ops: HistoryPatch[]): void {
+  if (prev === next) return;
+  if (prev !== null && next !== null && typeof prev === 'object' && typeof next === 'object' &&
+      !Array.isArray(prev) && !Array.isArray(next)) {
+    const before = prev as Record<string, unknown>;
+    const after = next as Record<string, unknown>;
+    for (const key of Object.keys(after)) {
+      if (Object.prototype.hasOwnProperty.call(before, key)) diffHistory(before[key], after[key], [...path, key], ops);
+      else ops.push([escapePath([...path, key]), after[key]]);
+    }
+    for (const key of Object.keys(before)) if (!(key in after)) ops.push([escapePath([...path, key])]);
+    return;
+  }
+  if (Array.isArray(prev) && Array.isArray(next) && prev.length === next.length) {
+    for (let i = 0; i < next.length; i++) diffHistory(prev[i], next[i], [...path, i], ops);
+    return;
+  }
+  // A different scalar or array length replaces the value at this path.
+  ops.push([escapePath(path), next]);
+}
+
+function applyHistoryPatch(prev: History, ops: readonly HistoryPatch[]): History {
+  // JSON round-tripping matches what the previous entry looked like on disk and
+  // keeps sibling entries from sharing mutable objects.
+  const out = JSON.parse(JSON.stringify(prev)) as History;
+  for (const op of ops) {
+    const path = unescapePath(op[0]);
+    let node = out as unknown as Record<string, unknown>;
+    for (let i = 0; i < path.length - 1; i++) node = node[path[i]] as Record<string, unknown>;
+    const last = path[path.length - 1];
+    if (op.length === 1) delete node[last];
+    else node[last] = op[1];
+  }
+  return out;
+}
+
+function encodeHistoryEntry(entry: History, prev: History | undefined, index: number): Uint8Array {
+  const full = !prev || index % HISTORY_KEYFRAME === 0;
+  let json: string;
+  if (full) json = JSON.stringify(entry);
+  else {
+    // Match what the old full-JSON rows stored: optional properties that are
+    // explicitly undefined were omitted, so diff against their JSON shape.
+    const before = JSON.parse(JSON.stringify(prev)) as History;
+    const after = JSON.parse(JSON.stringify(entry)) as History;
+    const ops: HistoryPatch[] = [];
+    diffHistory(before, after, [], ops);
+    json = JSON.stringify(ops);
+  }
+  const body = deflateRawSync(Buffer.from(json, 'utf8'), { level: 9, dictionary: HISTORY_DICTIONARY });
+  const stored = new Uint8Array(body.length + 1);
+  stored[0] = full ? HISTORY_FULL : HISTORY_DELTA;
+  stored.set(body, 1);
+  return stored;
+}
+
+function decodeHistoryEntry(stored: StoredHistoryEntry, prev?: History): History {
+  if (typeof stored === 'string') return JSON.parse(stored) as History;
+  if (stored.length < 1) throw new Error('Corrupt history entry');
+  const json = inflateRawSync(stored.subarray(1), { dictionary: HISTORY_DICTIONARY }).toString('utf8');
+  if (stored[0] === HISTORY_FULL) return JSON.parse(json) as History;
+  if (stored[0] !== HISTORY_DELTA) throw new Error('Unknown history entry format');
+  if (!prev) throw new Error('History delta has no base entry');
+  return applyHistoryPatch(prev, JSON.parse(json) as HistoryPatch[]);
+}
+
+function decodeHistoryRows(rows: readonly { entry: StoredHistoryEntry }[]): History[] {
+  const history: History[] = [];
+  let prev: History | undefined;
+  for (const row of rows) {
+    prev = decodeHistoryEntry(row.entry, prev);
+    history.push(prev);
+  }
+  return history;
+}
 
 export const normalizeName = (name: string) => name.normalize('NFKC').toLowerCase();
 
@@ -163,6 +272,7 @@ export class Store {
   private readonly stmtLoadLiveGames: StatementSync;
   private readonly stmtGetGame: StatementSync;
   private readonly stmtGetHistory: StatementSync;
+  private readonly stmtGetHistoryRange: StatementSync;
   private readonly stmtGetHistoryCount: StatementSync;
   private readonly stmtGetHistoryEntry: StatementSync;
   private readonly stmtInsertGame: StatementSync;
@@ -288,6 +398,9 @@ export class Store {
       this.stmtLoadLiveGames = this.db.prepare("SELECT * FROM games WHERE status = 'live'");
       this.stmtGetGame = this.db.prepare('SELECT * FROM games WHERE id = ?');
       this.stmtGetHistory = this.db.prepare('SELECT entry FROM game_history WHERE game_id = ? ORDER BY seq ASC');
+      this.stmtGetHistoryRange = this.db.prepare(
+        'SELECT entry FROM game_history WHERE game_id = ? AND seq >= ? AND seq <= ? ORDER BY seq ASC',
+      );
       this.stmtGetHistoryCount = this.db.prepare('SELECT COUNT(*) AS count FROM game_history WHERE game_id = ?');
       this.stmtGetHistoryEntry = this.db.prepare('SELECT entry FROM game_history WHERE game_id = ? AND seq = ?');
       this.stmtInsertGame = this.db.prepare(`
@@ -367,6 +480,7 @@ export class Store {
       this.stmtListFinishedMineQueryPage = this.db.prepare(`${summaryCols} ${finishedMineFrom}${queryFilter} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
 
       this.initialize(legacyJson);
+      this.migrateHistory();
     } catch (err) {
       this.close();
       throw err;
@@ -427,7 +541,36 @@ export class Store {
         }
       }
       this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('initialized', '1')").run();
+      // Everything written through this version already uses the compact history codec.
+      this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('history_codec', '1')").run();
     });
+  }
+
+  /** Re-encode plain-JSON history rows from older versions once, then reclaim their pages. */
+  private migrateHistory(): void {
+    if (this.db.prepare("SELECT 1 AS found FROM meta WHERE key = 'history_codec'").get()) return;
+    const games = this.db.prepare(
+      "SELECT DISTINCT game_id FROM game_history WHERE typeof(entry) = 'text'",
+    ).all() as { game_id: string }[];
+    for (const { game_id } of games) {
+      const rows = this.stmtGetHistory.all(game_id) as { entry: StoredHistoryEntry }[];
+      const history = decodeHistoryRows(rows);
+      this.transaction(() => {
+        for (let i = 0; i < history.length; i++) {
+          this.stmtUpdateHistoryEntry.run(encodeHistoryEntry(history[i], history[i - 1], i), game_id, i);
+        }
+      });
+    }
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('history_codec', '1')").run();
+    // The rows are much smaller now, but SQLite only releases the freed pages
+    // when asked to rebuild the file. Keep a failure here from blocking startup.
+    if (games.length) {
+      try {
+        this.db.exec('VACUUM');
+        // In WAL mode the rebuilt pages sit in the log until a checkpoint.
+        this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch { /* Disk pressure or another maintenance job. */ }
+    }
   }
 
   close(): void {
@@ -510,8 +653,8 @@ export class Store {
   loadLiveGames(): Game[] {
     const rows = this.stmtLoadLiveGames.all() as GameRow[];
     return rows.map(row => {
-      const historyRows = this.stmtGetHistory.all(row.id) as { entry: string }[];
-      return hydrateGame(row, historyRows.map(r => JSON.parse(r.entry) as History));
+      const historyRows = this.stmtGetHistory.all(row.id) as { entry: StoredHistoryEntry }[];
+      return hydrateGame(row, decodeHistoryRows(historyRows));
     });
   }
 
@@ -524,8 +667,8 @@ export class Store {
     }
     const row = this.stmtGetGame.get(id) as GameRow | undefined;
     if (!row) return undefined;
-    const historyRows = this.stmtGetHistory.all(id) as { entry: string }[];
-    const game = hydrateGame(row, historyRows.map(r => JSON.parse(r.entry) as History));
+    const historyRows = this.stmtGetHistory.all(id) as { entry: StoredHistoryEntry }[];
+    const game = hydrateGame(row, decodeHistoryRows(historyRows));
     if (game.status === 'finished') this.cacheFinished(game);
     return game;
   }
@@ -546,8 +689,18 @@ export class Store {
   getHistoryEntry(gameId: string, index: number): History | undefined {
     const cached = this.finishedCache.get(gameId);
     if (cached) return cached.history[index];
-    const row = this.stmtGetHistoryEntry.get(gameId, index) as { entry: string } | undefined;
-    return row ? (JSON.parse(row.entry) as History) : undefined;
+    const row = this.stmtGetHistoryEntry.get(gameId, index) as { entry: StoredHistoryEntry } | undefined;
+    if (!row) return undefined;
+    // A legacy JSON row or a keyframe is self-contained; a delta needs its chain.
+    if (typeof row.entry === 'string' || row.entry[0] === HISTORY_FULL) return decodeHistoryEntry(row.entry);
+    const start = Math.max(0, index - (index % HISTORY_KEYFRAME));
+    let rows = this.stmtGetHistoryRange.all(gameId, start, index) as { entry: StoredHistoryEntry }[];
+    if (rows.length !== index - start + 1 ||
+        (start > 0 && typeof rows[0].entry !== 'string' && rows[0].entry[0] !== HISTORY_FULL)) {
+      rows = this.stmtGetHistoryRange.all(gameId, 0, index) as { entry: StoredHistoryEntry }[];
+    }
+    const decoded = decodeHistoryRows(rows);
+    return decoded[decoded.length - 1];
   }
 
   private cacheFinished(game: Game): void {
@@ -581,7 +734,7 @@ export class Store {
       game.undoRequest ? JSON.stringify(game.undoRequest) : null,
     );
     for (let i = 0; i < game.history.length; i++) {
-      this.stmtInsertHistory.run(game.id, i, JSON.stringify(game.history[i]));
+      this.stmtInsertHistory.run(game.id, i, encodeHistoryEntry(game.history[i], game.history[i - 1], i));
     }
   }
 
@@ -603,10 +756,10 @@ export class Store {
     );
     if (game.history.length < prevHistoryLen) this.stmtTruncateHistory.run(game.id, game.history.length);
     if (prevHistoryLen > 0 && game.history[0] && game.history[0].at !== prevStartAt) {
-      this.stmtUpdateHistoryEntry.run(JSON.stringify(game.history[0]), game.id, 0);
+      this.stmtUpdateHistoryEntry.run(encodeHistoryEntry(game.history[0], undefined, 0), game.id, 0);
     }
     for (let i = prevHistoryLen; i < game.history.length; i++) {
-      this.stmtInsertHistory.run(game.id, i, JSON.stringify(game.history[i]));
+      this.stmtInsertHistory.run(game.id, i, encodeHistoryEntry(game.history[i], game.history[i - 1], i));
     }
   }
 

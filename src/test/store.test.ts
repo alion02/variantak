@@ -250,6 +250,80 @@ test('rewinding a round atomically removes the stored tail and invalidates archi
   assert.deepEqual(store.getGame(archive.id), rewind);
 });
 
+test('compact history rows round-trip, support random access and migrate legacy JSON in place', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'variantak-compact-'));
+  const file = join(dir, 'store.sqlite');
+  const settings = testSettings({ size: 9 });
+  const start = initialState(settings);
+  let state = start;
+  const history: History[] = [{ state: start, label: 'Start', at: 1000 }];
+  for (let i = 1; i <= 140; i++) {
+    const at = { x: i % 9, y: Math.floor(i / 9) % 9 };
+    const k = `${at.x},${at.y}`;
+    const color: Color = i % 2 ? 'W' : 'B';
+    const kind = i % 3 === 0 ? 'S' : i % 5 === 0 ? 'C' : 'F';
+    const reserves = { W: { ...state.reserves.W }, B: { ...state.reserves.B } };
+    reserves[color][kind === 'C' ? 'caps' : 'stones'] = Math.max(0, reserves[color][kind === 'C' ? 'caps' : 'stones'] - 1);
+    state = {
+      ...state, board: { ...state.board, [k]: [...(state.board[k] ?? []), { color, kind }] },
+      reserves, ply: i, turn: color, last: [at],
+    };
+    history.push({
+      state, actor: color, action: { type: 'place', at, kind }, at: 1000 + i,
+      ...(i % 13 === 0 ? { actor: undefined, spread: undefined } : {}),
+      ...(i % 7 === 0 ? { flights: [{ actor: color, from: { x: 0, y: 0 }, to: at, depart: 1000 + i, arrive: 2000 + i, pieces: [{ color, kind }] }] } : {}),
+      ...(i % 11 === 0 ? { undo: { token: `turn-${i}`, clocks: { W: 1000, B: 2000 } } } : {}),
+    });
+  }
+  const game: Game = {
+    id: 'compact', seats: {}, settings, status: 'finished', created: 0, local: true, spectators: false,
+    state: { ...state, result: { winner: 'W', reason: 'road' } }, history,
+  };
+  const rawBytes = history.reduce((n, entry) => n + JSON.stringify(entry).length, 0);
+
+  let store = new Store(file);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  store.insertGame(game);
+  store.close();
+
+  // The encoded rows already decode to the same JSON shape as the old plain rows.
+  store = new Store(file);
+  assert.deepEqual(store.getGame(game.id), JSON.parse(JSON.stringify(game)));
+  store.close();
+
+  const db = new DatabaseSync(file);
+  const types = (db.prepare('SELECT typeof(entry) AS type, COUNT(*) AS count FROM game_history GROUP BY type').all() as { type: string; count: number }[])
+    .map(row => ({ type: row.type, count: row.count }));
+  const storedBytes = (db.prepare('SELECT SUM(length(entry)) AS bytes FROM game_history').get() as { bytes: number }).bytes;
+  assert.deepEqual(types, [{ type: 'blob', count: history.length }]);
+  assert.ok(storedBytes < rawBytes * 0.4, `stored ${storedBytes} of ${rawBytes} bytes`);
+
+  // Turn every row back into a legacy plain-JSON row and let the next open compact it.
+  const toText = db.prepare('UPDATE game_history SET entry = ? WHERE game_id = ? AND seq = ?');
+  db.exec('BEGIN');
+  for (let i = 0; i < history.length; i++) toText.run(JSON.stringify(history[i]), game.id, i);
+  db.prepare("DELETE FROM meta WHERE key = 'history_codec'").run();
+  db.exec('COMMIT');
+  db.close();
+
+  store = new Store(file);
+  const restored = store.getGame(game.id)!;
+  const expected = JSON.parse(JSON.stringify(game)) as Game;
+  assert.deepEqual(restored, expected);
+  for (const index of [0, 1, 63, 64, 65, 100, history.length - 1]) {
+    assert.deepEqual(store.getHistoryEntry(game.id, index), expected.history[index]);
+  }
+  const compacted = new DatabaseSync(file);
+  try {
+    const compactedTypes = (compacted.prepare('SELECT typeof(entry) AS type, COUNT(*) AS count FROM game_history GROUP BY type').all() as { type: string; count: number }[])
+      .map(row => ({ type: row.type, count: row.count }));
+    assert.deepEqual(compactedTypes, [{ type: 'blob', count: history.length }]);
+    assert.ok((compacted.prepare("SELECT 1 AS found FROM meta WHERE key = 'history_codec'").get() as { found: number }).found);
+  } finally {
+    compacted.close();
+  }
+});
+
 test('a malformed legacy snapshot neither commits partial rows nor prevents a repaired import', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'variantak-corrupt-'));
   t.after(async () => { await rm(dir, { recursive: true, force: true }); });
