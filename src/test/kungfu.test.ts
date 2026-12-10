@@ -72,7 +72,7 @@ test('one leg is published at a time; reservations permit a flat but reject a bl
 
 test('stack placements respect reservations, reset cooldowns and cancel premoves for the old stack', () => {
   const s = settings('x5/x5/x5/x5/1,2,x3 1 2');
-  s.sides.B.placeOnOwnStacks = true;
+  s.sides.B.placeOnOwnStacks = 'any';
   const run = createKungFu(1000);
   let state = initialState(s);
   run.squares['1,0'] = 4200;
@@ -416,7 +416,7 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   // 1. Intermediate drop completes a road while a wall continues in flight.
   const roadS = settings('x,1,x3/x,1,x3/x,1,x3/x,1,x3/11S,x4 1 2');
   roadS.sides.W.road = roadS.sides.B.road = 'on';
-  roadS.sides.W.placeOnOwnStacks = true;
+  roadS.sides.W.placeOnOwnStacks = 'any';
   const run1 = createKungFu(1000);
   let state1 = initialState(roadS);
   submitKungFu(run1, state1, roadS, spread(0, 1, 2), 'W', 4000);

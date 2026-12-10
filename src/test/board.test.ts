@@ -336,7 +336,7 @@ test('a wall hover sits at the final placement height, including on a stack at o
   withFakeDom(({ root, docListeners }) => {
     const settings = defaultSettings(5);
     settings.opening = 'none';
-    settings.sides.W.placeOnOwnStacks = true;
+    settings.sides.W.placeOnOwnStacks = 'any';
     const flat = { color: 'W', kind: 'F' } as const;
     const wall = { color: 'W', kind: 'S' } as const;
     const board = new Board(root as unknown as HTMLElement, () => {});
@@ -735,7 +735,7 @@ test('placing a capstone on a wall previews the flattened wall too', () => {
   withFakeDom(({ root, docListeners }) => {
     const settings = defaultSettings(5);
     settings.opening = 'none';
-    settings.sides.W.placeOnOwnStacks = true;
+    settings.sides.W.placeOnOwnStacks = 'any';
     const state = initialState(settings);
     state.board = { '1,0': [{ color: 'W', kind: 'S' }] };
     const board = new Board(root as unknown as HTMLElement, () => {});

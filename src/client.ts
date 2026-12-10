@@ -1,6 +1,6 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from './clock.js';
-import { mountCreate, type GameSource, type Preset } from './create.js';
+import { enumsSide, mountCreate, type GameSource, type Preset } from './create.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
@@ -98,12 +98,12 @@ function openCreate(source?: GameSource, settings?: Settings) {
 function tagList(s: Settings): string[] {
   const { W, B } = s.sides;
   const active = (side: Side) => s.order === 'kung-fu' ? side : { ...side, placementMs: 0, movementMs: 0, travelMs: 0 };
-  const either = <K extends 'snak' | 'void'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
+  const either = <K extends 'snak' | 'void' | 'placeOnOwnStacks'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
   const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
   return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
   ...(s.order !== 'alternating' ? [s.order] : []), ...(s.opening !== 'swap' ? [openingTags[s.opening]] : []),
   ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
-  ...(W.placeOnOwnStacks || B.placeOnOwnStacks ? ['Place on own stacks'] : []),
+  ...(either('placeOnOwnStacks') !== 'off' ? [`stack:${either('placeOnOwnStacks')}`] : []),
   ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
   ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
   W.base === B.base && W.increment === B.increment ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`];
@@ -605,7 +605,7 @@ function renderMeta() {
   const request = g.undo?.request;
   const note = request ? (request.by === g.role ? 'Waiting for undo approval.' : `${roles[request.by]} asks to undo the last ${g.settings.order === 'simultak' ? 'round' : 'move'}.`)
     : g.status === 'finished' ? 'Play a move to start an analysis branch.' : g.local ? 'Both colors play on this device.'
-    : g.status === 'open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`;
+      : g.status === 'open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`;
   const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${esc(note)}</p><div class="row controls">${controls}</div>`;
   if (box.dataset.content === content) return;
   box.dataset.content = content; box.innerHTML = content;
@@ -767,22 +767,19 @@ function showRules(s: Settings) {
       perSide('Stack cooldown', v => `${v.movementMs} ms`),
       perSide('Travel per square', v => `${v.travelMs} ms`),
     ] : []),
+    ...enumsSide.map(([id, label, choices]) => perSide(label, side => choices.find(([value]) => value === side[id])?.[1] ?? side[id])),
     perSide('Walls', v => v.walls),
-    perSide('Place on own stacks', v => v.placeOnOwnStacks ?? false),
-    perSide('Roads', v => v.road),
     perSide('Board fill', v => v.fill),
     perSide('Flat out', v => v.flatOut),
     perSide('Torus', v => v.torus),
-    perSide('Snak', v => v.snak),
     perSide('Duck', v => v.duck),
-    perSide('Void', v => v.void),
     perSide('Void caps', v => v.voidCaps),
     perSide('Fog', v => v.fog),
   ];
   showDialog('Game rules', `<div class="dialog-body"><table class="data-table rules-table"><thead><tr><th scope="col">Rule</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 }
 function help() {
-  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks enabled, a selected piece can cover your flat, or a capstone can flatten your wall.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
+  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks, a selected piece can go onto a stack you control; the setting chooses which pieces: Any piece, Flat or cap, or Flat. Any of them can cover a flat; only a capstone can cover a wall, flattening it. Nothing can cover a capstone.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {

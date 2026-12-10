@@ -3,13 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { test } from 'node:test';
 import { createKungFu, runKungFu, submitKungFu } from '../kungfu.js';
-import { createApp } from '../server.js';
-import { defaultSettings, initialState } from '../rules.js';
-import { Store, type Game, type GameVisibility, type History, type Setup } from '../store.js';
 import type { Action, Color, Settings, State } from '../rules.js';
+import { defaultSettings, initialState } from '../rules.js';
+import { createApp } from '../server.js';
+import { Store, type Game, type GameVisibility, type History, type Setup } from '../store.js';
 
 function testSettings(overrides: Partial<Settings> = {}): Settings {
   const out = defaultSettings(5);
@@ -78,10 +78,17 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
   const liveId = 'LLLLLLLLLLLLLLLLLLLLLLLL';
   const finishedId = 'FFFFFFFFFFFFFFFFFFFFFFFF';
 
+  const oldSettings = {
+    ...s, sides: {
+      W: { ...s.sides.W, placeOnOwnStacks: true }, B: { ...s.sides.B, placeOnOwnStacks: false },
+    }
+  };
   const legacy = {
     accounts: {
-      [aliceId]: { id: aliceId, name: 'Alice', prefs: { flip: true }, presets: [{ name: 'P1', settings: s }],
-        setup: { settings: s, color: 'W', local: false, spectators: false } },
+      [aliceId]: {
+        id: aliceId, name: 'Alice', prefs: { flip: true }, presets: [{ name: 'P1', settings: s }],
+        setup: { settings: s, color: 'W', local: false, spectators: false }
+      },
       [bobId]: { id: bobId, name: 'Bob', prefs: {}, presets: [] },
     },
     sessions: { [aliceToken]: aliceId, [bobToken]: bobId },
@@ -90,12 +97,12 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
     },
     games: {
       [liveId]: {
-        id: liveId, seats: { W: aliceId, B: bobId }, settings: s, status: 'live',
+        id: liveId, seats: { W: aliceId, B: bobId }, settings: oldSettings, status: 'live',
         created: 1000, local: false, spectators: true, state: st1,
         history: [{ state: st0, label: 'Start' }, { state: st1, action: flat(0, 0), actor: 'W' }],
       },
       [finishedId]: {
-        id: finishedId, seats: { W: aliceId, B: bobId }, settings: s, status: 'finished',
+        id: finishedId, seats: { W: aliceId, B: bobId }, settings: oldSettings, status: 'finished',
         created: 900, local: false, spectators: false,
         state: { ...st1, result: { winner: 'W', reason: 'resignation' } },
         history: [
@@ -114,7 +121,8 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
   const alice = f.browser(`variantak=${aliceToken}`);
   const bob = f.browser(`variantak=${bobToken}`);
 
-  type Boot = { account: { name: string; prefs: Record<string, unknown>; setup?: Setup; transfer?: { code: string } }; active: { id: string }[]; finished: { id: string }[] };
+  type Summary = { id: string; settings: Settings };
+  type Boot = { account: { name: string; prefs: Record<string, unknown>; setup?: Setup; transfer?: { code: string } }; active: Summary[]; finished: Summary[] };
   const boot = await alice<Boot>('/api/bootstrap');
   assert.equal(boot.account.name, 'Alice');
   assert.deepEqual(boot.account.prefs, { flip: true });
@@ -125,6 +133,11 @@ test('migrates a legacy store.json once into SQLite and preserves subsequent upd
   assert.equal((await stranger<{ visibility: GameVisibility }>(`/api/games/${finishedId}`)).visibility, 'review');
   assert.deepEqual(boot.active.map(g => g.id), [liveId]);
   assert.deepEqual(boot.finished.map(g => g.id), [finishedId]);
+  const room = await alice<Summary>(`/api/games/${liveId}`);
+  for (const { settings } of [room, boot.active[0], boot.finished[0]]) {
+    assert.equal(settings.sides.W.placeOnOwnStacks, 'any');
+    assert.equal(settings.sides.B.placeOnOwnStacks, 'off');
+  }
 
   // Play a move in the migrated live game and rename Bob, then restart.
   await bob(`/api/games/${liveId}/action`, 'POST', { action: flat(1, 0) });
@@ -194,8 +207,10 @@ test('SQLite upgrades spectator flags without exposing local games or re-migrati
   const dir = await mkdtemp(join(tmpdir(), 'variantak-visibility-'));
   const file = join(dir, 'store.sqlite');
   const settings = testSettings(), state = initialState(settings);
-  const game: Game = { id: 'review', seats: { W: 'alice' }, settings, state, history: [{ state }],
-    status: 'finished', created: 0, local: false, visibility: 'review' };
+  const game: Game = {
+    id: 'review', seats: { W: 'alice' }, settings, state, history: [{ state }],
+    status: 'finished', created: 0, local: false, visibility: 'review'
+  };
   let store = new Store(file);
   t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
   store.createGuest({ id: 'alice', name: 'Alice', prefs: {}, presets: [] }, 'token');

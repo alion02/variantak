@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { KungFu } from './kungfu.js';
-import type { Action, Color, FlightView, Settings, SpreadView, State } from './rules.js';
+import { normalizeStackPlacement, type Action, type Color, type FlightView, type Settings, type SpreadView, type State } from './rules.js';
 
 export type Input = Record<string, unknown>;
 export type Preset = { name: string; settings: Settings };
@@ -206,6 +206,12 @@ function serializeAccountData(account: Account): string {
   });
 }
 
+function parseGameSettings(json: string): Settings {
+  const settings = JSON.parse(json) as Settings;
+  for (const side of Object.values(settings.sides)) side.placeOnOwnStacks = normalizeStackPlacement(side.placeOnOwnStacks);
+  return settings;
+}
+
 function hydrateGame(row: GameRow, history: History[]): Game {
   const seats: Partial<Record<Color, string>> = {};
   if (row.seat_w) seats.W = row.seat_w;
@@ -213,7 +219,7 @@ function hydrateGame(row: GameRow, history: History[]): Game {
   return {
     id: row.id,
     seats,
-    settings: JSON.parse(row.settings) as Settings,
+    settings: parseGameSettings(row.settings),
     status: row.status,
     created: row.created,
     local: row.local !== 0,
@@ -246,7 +252,7 @@ function hydrateSummary(row: SummarySqlRow): GameSummaryRow {
     id: row.id,
     seats,
     players,
-    settings: JSON.parse(row.settings) as Settings,
+    settings: parseGameSettings(row.settings),
     status: row.status,
     result: row.result !== null ? (JSON.parse(row.result) as State['result']) : undefined,
     created: row.created,

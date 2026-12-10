@@ -27,7 +27,7 @@ function playOpening(opening: Settings['opening']): { s: Settings; before: State
 
 test('normalization validates input and merges asymmetric defaults independently', () => {
   const s = normalizeSettings({ size: 6, holes: ['A1', '0,0', 'f6'], komi: -0.5,
-    order: 'kung-fu', sides: { B: { walls: false, carry: 9, placeOnOwnStacks: true,
+    order: 'kung-fu', sides: { B: { walls: false, carry: 9, placeOnOwnStacks: 'any',
       torus: true, placementMs: 4000, movementMs: 6000, travelMs: 500 } } });
   assert.equal(s.opening, 'none');
   assert.deepEqual(s.holes, ['0,0', '5,5']);
@@ -38,8 +38,14 @@ test('normalization validates input and merges asymmetric defaults independently
   assert.deepEqual([s.sides.W.placementMs, s.sides.W.movementMs, s.sides.W.travelMs], [8000, 12000, 1000]);
   assert.equal(s.sides.B.walls, false);
   assert.equal(s.sides.B.carry, 9);
-  assert.equal(s.sides.B.placeOnOwnStacks, true);
-  assert.equal(s.sides.W.placeOnOwnStacks, false);
+  assert.equal(s.sides.B.placeOnOwnStacks, 'any');
+  assert.equal(s.sides.W.placeOnOwnStacks, 'off');
+  for (const mode of ['flat-or-cap', 'flat'] as const) {
+    assert.equal(normalizeSettings({ sides: { B: { placeOnOwnStacks: mode } } }).sides.B.placeOnOwnStacks, mode);
+  }
+  // Games and presets stored before the dropdown still carry a boolean, which allowed any piece.
+  assert.equal(normalizeSettings({ sides: { B: { placeOnOwnStacks: true } } }).sides.B.placeOnOwnStacks, 'any');
+  assert.equal(normalizeSettings({ sides: { B: { placeOnOwnStacks: false } } }).sides.B.placeOnOwnStacks, 'off');
   assert.throws(() => normalizeSettings({ sides: { B: { placeOnOwnStacks: 'false' } } }), /place on own stacks/i);
   assert.equal(s.sides.B.torus, true);
   assert.deepEqual([s.sides.B.placementMs, s.sides.B.movementMs, s.sides.B.travelMs], [4000, 6000, 500]);
@@ -95,7 +101,7 @@ test('swap, double, Danish and no-edge openings charge the right reserves', () =
 });
 
 test('place on own stacks appends to an actor-controlled stack and charges only the new piece', () => {
-  const s = normalizeSettings({ ...open, sides: { W: { placeOnOwnStacks: true } },
+  const s = normalizeSettings({ ...open, sides: { W: { placeOnOwnStacks: 'any' } },
     tps: 'x5/x5/x5/x5/221,12,x3 1 2' });
   const before = initialState(s);
   for (const kind of ['F', 'S', 'C'] as const) {
@@ -116,7 +122,7 @@ test('place on own stacks appends to an actor-controlled stack and charges only 
 });
 
 test('only a capstone can cover a friendly wall; reserve placement cannot cover an opposing wall or any cap', () => {
-  const s = normalizeSettings({ ...open, sides: { W: { caps: 2, placeOnOwnStacks: true } },
+  const s = normalizeSettings({ ...open, sides: { W: { caps: 2, placeOnOwnStacks: 'any' } },
     tps: '1,x4/1,x4/1,x4/1,x4/21S,2S,1C,2C,x 1 2' });
   const before = initialState(s);
   for (const kind of ['F', 'S', 'C'] as const) {
@@ -131,8 +137,24 @@ test('only a capstone can cover a friendly wall; reserve placement cannot cover 
   assert.deepEqual(initialState({ ...s, tps: formatTPS(next, s) }).board, next.board);
 });
 
+test('the setting chooses which pieces may be placed on a controlled stack', () => {
+  const cases = [['off', ''], ['any', 'FSC'], ['flat-or-cap', 'FC'], ['flat', 'F']] as const;
+  for (const [placeOnOwnStacks, allowed] of cases) {
+    const s = normalizeSettings({ ...open, sides: { W: { caps: 2, placeOnOwnStacks } },
+      tps: 'x5/x5/x5/x5/1,21S,2S,1C,2C 1 2' });
+    const before = initialState(s);
+    for (const kind of ['F', 'S', 'C'] as const) {
+      if (allowed.includes(kind)) assert.doesNotThrow(() => applyAction(before, s, place(0, 0, kind)));
+      else assert.throws(() => applyAction(before, s, place(0, 0, kind)), /occupied/);
+      if (kind === 'C' && allowed.includes(kind)) assert.doesNotThrow(() => applyAction(before, s, place(1, 0, kind)));
+      else assert.throws(() => applyAction(before, s, place(1, 0, kind)), /occupied/);
+      for (const x of [2, 3, 4]) assert.throws(() => applyAction(before, s, place(x, 0, kind)), /occupied/);
+    }
+  }
+});
+
 test('swap tests stack ownership and permissions for the actor, but still uses the opposing flat', () => {
-  const s = normalizeSettings({ opening: 'swap', sides: { B: { placeOnOwnStacks: true } } });
+  const s = normalizeSettings({ opening: 'swap', sides: { B: { placeOnOwnStacks: 'any' } } });
   const white = applyAction(initialState(s), s, place(2, 2)); // A black-controlled square.
   assert.throws(() => applyAction(white, s, place(2, 2, 'C')), /opening/);
   const black = applyAction(white, s, place(2, 2));
@@ -323,7 +345,7 @@ test('road priority, crossroads, and genuine noncontractible torus cycles', () =
 });
 
 test('fog visibility follows reachable drops and failed hidden placements are forfeits', () => {
-  const s = normalizeSettings({ ...open, sides: { W: { fog: true, duck: true, snak: 'unique', placeOnOwnStacks: true } } });
+  const s = normalizeSettings({ ...open, sides: { W: { fog: true, duck: true, snak: 'unique', placeOnOwnStacks: 'any' } } });
   const state = { ...active(s, {
     '0,0': [piece('B'), piece('W')], '0,1': [piece('B', 'S')], '1,0': [piece('B')], '4,4': [piece('B')],
   }), duck: p(2, 0) };
@@ -407,7 +429,7 @@ test('simultak exhaustion checks exact bans including duck choices and normalize
 
 test('simultak exhaustion counts placing on the only occupied square, unless the move is banned', () => {
   const s = normalizeSettings({ size: 3, order: 'simultak', holes: ['b1', 'c1', 'a2', 'b2', 'c2', 'a3', 'b3', 'c3'],
-    sides: { W: { placeOnOwnStacks: true, walls: false, fill: false } }, tps: 'x3/x3/1,x2 1 2' });
+    sides: { W: { placeOnOwnStacks: 'any', walls: false, fill: false } }, tps: 'x3/x3/1,x2 1 2' });
   const state = initialState(s);
   assert.equal(hasLegalAction(state, s, 'W'), true);
   assert.equal(hasLegalAction(state, s, 'W', [place(0, 0)]), false);

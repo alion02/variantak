@@ -12,7 +12,7 @@ export type Side = {
   travelMs: number;
   carry: number;
   walls: boolean;
-  placeOnOwnStacks: boolean;
+  placeOnOwnStacks: 'off' | 'any' | 'flat-or-cap' | 'flat';
   road: 'on' | 'crossroads' | 'off';
   fill: boolean;
   flatOut: boolean;
@@ -127,10 +127,11 @@ function top(stack: Piece[] | undefined): Piece | undefined {
   return stack?.[stack.length - 1];
 }
 
-/** Check only the target stack. Control and the variant flag follow the actor, even in swap. */
+/** Control and placement permissions follow the actor, even in swap. */
 export function canPlaceOnStack(top: Piece, kind: Kind, actor: Color, settings: Settings): boolean {
-  return settings.sides[actor].placeOnOwnStacks === true && top.color === actor &&
-    (top.kind === 'F' || (top.kind === 'S' && kind === 'C'));
+  const mode = settings.sides[actor].placeOnOwnStacks;
+  if (mode === 'off' || (mode === 'flat' && kind !== 'F') || (mode === 'flat-or-cap' && kind === 'S')) return false;
+  return top.color === actor && (top.kind === 'F' || (top.kind === 'S' && kind === 'C'));
 }
 
 /** Append a legal hand, flattening the wall it covers without mutating the original stack. */
@@ -151,7 +152,7 @@ export function defaultSettings(size = 5): Settings {
     travelMs: 1000,
     carry: size,
     walls: true,
-    placeOnOwnStacks: false,
+    placeOnOwnStacks: 'off',
     road: 'on',
     fill: true,
     flatOut: true,
@@ -193,6 +194,12 @@ function choice<T extends string>(value: unknown, fallback: T, values: readonly 
   if (value === undefined) return fallback;
   if (!values.some(candidate => candidate === value)) throw new Error(`Invalid ${field}`);
   return value as T;
+}
+
+/** Saved games and presets may still have the original checkbox value. */
+export function normalizeStackPlacement(value: unknown): Side['placeOnOwnStacks'] {
+  if (typeof value === 'boolean') return value ? 'any' : 'off';
+  return choice(value, 'off', ['off', 'any', 'flat-or-cap', 'flat'], 'place on own stacks');
 }
 
 export function normalizeSettings(input: unknown): Settings {
@@ -242,7 +249,7 @@ export function normalizeSettings(input: unknown): Settings {
     s.travelMs = num(given.travelMs, travelMs, 'travel time', 1, max);
     s.carry = num(given.carry, s.carry, 'carry limit', 1, 9);
     s.walls = bool(given.walls, s.walls, 'walls');
-    s.placeOnOwnStacks = bool(given.placeOnOwnStacks, s.placeOnOwnStacks, 'place on own stacks');
+    s.placeOnOwnStacks = normalizeStackPlacement(given.placeOnOwnStacks);
     s.road = choice(given.road, s.road, ['on', 'crossroads', 'off'], 'roads');
     s.fill = bool(given.fill, s.fill, 'board fill');
     s.flatOut = bool(given.flatOut, s.flatOut, 'flat out');
