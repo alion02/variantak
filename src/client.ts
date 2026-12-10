@@ -103,7 +103,7 @@ function tagList(s: Settings): string[] {
   return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
   ...(s.order !== 'alternating' ? [s.order] : []), ...(s.opening !== 'swap' ? [openingTags[s.opening]] : []),
   ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
-  ...(either('placeOnOwnStacks') !== 'off' ? [`stack:${either('placeOnOwnStacks')}`] : []),
+  ...(either('placeOnOwnStacks') !== 'off' ? [`stackplace:${either('placeOnOwnStacks')}`] : []),
   ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
   ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
   W.base === B.base && W.increment === B.increment ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`];
