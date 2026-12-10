@@ -97,12 +97,11 @@ function openCreate(source?: GameSource, settings?: Settings) {
 }
 function tagList(s: Settings): string[] {
   const { W, B } = s.sides;
-  const turnless = s.order === 'simultak' || s.order === 'kung-fu';
   const active = (side: Side) => s.order === 'kung-fu' ? side : { ...side, placementMs: 0, movementMs: 0, travelMs: 0 };
   const either = <K extends 'snak' | 'void'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
   const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
   return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
-  ...(s.order !== 'alternating' ? [s.order] : []), ...((turnless ? s.opening === 'swap' : s.opening !== 'swap') ? [openingTags[s.opening]] : []),
+  ...(s.order !== 'alternating' ? [s.order] : []), ...(s.opening !== 'swap' ? [openingTags[s.opening]] : []),
   ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
   ...(W.placeOnOwnStacks || B.placeOnOwnStacks ? ['Place on own stacks'] : []),
   ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
