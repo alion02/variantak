@@ -522,7 +522,7 @@ test('local games stay private even if full visibility is requested', async t =>
   await observer(room, 'GET', undefined, 404);
 });
 
-test('fog strips the start TPS, hidden stack, history move, and spectator state', async t => {
+test('fog strips the start TPS, hidden stack and history move from players, but not from spectators', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings({ tps: '2,x4/x5/x5/x5/x5 1 2' });
@@ -538,7 +538,14 @@ test('fog strips the start TPS, hidden stack, history move, and spectator state'
   assert.equal((await a<View>(game)).state.turn, 'B');
   await b(`${game}/action`, 'POST', { action: flat(1, 4) });
   assert.equal((await a<View>(game)).history.at(-1)?.action, undefined);
-  assert.deepEqual((await observer<View>(game)).state.board, {});
+  // A spectator is not fogged: both stacks, the counts and the move White could not see are all there.
+  const watching = await observer<View>(game);
+  assert.equal(watching.role, 'spectator');
+  assert.equal(watching.visible, undefined);
+  assert.deepEqual(Object.keys(watching.state.board).sort(), ['0,4', '1,4']);
+  assert.ok(watching.state.reserves);
+  assert.deepEqual(watching.history.at(-1)?.action, flat(1, 4));
+  assert.equal(watching.history.every(entry => entry.visible === undefined && entry.state.reserves), true);
   await a('/api/games', 'POST', { settings: s, source: { id, index: 0 } }, 400);
   await a(`${game}/resign`, 'POST', {});
   assert.equal((await observer<View>(game)).settings.tps, s.tps);
@@ -608,11 +615,11 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   // Black blindly places a wall onto White's stone on a1: forfeit turn.
   const failedProbe: Action = { type: 'place', at: { x: 0, y: 0 }, kind: 'S' };
   await b(`${game}/action`, 'POST', { action: failedProbe });
-  // White and spectators must not see Black's failed probe on the sidebar.
+  // White must not see Black's failed probe on the sidebar.
   assert.equal((await a<View>(game)).history.at(-1)?.action, undefined);
-  assert.equal((await observer<View>(game)).history.at(-1)?.action, undefined);
-  // Black still sees their own attempted move.
+  // Black still sees their own attempted move, and so does a spectator.
   assert.deepEqual((await b<View>(game)).history.at(-1)?.action, failedProbe);
+  assert.deepEqual((await observer<View>(game)).history.at(-1)?.action, failedProbe);
   // Also check simultak: Black fails onto White's piece while White places elsewhere.
   const sim = settings({ order: 'simultak', tps: 'x5/x5/x5/x5/1,x4 1 2' });
   sim.sides.W.fog = sim.sides.B.fog = true;
@@ -654,11 +661,11 @@ test('fog sends each history position\'s own visibility while live and clears it
   assert.deepEqual([...white.history[2].visible!].sort(), ['0,0', '0,1', '1,0']);
   assert.deepEqual([...white.history[3].visible!].sort(), ['0,0', '0,1', '0,2', '1,1']);
   assert.deepEqual([...white.visible!].sort(), ['0,0', '0,1', '0,2', '1,1']);
+  // Fog covers nothing for a spectator, at the live position or any earlier one.
   const spec = await observer<View>(game);
-  assert.deepEqual(spec.history[0].visible, []);
-  assert.deepEqual(spec.history[1].visible, []);
-  assert.deepEqual([...spec.history[2].visible!].sort(), ['0,0', '1,0']);
-  assert.deepEqual([...spec.history[3].visible!].sort(), ['0,0', '1,1']);
+  assert.equal(spec.visible, undefined);
+  assert.equal(spec.history.every(entry => entry.visible === undefined), true);
+  assert.deepEqual(Object.keys(spec.state.board).sort(), ['0,1', '1,0']);
   await a(`${game}/resign`, 'POST', {});
   const done = await a<View>(game);
   assert.equal(done.visible, undefined);
@@ -762,13 +769,13 @@ test('fog hides the duck from players who neither see it nor moved it', async t 
   const white = await a<View>(game);
   assert.equal(white.state.duck, undefined);
   assert.deepEqual(white.history.at(-1)?.action, flat(1));
-  assert.equal((await observer<View>(game)).state.duck, undefined);
+  assert.deepEqual((await observer<View>(game)).state.duck, { x: 3, y: 3 }); // spectators always see it
   await a(`${game}/action`, 'POST', { action: { ...flat(0, 1), duck: { x: 4, y: 4 } } });
   assert.deepEqual((await a<View>(game)).state.duck, { x: 4, y: 4 });
   assert.equal((await b<View>(game)).state.duck, undefined);
-  assert.equal((await observer<View>(game)).state.duck, undefined);
-  await a(`${game}/resign`, 'POST', {});
   assert.deepEqual((await observer<View>(game)).state.duck, { x: 4, y: 4 });
+  await a(`${game}/resign`, 'POST', {});
+  assert.deepEqual((await b<View>(game)).state.duck, { x: 4, y: 4 });
 });
 
 test('local simultak alternates secret submissions, then bans and clears collisions', async t => {
@@ -1039,7 +1046,7 @@ test('kung-fu refresh cursors count visible replay entries and reset on role, fi
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const s = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
-  // White gets the unmasked fast path; Black and spectators cannot see the takeoff.
+  // White and the spectator get the unmasked fast path; fogged Black cannot see the takeoff.
   s.sides.B.fog = true; s.sides.W.travelMs = 100;
   const { id } = await white<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const room = `/api/games/${id}`;
@@ -1052,8 +1059,8 @@ test('kung-fu refresh cursors count visible replay entries and reset on role, fi
   now++;
   const launches = await Promise.all(clients.map((c, i) => c<View>(cursor(starts[i]))));
   assert.deepEqual(launches.map(v => v.historyFrom), [1, 1, 1]);
-  assert.deepEqual(launches.map(v => v.history.length), [1, 0, 0]);
-  assert.deepEqual(launches.map(v => v.runtime?.flights.length), [1, 0, 0]);
+  assert.deepEqual(launches.map(v => v.history.length), [1, 0, 1]);
+  assert.deepEqual(launches.map(v => v.runtime?.flights.length), [1, 0, 1]);
   assert.equal((await black<View>(cursor(starts[0]))).historyFrom, undefined); // wrong role: full, still masked
   now += 101;
   for (const [i, client] of clients.entries()) {

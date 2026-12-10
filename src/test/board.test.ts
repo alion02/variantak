@@ -531,11 +531,7 @@ test('a fogged view marks the counts it cannot know with a question mark', () =>
     assert.ok(picks().some(disabled => !disabled));
     assert.deepEqual(reserves(), ['W:20?', `B:${theirs}?`]);
 
-    update({ actor: undefined, state: masked, visible: ['0,0'] }); // A spectator knows neither reserve.
-    assert.deepEqual(reserves(), ['W:20?', `B:${theirs}?`]);
-    assert.deepEqual(flats(), ['1?', '0?']);
-
-    update({ actor: 'W', visible: undefined }); // An unmasked view is exact again.
+    update(); // An unmasked view is exact again.
     assert.deepEqual(reserves(), [`W:${own}`, `B:${theirs}`]);
     assert.deepEqual(flats(), ['1', '1']);
     board.destroy();

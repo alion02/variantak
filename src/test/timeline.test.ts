@@ -487,7 +487,6 @@ test('own reserve counts follow the viewer placements, including the colours an 
   assert.deepEqual(ownReserves(s, entries, 1, 'B'), { stones: 20, caps: 1 });
   assert.deepEqual(ownReserves(s, entries, 2, 'W'), { stones: 20, caps: 1 }); // Black placed White's flat
   assert.deepEqual(ownReserves(s, entries, 2, 'B'), { stones: 20, caps: 1 });
-  assert.equal(ownReserves(s, entries, 2, undefined), undefined); // a spectator owns no reserve
 
   // A void spread can hand back pieces the viewer never saw leave.
   const returned = { ...s, sides: { ...s.sides, W: { ...s.sides.W, void: 'return' as const } } };

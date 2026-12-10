@@ -160,13 +160,10 @@ function adjudicate(game: Game, winner: Color | null, reason: string, time: numb
   endGame(game);
 }
 
-/** Squares a player (or, without one, both players) can see, including the duck's square if they know it. */
-function publicSquares(state: State, settings: Settings, actor?: Color): Set<string> {
-  const W = visibleSquares(state, settings, actor ?? 'W');
-  const black = actor ? undefined : visibleSquares(state, settings, 'B');
-  const out = black ? new Set([...W].filter(k => black.has(k))) : new Set(W);
-  const known = actor ? duckKnown(state, settings, actor, W) : duckKnown(state, settings, 'W', W) && duckKnown(state, settings, 'B', black);
-  if (state.duck && known) out.add(key(state.duck));
+/** Squares a player can see, including the duck's square if they know it. */
+function publicSquares(state: State, settings: Settings, actor: Color): Set<string> {
+  const out = visibleSquares(state, settings, actor);
+  if (state.duck && duckKnown(state, settings, actor, out)) out.add(key(state.duck));
   return out;
 }
 /** Fogged views carry the board only: the counts stay on the server and the viewer derives its own. */
@@ -550,9 +547,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function view(game: Game, account: Account, query: URLSearchParams) {
     const role = gameRole(game, account);
     const actor = role === 'local' ? localActor(game) : isColor(role) ? role : undefined;
-    const masked = game.status !== 'finished' && isFog(game.settings) &&
-      (actor ? game.settings.sides[actor].fog : role !== 'local');
-    const visible = masked ? publicSquares(game.state, game.settings, actor) : undefined;
+    // Fog only covers the view of a fogged seat while the game is live; spectators watch the whole board.
+    const fogged = game.status !== 'finished' && actor && game.settings.sides[actor].fog ? actor : undefined;
+    const visible = fogged && publicSquares(game.state, game.settings, fogged);
     const runtime = game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []);
     const state = visible ? maskState(game.state, visible) : game.state;
     // Kung-fu history is append-only within a role and status. Finishing a fog game
@@ -560,7 +557,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}` : undefined;
     if (game.status === 'finished') fogIndices.delete(game);
     let fogIndex: FogIndex | undefined;
-    if (historyKey && masked) {
+    if (historyKey && fogged) {
       const indices = fogIndices.get(game) ?? {};
       fogIndex = indices[role] ??= { scanned: 0, visible: [], spreads: new Map() };
       fogIndices.set(game, indices);
@@ -577,9 +574,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     // Remember the last spread frame each viewer saw across pages, so a final entry
     // that finished in fog still resolves in place when only a suffix is scanned.
     const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
-    const history = masked ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights }, offset) => {
+    const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights }, offset) => {
       const index = rawFrom + offset;
-      const seat = actor && game.pieAt !== undefined && index < game.pieAt ? opposite(actor) : actor;
+      const seat = game.pieAt !== undefined && index < game.pieAt ? opposite(fogged) : fogged;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
       const paired = game.settings.order === 'simultak' && moved === 'W' && !label && game.history[index + 1]?.actor === 'B'

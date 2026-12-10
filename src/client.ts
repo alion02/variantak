@@ -505,7 +505,7 @@ function renderTable() {
     state, settings, actor: who, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
     visible: mask,
-    ownReserves: mask ? ownReserves(settings, entries, timeline.cursor, who) : undefined,
+    ownReserves: mask && who ? ownReserves(settings, entries, timeline.cursor, who) : undefined,
     runtime,
     banned: live ? game?.banned : undefined,
     now: serverNow,

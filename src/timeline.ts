@@ -86,9 +86,9 @@ export function entryLabel(entry: Entry, settings: Settings): string {
  * spread can hand pieces back that the viewer never saw leave, which would make it a guess.
  */
 export function ownReserves(
-  settings: Settings, entries: readonly Entry[], upto: number, viewer?: Color,
+  settings: Settings, entries: readonly Entry[], upto: number, viewer: Color,
 ): { stones: number; caps: number } | undefined {
-  if (!viewer || settings.sides.W.void === 'return' || settings.sides.B.void === 'return') return undefined;
+  if (settings.sides.W.void === 'return' || settings.sides.B.void === 'return') return undefined;
   let stones = settings.sides[viewer].stones, caps = settings.sides[viewer].caps;
   for (let i = 0; i <= upto && i < entries.length; i++) {
     const entry = entries[i];

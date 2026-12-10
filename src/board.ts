@@ -29,6 +29,7 @@ export interface BoardOptions {
   interactive: boolean;
   prefs?: BoardPrefs;
   names?: Partial<Record<Color, string>>;
+  /** Squares a fogged seat can see. Only a player's view is ever fogged, so this comes with an `actor`. */
   visible?: string[];
   runtime?: {
     startAt: number;
@@ -174,8 +175,7 @@ export class Board {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    // The seat and the derived counts, rather than the side to move: under fog only the viewer's own is exact.
-    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, options.actor, options.ownReserves]);
+    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, actor, options.ownReserves]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
@@ -294,7 +294,7 @@ export class Board {
   private reserveOf(color: Color): { stones: number; caps: number; known: boolean } {
     const state = this.settledState;
     if (!this.allowedVisibility && state.reserves) return { ...state.reserves[color], known: true };
-    const own = color === this.options!.actor ? this.options!.ownReserves : undefined;
+    const own = color === this.actor ? this.options!.ownReserves : undefined;
     if (own) return { ...own, known: true };
     const count = { stones: this.settings.sides[color].stones, caps: this.settings.sides[color].caps };
     for (const stack of Object.values(state.board)) for (const piece of stack) {
@@ -1325,7 +1325,7 @@ export class Board {
     const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
     const section = element('section', 'tak-turn');
     // Under fog only the viewer's own flats are all accounted for; the other side's total is a guess.
-    const unknown = (color: Color) => this.allowedVisibility && color !== this.options!.actor ? '?' : '';
+    const unknown = (color: Color) => this.allowedVisibility && color !== this.actor ? '?' : '';
     section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`);
     const bars = element('div', 'tak-turn-names');
     for (const color of ['W', 'B'] as const) {
