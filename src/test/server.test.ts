@@ -978,6 +978,8 @@ test('simultak records single-move intermediate history and reveals adjacent sim
 
 test('kung-fu history records timestamped flights, filters hidden takeoffs while live, and settles flights on fork', async t => {
   const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const a = f.browser(), b = f.browser();
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2' });
   for (const side of Object.values(ks.sides)) {
@@ -989,15 +991,16 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
-  await delay(3050); // wait out 3s pre-game countdown
+  now += 3050; // wait out 3s pre-game countdown
 
   // White launches 3a1>111 across rank 1 (legs at +280ms, +560ms, +840ms), unseen by Black on an empty fog board.
   await a(`${game}/action`, 'POST', {
     action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
   });
-  await delay(380); // Leg 1 landed on b1; [WF, WC] is mid-air between b1 and c1!
+  now += 380; // Leg 1 landed on b1; [WF, WC] is mid-air between b1 and c1!
   // Black places a flat far away on e5 while White is in flight.
   await b(`${game}/action`, 'POST', { action: flat(4, 4) });
+  now++; // Flush Black's placement at its submitted time; leg 2 does not land until +560.
   const blackMid = await b<View>(game);
   // Black cannot see rank 1 while live, so White's silent takeoff/leg frames and flights stay hidden from Black.
   assert.equal(blackMid.history.every(h => !h.flights?.length && !h.spread), true);
@@ -1119,6 +1122,8 @@ test('simultak and presets support split torus and split kung-fu timing', async 
 
 test('server ends a kung-fu game immediately when a partially completed spread forms a road', async t => {
   const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const a = f.browser();
   const ks = settings({ order: 'kung-fu', size: 3, tps: 'x,1,x/x,1,x/11,x2 1 2' });
   for (const side of Object.values(ks.sides)) {
@@ -1134,7 +1139,7 @@ test('server ends a kung-fu game immediately when a partially completed spread f
     actor: 'W',
     action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
   });
-  await delay(3320);
+  now += 3320;
   const finished = await a<View>(game);
   assert.equal(finished.status, 'finished');
   assert.deepEqual(finished.state.result, { winner: 'W', reason: 'road' });
@@ -1151,6 +1156,8 @@ test('server ends a kung-fu game immediately when a partially completed spread f
 
 test('fog kung-fu shows visible spread takeoff then hides unseen legs without duplicating sidebar rows', async t => {
   const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const a = f.browser(), b = f.browser();
   // Black on a2 and b2 (height 1) sees a1 and b1, but not c1 or d1.
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
@@ -1170,19 +1177,19 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
     action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
   });
 
-  await delay(3100); // Leg 1 airborne from a1 -> b1 (both visible to Black)
+  now += 3100; // Leg 1 airborne from a1 -> b1 (both visible to Black)
   const blackLeg1 = await b<View>(cursor(start, start.history.length));
   assert.deepEqual(blackLeg1.history.at(-1)?.spread, {
     id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
   });
 
-  await delay(260); // Leg 2 airborne from b1 -> c1 (c1 is in fog for Black)
+  now += 260; // Leg 2 airborne from b1 -> c1 (c1 is in fog for Black)
   const known2 = start.history.length + blackLeg1.history.length;
   const blackLeg2 = await b<View>(cursor(start, known2));
   assert.equal(blackLeg2.historyFrom, known2);
   assert.equal(blackLeg2.history.at(-1)?.spread, undefined);
 
-  await delay(550); // Leg 3 finished on d1 in fog; Black keeps only the seen takeoff prefix on the final entry
+  now += 550; // Leg 3 finished on d1 in fog; Black keeps only the seen takeoff prefix on the final entry
   const known3 = known2 + blackLeg2.history.length;
   const blackAfter = await b<View>(cursor(start, known3));
   assert.equal(blackAfter.historyFrom, known3);
