@@ -6,7 +6,7 @@ import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './r
 import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
-import { entryLabel, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
+import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
 type Prefs = BoardPrefs & { networkStats: boolean };
@@ -63,6 +63,7 @@ let clockSamples: ClockSample[] = [];
 let clockOffset = 0;
 let flightClock = new FlightClock();
 const flightNow = () => flightClock.time();
+const kungFuReplay = new KungFuReplay();
 const serverNow = () => Date.now() + clockOffset;
 function sampleClock(server: number | undefined, sent: number, received: number) {
   const next = recordClockSample(clockSamples, server, sent, received);
@@ -495,9 +496,10 @@ function renderTable() {
     $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
   }
   const scrubAt = tr ? tr.current : entry.at;
+  // A reviewed kung-fu position freezes its flights and the cooldowns its entries charged at that moment.
   const runtime = live ? game?.runtime
-    : entry.flights?.length && scrubAt !== undefined
-      ? { startAt: 0, placements: {}, squares: {}, flights: entry.flights, at: scrubAt }
+    : settings.order === 'kung-fu' && scrubAt !== undefined
+      ? { startAt: 0, ...kungFuReplay.at(entries, timeline.cursor, settings), flights: entry.flights ?? [], at: scrubAt }
       : undefined;
   renderBoardNetwork();
   const mask = viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined;

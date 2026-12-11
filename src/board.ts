@@ -38,7 +38,7 @@ export interface BoardOptions {
     flights: { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[] }[];
     /** The viewer's own queued moves. */
     pending?: { actor: Color; action: Action }[];
-    /** Frozen timestamp for scrubbing: positions flights without live cooldowns or animation frames. */
+    /** Frozen timestamp for scrubbing: positions flights and cooldowns at that moment, without animation frames. */
     at?: number;
   };
   banned?: Action[];
@@ -1527,21 +1527,20 @@ export class Board {
     }
     this.cooldowns.clear();
     if (!runtime) return;
-    if (runtime.at === undefined) {
-      const now = this.options!.now?.() ?? Date.now();
-      const start = (host: HTMLElement | undefined, until: number, duration: number) => {
-        if (!host || until <= now) return;
-        const meter = host.querySelector<HTMLElement>('.tak-cd');
-        if (!meter) return;
-        host.classList.add('is-cooling');
-        this.cooldowns.set(host, { meter, until, duration: Math.max(1, duration) });
-      };
-      for (const [id, until] of Object.entries(runtime.squares)) {
-        const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
-        start(this.cells.get(id), until, this.settings.sides[owner].movementMs);
-      }
-      for (const [color, card] of this.reserveCards) start(card, runtime.placements[color] ?? 0, this.settings.sides[color].placementMs);
+    // A frozen replay keeps the cooldowns as they stood at that moment instead of following the clock.
+    const now = runtime.at ?? (this.options!.now?.() ?? Date.now());
+    const start = (host: HTMLElement | undefined, until: number, duration: number) => {
+      if (!host || until <= now) return;
+      const meter = host.querySelector<HTMLElement>('.tak-cd');
+      if (!meter) return;
+      host.classList.add('is-cooling');
+      this.cooldowns.set(host, { meter, until, duration: Math.max(1, duration) });
+    };
+    for (const [id, until] of Object.entries(runtime.squares)) {
+      const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
+      start(this.cells.get(id), until, this.settings.sides[owner].movementMs);
     }
+    for (const [color, card] of this.reserveCards) start(card, runtime.placements[color] ?? 0, this.settings.sides[color].placementMs);
     this.tick();
   }
 
@@ -1564,7 +1563,7 @@ export class Board {
         this.cooldowns.delete(host);
       } else {
         meter.style.height = `${100 * Math.min(1, (until - now) / duration)}%`;
-        animate = true;
+        animate ||= !frozen;
       }
     }
     const flightTime = !frozen && this.moving.length ? (this.options?.flightNow?.() ?? now) : now;

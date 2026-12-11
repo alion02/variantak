@@ -1,7 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, defaultSettings, initialState, settleFlights, type Color, type State } from '../rules.js';
-import { entryLabel, moveRows, notation, openingDemo, ownReserves, sandboxSettings as settings, Timeline, type Entry } from '../timeline.js';
+import { test } from 'node:test';
+import { createKungFu, kungFuAt, runKungFu, submitKungFu } from '../kungfu.js';
+import { applyAction, defaultSettings, initialState, settleFlights, type Action, type Color, type Settings, type State } from '../rules.js';
+import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, sandboxSettings as settings, Timeline, type Entry, type KungFuCooldowns } from '../timeline.js';
 
 const entryAt = (timeline: Timeline, x: number, y: number) => {
   const old = timeline.current.state;
@@ -227,11 +228,15 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
   ks.opening = 'none';
   ks.tps = 'x5/x5/x5/x5/11C,x4 1 2';
   const s0 = initialState(ks);
-  const flight1 = { actor: 'W' as const, from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, depart: 4000, arrive: 4400,
-    pieces: [{ color: 'W' as const, kind: 'F' as const }, { color: 'W' as const, kind: 'C' as const }] };
+  const flight1 = {
+    actor: 'W' as const, from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, depart: 4000, arrive: 4400,
+    pieces: [{ color: 'W' as const, kind: 'F' as const }, { color: 'W' as const, kind: 'C' as const }]
+  };
   const s1 = { ...s0, board: {}, last: [{ x: 0, y: 0 }] };
-  const flight2 = { actor: 'W' as const, from: { x: 1, y: 0 }, to: { x: 2, y: 0 }, depart: 4400, arrive: 4800,
-    pieces: [{ color: 'W' as const, kind: 'C' as const }] };
+  const flight2 = {
+    actor: 'W' as const, from: { x: 1, y: 0 }, to: { x: 2, y: 0 }, depart: 4400, arrive: 4800,
+    pieces: [{ color: 'W' as const, kind: 'C' as const }]
+  };
   const s2 = { ...s0, board: { '1,0': [{ color: 'W' as const, kind: 'F' as const }] }, last: [{ x: 0, y: 0 }, { x: 1, y: 0 }] };
   const placeB = { type: 'place' as const, at: { x: 4, y: 4 }, kind: 'F' as const };
   const s3 = applyAction(s2, ks, placeB, 'B', { ignoreTurn: true });
@@ -558,4 +563,88 @@ test('review clocks step through recorded entries, interpolate kung-fu time, and
   ks.sides.B.base = 20;
   liveKf.seekTime(4750, 5000);
   assert.deepEqual(liveKf.clocks(ks, undefined, 5000), { W: 29_250, B: 19_250 });
+});
+
+function kungFuSettings(): Settings {
+  const s = defaultSettings(5);
+  s.order = 'kung-fu';
+  s.opening = 'none';
+  for (const side of Object.values(s.sides)) {
+    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
+    side.fill = side.flatOut = false; side.road = 'off';
+  }
+  return s;
+}
+const place = (x: number, y = 0, kind: 'F' | 'S' | 'C' = 'F'): Action => ({ type: 'place', at: { x, y }, kind });
+const spreadFrom = (from: { x: number; y: number }, ...to: number[]): Action =>
+  ({ type: 'spread', from, drops: to.map(x => ({ at: { x, y: from.y }, count: 1 })) });
+
+test('review cooldowns replay to exactly what the server charged at every recorded event', () => {
+  const s = kungFuSettings();
+  s.sides.B.duck = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  state.board['0,0'] = [{ color: 'B', kind: 'F' }, { color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }];
+  state.board['1,0'] = [{ color: 'B', kind: 'F' }];
+  const entries: Entry[] = [{ state, at: run.startAt }];
+  const charged: KungFuCooldowns[] = [{ placements: {}, squares: {} }];
+  const settled: number[] = [0];
+  const drain = () => {
+    for (; ;) {
+      const at = kungFuAt(run);
+      if (!Number.isFinite(at)) return;
+      const changes = runKungFu(run, state, s, at);
+      if (!changes.length) return; // A blocked premove waits for a later submission.
+      for (const { state: next, flights, ...entry } of changes) {
+        state = next;
+        entries.push({ ...entry, state, at, ...(flights.length ? { flights } : {}) });
+        charged.push({ placements: { ...run.placements }, squares: { ...run.squares } });
+      }
+      // Only the last event of a timestamp has an engine state to compare against.
+      settled.push(entries.length - 1);
+    }
+  };
+  const send = (actor: Color, action: Action, at: number) => { submitKungFu(run, state, s, action, actor, at); drain(); };
+
+  send('W', place(2), 4000);                                      // a plain placement
+  send('B', { ...place(3), duck: { x: 4, y: 0 } }, 4010);         // a placement that also moves the duck
+  send('W', spreadFrom({ x: 0, y: 0 }, 1, 2, 3), 4100);           // three legs, emptying the origin
+  send('B', { ...place(1, 1, 'S'), duck: { x: 0, y: 1 } }, 4500); // a wall that moves the duck again
+  send('B', spreadFrom({ x: 1, y: 0 }, 2, 3), 4600);              // a spread that empties its own origin
+  send('W', place(0), 4800);                                      // a placement onto the emptied origin
+  send('B', place(0, 2, 'C'), 4800);                              // a premove that is illegal at takeoff: no cooldown
+  send('W', place(1, 3), 5000);
+
+  assert.ok(entries.length > 8, `expected a busy replay, got ${entries.length} entries`);
+  const replay = new KungFuReplay();
+  for (const i of settled) assert.deepEqual(replay.at(entries, i, s), charged[i], `entry ${i}`);
+  // Scrubbing back replays from the start; a replaced history is not reused.
+  assert.deepEqual(replay.at(entries, 0, s), charged[0]);
+  for (const i of settled) assert.deepEqual(replay.at(entries, i, s), charged[i], `replayed entry ${i}`);
+  const replaced = entries.map((entry, i) => i ? { ...entry } : entry);
+  assert.deepEqual(replay.at(replaced, settled.at(-1)!, s), charged[settled.at(-1)!]);
+});
+
+test('a masked replay charges nothing, and untimed entries charge nothing either', () => {
+  const s = kungFuSettings();
+  const start = initialState(s);
+  start.board['0,0'] = [{ color: 'W', kind: 'F' }];
+  const own: Entry = { state: applyAction(start, s, place(1), 'W', { ignoreTurn: true }), actor: 'W', action: place(1), at: 4000, visible: ['0,0', '1,0'] };
+  const hidden: Entry = { state: applyAction(own.state, s, place(3), 'B', { ignoreTurn: true }), actor: 'B', action: place(3), at: 4100, visible: ['0,0', '1,0'] };
+  const seen: Entry = { state: applyAction(hidden.state, s, place(2), 'W', { ignoreTurn: true }), actor: 'W', action: place(2), at: 4200, visible: ['0,0', '1,0', '2,0', '3,0'] };
+  const entries = [{ state: start, at: 3000, visible: ['0,0'] }, own, hidden, seen];
+  // A fogged viewer never receives the changes it could not see, so its replay cannot date the
+  // cooldowns of the squares it can; nothing is invented for it.
+  const replay = new KungFuReplay();
+  for (const i of [0, 1, 2, 3]) assert.deepEqual(replay.at(entries, i, s), { placements: {}, squares: {} }, `masked entry ${i}`);
+
+  // The same positions, once the archive is revealed, charge both movers and every changed square.
+  const open = entries.map(({ visible: _visible, ...entry }) => entry);
+  assert.deepEqual(new KungFuReplay().at(open, 3, s), { placements: { W: 4550, B: 4450 }, squares: { '1,0': 4200, '2,0': 4400, '3,0': 4300 } });
+  assert.deepEqual(new KungFuReplay().at(open, 1, s), { placements: { W: 4350 }, squares: { '1,0': 4200 } });
+
+  // Analysis branches and the start position carry no timestamp, so they charge nothing.
+  const untimed: Entry[] = [open[0], { ...open[1], at: undefined }, { state: seen.state, actor: 'W', action: place(2) }];
+  assert.deepEqual(new KungFuReplay().at(untimed, 2, s), { placements: {}, squares: {} });
+  assert.deepEqual(new KungFuReplay().at([], 0, s), { placements: {}, squares: {} });
 });

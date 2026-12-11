@@ -1,6 +1,6 @@
 import {
-  actionId, applyAction, coord, defaultSettings, initialState, placementPieces, settleFlights,
-  type Action, type Color, type Drop, type FlightView, type Pos, type Settings, type SpreadView, type State,
+  actionId, applyAction, coord, defaultSettings, initialState, key, placementPieces, settleFlights,
+  type Action, type Color, type Drop, type FlightView, type Piece, type Pos, type Settings, type SpreadView, type State,
 } from './rules.js';
 
 export type Entry = {
@@ -101,6 +101,76 @@ export function ownReserves(
     }
   }
   return { stones: Math.max(0, stones), caps: Math.max(0, caps) };
+}
+
+const samePieces = (a: readonly Piece[] | undefined, b: readonly Piece[] | undefined): boolean =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind));
+const timeAdd = (time: number, delay: number) => Math.min(Number.MAX_SAFE_INTEGER, time + delay);
+
+export type KungFuCooldowns = { placements: Partial<Record<Color, number>>; squares: Record<string, number> };
+
+/**
+ * The cooldowns a recorded kung-fu game charged, replayed from its entries. No entry stores a
+ * cooldown: a placement entry charges its mover, and every square whose stack or duck differs
+ * from the previous entry charges the cooldown of the stone left on top of it, which is exactly
+ * what the server did when it applied that event. Entries without a timestamp (the start
+ * position, analysis branches) charge nothing, and neither does a masked replay: a fogged viewer
+ * is not sent the hidden changes that charged the squares it can see, so nothing it holds says
+ * when those cooldowns began.
+ */
+export class KungFuReplay {
+  private entries: readonly Entry[] = [];
+  private index = -1;
+  private masked = false;
+  private placements: Partial<Record<Color, number>> = {};
+  private squares: Record<string, number> = {};
+
+  /** Cooldowns after entry `upto`; empty while a fogged viewer reviews a live game. */
+  at(entries: readonly Entry[], upto: number, settings: Settings): KungFuCooldowns {
+    const target = entries.length ? Math.max(0, Math.min(upto, entries.length - 1)) : -1;
+    if (target < this.index || !this.samePrefix(entries)) {
+      this.index = -1;
+      this.masked = false;
+      this.placements = {};
+      this.squares = {};
+    }
+    while (this.index < target) this.step(entries, ++this.index, settings);
+    this.entries = entries;
+    if (this.masked) return { placements: {}, squares: {} };
+    return { placements: { ...this.placements }, squares: { ...this.squares } };
+  }
+
+  /** Refreshes only append to a replay, so the applied prefix is reused as long as it is unchanged. */
+  private samePrefix(entries: readonly Entry[]): boolean {
+    for (let i = 0; i <= this.index; i++) if (entries[i] !== this.entries[i]) return false;
+    return true;
+  }
+
+  private step(entries: readonly Entry[], i: number, settings: Settings): void {
+    const entry = entries[i];
+    const before = i > 0 ? entries[i - 1] : undefined;
+    if (entry.visible) { this.masked = true; return; }
+    if (entry.at === undefined || !before) return;
+    const time = entry.at;
+    const charge = (k: string) => {
+      const head = entry.state.board[k]?.at(-1);
+      if (head) this.squares[k] = timeAdd(time, settings.sides[head.color].movementMs);
+      else delete this.squares[k];
+    };
+    const board = entry.state.board;
+    const previous = before.state.board;
+    for (const k of Object.keys(board)) if (!samePieces(board[k], previous[k])) charge(k);
+    for (const k of Object.keys(previous)) if (!Object.hasOwn(board, k)) charge(k);
+    const from = before.state.duck ? key(before.state.duck) : undefined;
+    const to = entry.state.duck ? key(entry.state.duck) : undefined;
+    if (from !== to) {
+      if (from) charge(from);
+      if (to) charge(to);
+    }
+    if (entry.action?.type === 'place' && entry.actor) {
+      this.placements[entry.actor] = timeAdd(time, settings.sides[entry.actor].placementMs);
+    }
+  }
 }
 
 /** Only the latest frame of each spread is a step. Batch callers track later ids in one reverse pass. */

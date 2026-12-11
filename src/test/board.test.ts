@@ -1033,7 +1033,14 @@ test('cooldowns expire or clear on snapshots; torus flights land, freeze and sto
     assert.ok(!framePending());
     board.update({ ...options, runtime: { ...runtime, at: 1050 } });
     assert.deepEqual(positions(), [['85%', '40%'], ['-15%', '40%']]);
-    assert.ok(!cell.classList.contains('is-cooling') && !reserve.classList.contains('is-cooling'));
+    // A frozen review keeps the cooldowns as they stood at that moment, and asks for no frames.
+    assert.equal(cell.querySelector('.tak-cd')!.style.height, '25%');
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '37.5%');
+    assert.ok(cell.classList.contains('is-cooling') && reserve.classList.contains('is-cooling'));
+    assert.ok(!framePending());
+    board.update({ ...options, runtime: { ...runtime, at: 1150 } }); // past the stack cooldown, inside the placement one
+    assert.ok(!cell.classList.contains('is-cooling') && reserve.classList.contains('is-cooling'));
+    assert.equal(reserve.querySelector('.tak-cd')!.style.height, '12.5%');
     assert.ok(!framePending());
     board.destroy();
   });
