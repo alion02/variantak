@@ -11,3 +11,4 @@
 - review the logic for code paths that cannot possibly be reached, and simplify
 - clocks should be recorded for review
 - clock should turn red and start counting with accuracy to a tenth of a second when below 10 seconds left
+- sidebar top area (with text, tags, undo, etc.) has a single background color on most aspect ratios/resolutions, but on some renders two different colors (one for an upper part, and a darker for the lower)
