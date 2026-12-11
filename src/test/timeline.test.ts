@@ -492,3 +492,70 @@ test('own reserve counts follow the viewer placements, including the colours an 
   const returned = { ...s, sides: { ...s.sides, W: { ...s.sides.W, void: 'return' as const } } };
   assert.equal(ownReserves(returned, entries, 2, 'W'), undefined);
 });
+
+test('review clocks step through recorded entries, interpolate kung-fu time, and handle branches and legacy games', () => {
+  const s = defaultSettings(5);
+  const s0 = initialState(s);
+  const a1 = { type: 'place' as const, kind: 'F' as const, at: { x: 0, y: 0 } };
+  const b1 = { type: 'place' as const, kind: 'F' as const, at: { x: 1, y: 0 } };
+  const s1 = applyAction(s0, s, a1);
+  const s2 = applyAction(s1, s, b1);
+  const recorded: Entry[] = [
+    { state: s0, label: 'Start', clocks: { W: 60_000, B: 60_000 } },
+    { state: s1, actor: 'W', action: a1, clocks: { W: 61_500, B: 60_000 } },
+    { state: s2, actor: 'B', action: b1, clocks: { W: 61_500, B: 58_200 } },
+  ];
+  const timeline = new Timeline(recorded);
+  assert.deepEqual(timeline.clocks(s, { W: 0, B: 0 }), { W: 61_500, B: 58_200 });
+  timeline.move(0);
+  assert.deepEqual(timeline.clocks(s, { W: 0, B: 0 }), { W: 60_000, B: 60_000 });
+  timeline.stepBy(1);
+  assert.deepEqual(timeline.clocks(s, { W: 0, B: 0 }), { W: 61_500, B: 60_000 });
+
+  // Forking an analysis branch keeps recorded clocks in the shared prefix and omits unrecorded branch moves.
+  const alt = { type: 'place' as const, kind: 'F' as const, at: { x: 2, y: 2 } };
+  timeline.append({ state: applyAction(s1, s, alt), actor: 'B', action: alt }, 'c3', false, s);
+  assert.equal(timeline.selected, 1);
+  assert.equal(timeline.clocks(s, { W: 61_500, B: 58_200 }), undefined);
+  timeline.stepBy(-1);
+  assert.deepEqual(timeline.clocks(s), { W: 61_500, B: 60_000 });
+  timeline.choose(0);
+  assert.deepEqual(timeline.clocks(s), { W: 61_500, B: 60_000 });
+
+  // Legacy games without per-entry clocks use the final balance only at the tip, not on earlier moves.
+  const legacy = new Timeline(recorded.map(({ clocks: _, ...entry }) => entry));
+  assert.deepEqual(legacy.clocks(s, { W: 12_000, B: 0 }), { W: 12_000, B: 0 });
+  legacy.move(1);
+  assert.equal(legacy.clocks(s, { W: 12_000, B: 0 }), undefined);
+
+  // Kung-fu continuous scrubbing interpolates timed sides between events and freezes once finished.
+  const ks = defaultSettings(5);
+  ks.order = 'kung-fu';
+  ks.opening = 'none';
+  ks.sides.W.base = 30;
+  ks.sides.B.base = 0; // Asymmetric: White timed, Black untimed.
+  const kf0 = initialState(ks);
+  const kf1 = applyAction(kf0, ks, a1, 'W', { ignoreTurn: true });
+  const kfEnd: State = { ...kf1, result: { winner: 'B', reason: 'time' } };
+  const kf = new Timeline([
+    { state: kf0, label: 'Start', at: 4000, clocks: { W: 30_000, B: 0 } },
+    { state: kf1, actor: 'W', action: a1, at: 6500, clocks: { W: 29_500, B: 0 } },
+    { state: kfEnd, actor: 'W', label: 'Time', at: 36_000, clocks: { W: 0, B: 0 } },
+  ]);
+  assert.deepEqual(kf.clocks(ks), { W: 0, B: 0 });
+  assert.deepEqual(kf.clocks(ks, undefined, 40_000), { W: 0, B: 0 }); // Terminal result freezes clocks.
+  kf.seekTime(5200);
+  assert.deepEqual(kf.clocks(ks), { W: 28_800, B: 0 });
+  kf.seekTime(6500);
+  assert.deepEqual(kf.clocks(ks), { W: 29_500, B: 0 });
+  kf.seekTime(10_000);
+  assert.deepEqual(kf.clocks(ks), { W: 26_000, B: 0 });
+
+  // Live kung-fu scrubbing into an active flight past the latest entry still interpolates.
+  const liveKf = new Timeline([
+    { state: kf0, label: 'Start', at: 4000, clocks: { W: 30_000, B: 20_000 } },
+  ]);
+  ks.sides.B.base = 20;
+  liveKf.seekTime(4750, 5000);
+  assert.deepEqual(liveKf.clocks(ks, undefined, 5000), { W: 29_250, B: 19_250 });
+});

@@ -534,13 +534,17 @@ function updateClocks() {
   element.hidden = !g?.clocks;
   let nextIn = starting ? g!.runtime!.startAt - now : Infinity;
   if (g?.clocks) {
-    const active = g.status === 'live' && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
+    const reviewing = !timeline.atLive;
+    const live = g.status === 'live' && !reviewing;
+    const clocks = live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd());
+    const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
     const content = (['W', 'B'] as const).map(c => {
       const timed = g.settings.sides[c].base > 0;
-      const counting = timed && active.includes(c);
-      const { secs, nextIn: wait } = clockDisplay(g.clocks![c], g.clockAt, now, counting);
+      const balance = timed ? clocks?.[c] : undefined;
+      const counting = balance !== undefined && active.includes(c);
+      const { secs, nextIn: wait } = balance !== undefined ? clockDisplay(balance, g.clockAt, now, counting) : { secs: 0, nextIn: Infinity };
       if (wait < nextIn) nextIn = wait;
-      return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${timed ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '--:--'}</div></div>`;
+      return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${balance !== undefined ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '--:--'}</div></div>`;
     }).join('');
     if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
   }
@@ -825,7 +829,7 @@ async function loadGame(id: string, version: number, report: boolean) {
       const eventAt = from !== undefined && next.history.length > from ? next.history.at(-1)?.at : undefined;
       flightClock.observe(next.runtime.flights, serverNow(), next.now, eventAt);
     }
-    const history = next.history.length ? next.history : [{ state: next.state, visible: next.visible }];
+    const history = next.history.length ? next.history : [{ state: next.state, visible: next.visible, clocks: next.clocks }];
     if (!previous || !board) {
       const saved = gameTimelines.get(id);
       if (saved) { timeline = saved; timeline.syncMain(history, next.status === 'finished'); }

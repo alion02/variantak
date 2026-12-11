@@ -13,6 +13,7 @@ export type Account = { id: string; name: string; prefs: Input; presets: Preset[
 export type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
 export type History = {
   action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[];
+  clocks?: Record<Color, number>;
   // Server-private; only the final entry of an undoable turn or Simultak round carries this snapshot.
   undo?: { token: string; clocks?: Record<Color, number> };
 };
@@ -39,6 +40,7 @@ export type GameUpdate = {
   game: Game;
   prevHistoryLen: number;
   prevStartAt: number | undefined;
+  prevStartClocks?: Record<Color, number>;
 };
 type StoredSetup = Omit<Setup, 'visibility'> & { visibility?: GameVisibility; spectators?: boolean };
 type LegacyGame = Omit<Game, 'visibility'> & { spectators?: boolean };
@@ -749,7 +751,7 @@ export class Store {
     }
   }
 
-  private updateGameInner({ game, prevHistoryLen, prevStartAt }: GameUpdate): void {
+  private updateGameInner({ game, prevHistoryLen, prevStartAt, prevStartClocks }: GameUpdate): void {
     this.stmtUpdateGame.run(
       game.status,
       game.seats.W ?? null,
@@ -766,7 +768,8 @@ export class Store {
       game.id,
     );
     if (game.history.length < prevHistoryLen) this.stmtTruncateHistory.run(game.id, game.history.length);
-    if (prevHistoryLen > 0 && game.history[0] && game.history[0].at !== prevStartAt) {
+    if (prevHistoryLen > 0 && game.history[0] &&
+        (game.history[0].at !== prevStartAt || game.history[0].clocks !== prevStartClocks)) {
       this.stmtUpdateHistoryEntry.run(encodeHistoryEntry(game.history[0], undefined, 0), game.id, 0);
     }
     for (let i = prevHistoryLen; i < game.history.length; i++) {

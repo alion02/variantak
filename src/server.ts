@@ -144,8 +144,12 @@ function endGame(game: Game): void {
   if (game.runtime) game.state = settleKungFu(game.runtime, game.state, game.settings);
   game.choices = undefined;
 }
-function record(game: Game, entry: Omit<History, 'state'> = {}): void {
-  game.history.push({ ...entry, state: game.state });
+function record(game: Game, entry: Omit<History, 'state'> & { state?: State } = {}): void {
+  game.history.push({
+    ...(game.clocks ? { clocks: { ...game.clocks } } : {}),
+    state: game.state,
+    ...entry,
+  });
 }
 function adjudicate(game: Game, winner: Color | null, reason: string, time: number): void {
   updateClock(game, time);
@@ -309,7 +313,7 @@ function resolveRound(game: Game): void {
   if (B.type !== 'pass') increment(game, 'B');
   game.bans = { W: [], B: [] };
   endGame(game);
-  game.history.push({ action: W, actor: 'W', state: white });
+  record(game, { action: W, actor: 'W', state: white });
   record(game, { action: B, actor: 'B', undo });
   if (game.status === 'live') prepareRound(game);
 }
@@ -324,6 +328,7 @@ function startGame(game: Game, now: number): void {
     const { W, B } = game.settings.sides;
     game.clocks = { W: Math.round(W.base * 1000), B: Math.round(B.base * 1000) };
     game.clockAt = game.runtime?.startAt ?? now;
+    if (game.history[0]) game.history[0].clocks = { ...game.clocks };
   }
   if (game.settings.order === 'simultak') prepareRound(game);
 }
@@ -465,6 +470,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function reschedule(game: Game): void {
     if (track(game)) schedule();
   }
+  const beforeUpdate = (game: Game): GameUpdate => ({
+    game,
+    prevHistoryLen: game.history.length,
+    prevStartAt: game.history[0]?.at,
+    prevStartClocks: game.history[0]?.clocks,
+  });
   function tick(now: number): void {
     if (now <= nextAt) return; // Leave exactly-equal submissions to player priority.
     // Batch only rooms with the same audience, never union private IDs into a public broadcast.
@@ -472,15 +483,14 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const dirty: GameUpdate[] = [];
     for (const [game, at] of deadlines) {
       if (at >= now) continue;
-      const historyLength = game.history.length;
-      const prevStartAt = game.history[0]?.at;
+      const update = beforeUpdate(game);
       const queued = listeners.size && game.runtime?.pending.length ? game.runtime.pending.slice() : undefined;
       if (!gameTick(game, now, false)) continue;
-      dirty.push({ game, prevHistoryLen: historyLength, prevStartAt });
+      dirty.push(update);
       track(game);
       if (!listeners.size) continue;
       let recipients = gameAudience(game);
-      if (queued && game.status === 'live' && game.history.length === historyLength) {
+      if (queued && game.status === 'live' && game.history.length === update.prevHistoryLen) {
         // Only a premove expired (no board/flight/result change). As at submit/cancel,
         // only its owner needs a refresh; don't announce an opponent's failed queue.
         const remaining = new Set(game.runtime!.pending);
@@ -574,7 +584,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     // Remember the last spread frame each viewer saw across pages, so a final entry
     // that finished in fog still resolves in place when only a suffix is scanned.
     const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
-    const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights }, offset) => {
+    const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights, clocks }, offset) => {
       const index = rawFrom + offset;
       const seat = game.pieAt !== undefined && index < game.pieAt ? opposite(fogged) : fogged;
       const seen = publicSquares(state, game.settings, seat);
@@ -609,6 +619,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         label: label === 'Spread stopped' && !known ? undefined : label,
         ...(at !== undefined ? { at } : {}),
         ...(shownFlights?.length ? { flights: shownFlights } : {}),
+        ...(clocks ? { clocks } : {}),
         visible: [...seen],
       }];
     }) : game.runtime ? suffix : suffix.map(({ undo: _, ...entry }) => entry);
@@ -836,11 +847,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             const seat = colors.find(c => !game.seats[c]);
             if (!seat) throw new RequestError('Room is full', 409);
             const wasPublic = isPublic(game);
-            const prevHistoryLen = game.history.length;
-            const prevStartAt = game.history[0]?.at;
+            const update = beforeUpdate(game);
             game.seats[seat] = account.id;
             startGame(game, now);
-            store.updateGame({ game, prevHistoryLen, prevStartAt });
+            store.updateGame(update);
             reschedule(game);
             // Everyone who could see the open room needs to remove it from the lobby.
             notify(wasPublic ? undefined : gameAudience(game), [game.id]);
@@ -850,10 +860,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           if (game.status !== 'live') throw new RequestError('Game is not live', 409);
           // At a clock deadline, the clock is authoritative even before the timer callback.
           if (clockExpiry(game) <= now) {
-            const prevHistoryLen = game.history.length;
-            const prevStartAt = game.history[0]?.at;
+            const update = beforeUpdate(game);
             gameTick(game, now, true);
-            store.updateGame({ game, prevHistoryLen, prevStartAt });
+            store.updateGame(update);
             reschedule(game);
             notify(gameAudience(game), [game.id]);
             throw new RequestError('Time has expired', 409);
@@ -861,8 +870,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           const actor = useActor(game, account, input);
           const pieAt = game.pieAt;
           let audience = gameAudience(game);
-          const prevHistoryLen = game.history.length;
-          const prevStartAt = game.history[0]?.at;
+          const update = beforeUpdate(game);
           if (actionPath === 'resign') adjudicate(game, opposite(actor), 'resignation', now);
           else if (actionPath === 'undo') {
             if (!handleUndo(game, actor, input, now)) audience = new Set(Object.values(game.seats));
@@ -901,7 +909,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               record(game, { action, actor, undo });
             }
           }
-          store.updateGame({ game, prevHistoryLen, prevStartAt });
+          store.updateGame(update);
           reschedule(game);
           // Review games become public at finish, so use the new audience for that update.
           const stillLive = game.status === 'live';

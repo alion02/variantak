@@ -55,7 +55,7 @@ type Bootstrap = { account: Account; open: { id: string; settings: Settings }[];
 type View = { role: string; visibility: GameVisibility; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
   clocks?: Record<Color, number>; clockAt?: number; undo?: { token: string; request?: { by: Color; id: string } };
   running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
-  history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[] }[] };
+  history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[]; clocks?: Record<Color, number> }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -1194,4 +1194,125 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   const paged = start.history.concat(blackLeg1.history, blackLeg2.history, blackAfter.history);
   assert.equal(paged.filter(h => h.spread?.id === 1).length, 2);
   assert.deepEqual(paged, (await b<View>(game)).history);
+});
+
+test('records per-entry clocks across turn-based play, pie swap, fog, simultak, kung-fu, and adjudications', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+
+  // Untimed games omit clocks on every history entry.
+  const untimed = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), local: true }, 201);
+  await a(`/api/games/${untimed.id}/action`, 'POST', { action: flat(0, 0), actor: 'W' });
+  const untimedView = await a<View>(`/api/games/${untimed.id}`);
+  assert.equal(untimedView.history.every(h => h.clocks === undefined), true);
+
+  // Online timed game with pie and fog: Start clocks appear on join, survive pie swap and restart.
+  const pie = settings({ opening: 'pie' });
+  Object.assign(pie.sides.W, { base: 60, increment: 3, fog: true });
+  Object.assign(pie.sides.B, { base: 30, increment: 7, fog: true });
+  const { id: pieId } = await a<{ id: string }>('/api/games', 'POST', { settings: pie, color: 'W' }, 201);
+  const pieRoom = `/api/games/${pieId}`;
+  assert.equal((await a<View>(pieRoom)).history[0].clocks, undefined);
+  await b(`${pieRoom}/join`, 'POST', {});
+  now += 1500;
+  await a(`${pieRoom}/action`, 'POST', { action: flat(0, 0) });
+  // Fogged opponent also receives recorded clocks on history entries while live.
+  assert.deepEqual((await b<View>(pieRoom)).history.map(h => h.clocks), [
+    { W: 60_000, B: 30_000 },
+    { W: 61_500, B: 30_000 },
+  ]);
+  now += 2000;
+  await b(`${pieRoom}/action`, 'POST', { action: { type: 'pie' } });
+  now += 4000;
+  await a(`${pieRoom}/action`, 'POST', { action: flat(1, 0) }); // a is now Black (+7s increment)
+  now += 2500;
+  await b(`${pieRoom}/resign`, 'POST', {}); // b is now White, resigns on White's turn
+  await f.restart();
+  const pieExpected = [
+    { W: 60_000, B: 30_000 },
+    { W: 61_500, B: 30_000 },
+    { W: 28_000, B: 61_500 },
+    { W: 28_000, B: 64_500 },
+    { W: 25_500, B: 64_500 },
+  ];
+  assert.deepEqual((await observer<View>(pieRoom)).history.map(h => h.clocks), pieExpected);
+
+  // Local timed undo preserves earlier recorded clocks and records post-undo replacement clocks accurately.
+  const localTimed = settings();
+  Object.assign(localTimed.sides.W, { base: 60, increment: 3 });
+  Object.assign(localTimed.sides.B, { base: 60, increment: 3 });
+  const { id: localId } = await a<{ id: string }>('/api/games', 'POST', { settings: localTimed, local: true }, 201);
+  const localRoom = `/api/games/${localId}`;
+  now += 2000;
+  await a(`${localRoom}/action`, 'POST', { action: flat(0, 0), actor: 'W' });
+  now += 5000;
+  await a(`${localRoom}/action`, 'POST', { action: flat(1, 0), actor: 'B' });
+  const beforeUndo = await a<View>(localRoom);
+  now += 1000;
+  await a(`${localRoom}/undo`, 'POST', { operation: 'undo', token: beforeUndo.undo!.token });
+  now += 3000;
+  await a(`${localRoom}/action`, 'POST', { action: flat(2, 0), actor: 'B' });
+  assert.deepEqual((await a<View>(localRoom)).history.map(h => h.clocks), [
+    { W: 60_000, B: 60_000 },
+    { W: 61_000, B: 60_000 },
+    { W: 61_000, B: 55_000 },
+  ]);
+
+  // Timed Simultak: conflicts deduct thinking time without increment; resolved rounds add increments; timeout hits 0.
+  const sim = settings({ order: 'simultak' });
+  Object.assign(sim.sides.W, { base: 60, increment: 2 });
+  Object.assign(sim.sides.B, { base: 40, increment: 3 });
+  const { id: simId } = await a<{ id: string }>('/api/games', 'POST', { settings: sim, color: 'W' }, 201);
+  const simRoom = `/api/games/${simId}`;
+  await b(`${simRoom}/join`, 'POST', {});
+  now += 1000;
+  await a(`${simRoom}/action`, 'POST', { action: flat(2, 2) });
+  now += 2500;
+  await b(`${simRoom}/action`, 'POST', { action: flat(2, 2) }); // conflict
+  now += 500;
+  await a(`${simRoom}/action`, 'POST', { action: flat(0, 0) });
+  now += 1500;
+  await b(`${simRoom}/action`, 'POST', { action: flat(1, 0) }); // resolved
+  now += 37_501; // Black flags at +37,500 while both clocks run
+  const simDone = await observer<View>(simRoom);
+  assert.equal(simDone.status, 'finished');
+  assert.deepEqual(simDone.history.map(h => h.clocks), [
+    { W: 60_000, B: 40_000 },
+    { W: 59_000, B: 36_500 },
+    { W: 59_000, B: 36_500 },
+    { W: 60_500, B: 37_500 },
+    { W: 60_500, B: 37_500 },
+    { W: 23_000, B: 0 },
+  ]);
+
+  // Timed Kung-fu: intermediate flight legs record running clocks without premature increment; final landing increments.
+  const kf = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
+  Object.assign(kf.sides.W, { base: 20, increment: 3, placementMs: 40, movementMs: 40, travelMs: 200 });
+  Object.assign(kf.sides.B, { base: 15, increment: 2, placementMs: 40, movementMs: 40, travelMs: 200 });
+  const { id: kfId } = await a<{ id: string }>('/api/games', 'POST', { settings: kf, color: 'W' }, 201);
+  const kfRoom = `/api/games/${kfId}`;
+  await b(`${kfRoom}/join`, 'POST', {});
+  now += 3000; // countdown ends at startAt
+  now += 1000;
+  await a(`${kfRoom}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+  });
+  now += 100;
+  await b(`${kfRoom}/action`, 'POST', { action: flat(4, 4) });
+  now += 400; // advance past +1100 placement, +1200 leg 1, and +1400 leg 2
+  await a(kfRoom);
+  now += 15_500; // Black's remaining 15,600ms at +1400 expires at +17,000 (now is +17,000, need > deadline for tick)
+  now += 1;
+  const kfDone = await observer<View>(kfRoom);
+  assert.equal(kfDone.status, 'finished');
+  assert.deepEqual(kfDone.history.map(h => h.clocks), [
+    { W: 20_000, B: 15_000 }, // Start at startAt
+    { W: 19_000, B: 14_000 }, // W spread takeoff (+1000, no increment)
+    { W: 18_900, B: 15_900 }, // B placement (+1100, +2s increment)
+    { W: 18_800, B: 15_800 }, // W spread leg 1 (+1200, no increment)
+    { W: 21_600, B: 15_600 }, // W spread leg 2 (+1400, +3s increment)
+    { W: 6_000, B: 0 },       // B timeout (+17000)
+  ]);
 });

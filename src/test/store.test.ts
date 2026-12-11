@@ -331,6 +331,7 @@ test('compact history rows round-trip, support random access and migrate legacy 
     };
     history.push({
       state, actor: color, action: { type: 'place', at, kind }, at: 1000 + i,
+      ...(i % 2 === 0 ? { clocks: { W: 60_000 - i * 100, B: 60_000 - i * 50 } } : {}),
       ...(i % 13 === 0 ? { actor: undefined, spread: undefined } : {}),
       ...(i % 7 === 0 ? { flights: [{ actor: color, from: { x: 0, y: 0 }, to: at, depart: 1000 + i, arrive: 2000 + i, pieces: [{ color, kind }] }] } : {}),
       ...(i % 11 === 0 ? { undo: { token: `turn-${i}`, clocks: { W: 1000, B: 2000 } } } : {}),
@@ -459,15 +460,20 @@ test('pie swap and early kung-fu history[0].at updates persist cleanly across re
   const f = await startFixture(t);
   const a = f.browser(), b = f.browser();
   const pieS = testSettings({ opening: 'pie' });
+  pieS.sides.W.base = 60;
+  pieS.sides.B.base = 30;
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: pieS, color: 'W' }, 201);
   await b(`/api/games/${id}/join`, 'POST', {});
   await a(`/api/games/${id}/action`, 'POST', { action: flat(0, 0) });
   await b(`/api/games/${id}/action`, 'POST', { action: { type: 'pie' } });
+  const beforePieRestart = await a<{ history: { clocks?: Record<Color, number> }[] }>(`/api/games/${id}`);
   await f.restart();
-  const viewA = await a<{ role: string; state: State }>(`/api/games/${id}`);
+  const viewA = await a<{ role: string; state: State; history: { clocks?: Record<Color, number> }[] }>(`/api/games/${id}`);
   const viewB = await b<{ role: string; state: State }>(`/api/games/${id}`);
   assert.equal(viewA.role, 'B');
   assert.equal(viewB.role, 'W');
+  assert.deepEqual(viewA.history[0].clocks, { W: 60_000, B: 30_000 });
+  assert.deepEqual(viewA.history.map(h => h.clocks), beforePieRestart.history.map(h => h.clocks));
 
   // Early resignation during 3s kung-fu countdown updates history[0].at and persists it.
   const kfS = testSettings({ order: 'kung-fu' });

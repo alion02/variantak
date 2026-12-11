@@ -12,6 +12,7 @@ export type Entry = {
   visible?: string[];
   at?: number;
   flights?: FlightView[];
+  clocks?: Record<Color, number>;
 };
 
 export type MoveRow = { moveNum: number; W?: number; B?: number; span?: number };
@@ -253,6 +254,20 @@ export class Timeline {
     const current = this.index < 0 && this.time === undefined
       ? end : Math.min(end, Math.max(start, this.time ?? entries[this.cursor]?.at ?? end));
     return { start, end, current };
+  }
+
+  clocks(settings: Settings, fallback?: Record<Color, number>, liveEnd?: number): Record<Color, number> | undefined {
+    const entry = this.current;
+    const base = entry?.clocks ?? (this.atLive ? fallback : undefined);
+    if (!base) return undefined;
+    const tr = this.timeRange(liveEnd);
+    if (!tr || entry?.at === undefined || entry.state.result) return base;
+    const elapsed = Math.max(0, tr.current - entry.at);
+    if (!elapsed) return base;
+    return {
+      W: settings.sides.W.base > 0 ? Math.max(0, base.W - elapsed) : base.W,
+      B: settings.sides.B.base > 0 ? Math.max(0, base.B - elapsed) : base.B,
+    };
   }
 
   move(index: number) {
