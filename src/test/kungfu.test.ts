@@ -50,8 +50,12 @@ test('one leg is published at a time; reservations permit a flat but reject a bl
   assert.equal(state.board['0,0'], undefined);
   // The whole stack left, so there is nothing on the origin to cool down.
   assert.equal(run.squares['0,0'], undefined);
-  assert.deepEqual(kungFuView(run, new Set(['1,0']), 'B').flights, []);
-  const [flight] = kungFuView(run, new Set(['0,0', '1,0']), 'B').flights;
+  // Fog shows a leg that leaves or enters a seen square; a viewer's own hands always stay in sight.
+  assert.deepEqual(kungFuView(run, new Set(['3,3']), 'B').flights, []);
+  assert.equal(kungFuView(run, new Set(['0,0']), 'B').flights.length, 1);
+  assert.equal(kungFuView(run, new Set(['1,0']), 'B').flights.length, 1);
+  assert.equal(kungFuView(run, new Set(), 'W').flights.length, 1);
+  const [flight] = kungFuView(run, new Set(['1,0']), 'B').flights;
   assert.deepEqual(Object.keys(flight).sort(), ['actor', 'arrive', 'depart', 'from', 'pieces', 'to']);
   assert.deepEqual(flight.to, { x: 1, y: 0 });
   assert.equal(flight.arrive, 4100);

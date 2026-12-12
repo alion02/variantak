@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, settleKungFu, submitKungFu } from './kungfu.js';
+import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, sameFlights, settleKungFu, submitKungFu } from './kungfu.js';
 import type { Action, Color, FlightView, Pos, Settings, SpreadView, State } from './rules.js';
 import {
   actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
@@ -593,7 +593,13 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         ? game.history[index + 1] : undefined;
       const after = paired ? publicSquares(paired.state, game.settings, seat) : undefined;
       const shownFlights = flights ? filterFlights(flights, seen, seat) : undefined;
-      if (index > 0 && !action && !label && moved !== seat && !shownFlights?.length &&
+      // Legs entering or leaving sight come and go with the vision itself: an entry is
+      // worth sending when the airborne hands this viewer can see differ from the last ones.
+      const prev = index > 0 ? game.history[index - 1] : undefined;
+      const prevSeat = game.pieAt !== undefined && index - 1 < game.pieAt ? opposite(fogged) : fogged;
+      const shownBefore = prev?.flights
+        ? filterFlights(prev.flights, prevSeat === seat ? before : publicSquares(prev.state, game.settings, prevSeat), prevSeat) : undefined;
+      if (index > 0 && !action && !label && moved !== seat && sameFlights(shownFlights, shownBefore) &&
           !state.last.some(p => seen.has(key(p)) || before.has(key(p)))) {
         return [];
       }

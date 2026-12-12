@@ -1203,6 +1203,57 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   assert.deepEqual(paged, (await b<View>(game)).history);
 });
 
+test('fog kung-fu shows opponent legs entering or leaving sight and follows changes in vision', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser();
+  // Black's flat on c2 sees c1 but not a1, b1 or d1.
+  const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x2,2,x2/111,x4 1 2' });
+  ks.sides.B.fog = true;
+  for (const side of Object.values(ks.sides)) {
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 250;
+  }
+  ks.sides.B.travelMs = 100;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  const t0 = now + 3000;
+  const sq = (x: number, y: number) => ({ x, y });
+  const legs = (v: View) => v.runtime!.flights.map(fl => `${fl.actor}:${fl.from.x},${fl.from.y}>${fl.to.x},${fl.to.y}`);
+  const at = async (time: number) => { now = time; return b<View>(game); };
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: sq(0, 0), drops: [{ at: sq(1, 0), count: 1 }, { at: sq(2, 0), count: 1 }, { at: sq(3, 0), count: 1 }] },
+  });
+
+  assert.deepEqual(legs(await at(t0 + 10)), []); // a1 -> b1, both unseen
+  await b(`${game}/action`, 'POST', { action: flat(1, 1) });
+  const revealed = await at(t0 + 11); // b2 reveals b1: the leg entering it shows up
+  assert.deepEqual(legs(revealed), ['W:0,0>1,0']);
+  assert.deepEqual(revealed.runtime!.flights[0].pieces, [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }]);
+  // White's unseen takeoff is not replayed; Black's placement carries the newly seen leg.
+  assert.deepEqual(revealed.history.slice(1).map(h => [h.actor, h.flights?.length ?? 0]), [['B', 1]]);
+
+  now = t0 + 100;
+  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: sq(1, 1), drops: [{ at: sq(1, 2), count: 1 }] } });
+  const lost = await at(t0 + 101); // b2 left: b1 is out of sight again, Black's own hand stays
+  assert.deepEqual(legs(lost), ['B:1,1>1,2']);
+  assert.deepEqual(lost.history.at(-1)?.flights?.map(fl => fl.actor), ['B']);
+
+  assert.deepEqual(legs(await at(t0 + 210)), []); // Black landed on b3; a1 -> b1 is still unseen
+  assert.deepEqual(legs(await at(t0 + 260)), ['W:1,0>2,0']); // entering c1
+  assert.deepEqual(legs(await at(t0 + 510)), ['W:2,0>3,0']); // leaving c1 for fogged d1
+  const done = await at(t0 + 760);
+  assert.deepEqual(legs(done), []);
+  assert.equal(done.state.board['3,0'], undefined);
+  // Every replayed frame shows exactly the legs Black could see at that moment.
+  assert.deepEqual(done.history.slice(1).map(h => (h.flights ?? []).map(fl => `${fl.actor}:${fl.from.x},${fl.from.y}>${fl.to.x},${fl.to.y}`)), [
+    ['W:0,0>1,0'], ['B:1,1>1,2'], [], ['W:1,0>2,0'], ['W:2,0>3,0'], [],
+  ]);
+});
+
 test('records per-entry clocks across turn-based play, pie swap, fog, simultak, kung-fu, and adjudications', async t => {
   const f = await fixture(t);
   let now = Date.now();

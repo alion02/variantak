@@ -147,9 +147,19 @@ function flightViews(run: KungFu): FlightView[] {
     .map(({ actor, from, to, depart, arrive, pieces }) => ({ actor, from, to, depart, arrive, pieces }));
 }
 
+/**
+ * A fogged viewer always sees its own hands, and any other leg that leaves or enters
+ * one of its visible squares. Only the current leg is ever published, never the rest of the route.
+ */
 export function filterFlights(flights: readonly FlightView[], visible?: Set<string>, own?: Color): FlightView[] {
   if (!visible) return [...flights];
-  return flights.filter(f => f.actor === own || (visible.has(key(f.from)) && visible.has(key(f.to))));
+  return flights.filter(f => f.actor === own || visible.has(key(f.from)) || visible.has(key(f.to)));
+}
+
+/** Whether two published snapshots show the same legs (snapshots keep arrival order). */
+export function sameFlights(a: readonly FlightView[] = [], b: readonly FlightView[] = []): boolean {
+  return a.length === b.length && a.every((f, i) => f.actor === b[i].actor && f.depart === b[i].depart &&
+    f.arrive === b[i].arrive && key(f.from) === key(b[i].from) && key(f.to) === key(b[i].to));
 }
 
 function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: number): Omit<KungFuChange, 'flights'> | undefined {
