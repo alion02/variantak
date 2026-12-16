@@ -5,13 +5,15 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, sameFlights, settleKungFu, submitKungFu } from './kungfu.js';
-import type { Action, Color, FlightView, Pos, Settings, SpreadView, State } from './rules.js';
+import type { Action, Color, Pos, Settings, SpreadView, State } from './rules.js';
 import {
-  actionId, applyAction, finish, flatCount, hasLegalAction, impacted, initialState, key,
-  normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt, duckKnown,
+  actionId, applyAction,
+  duckKnown,
+  finish, flatCount, hasLegalAction, impacted, initialState, key,
+  normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt,
 } from './rules.js';
-import { legacyVisibility, normalizeName, Store } from './store.js';
 import type { Account, Game, GameSummaryRow, GameUpdate, GameVisibility, History, Input, Setup } from './store.js';
+import { legacyVisibility, normalizeName, Store } from './store.js';
 
 const colors = ['W', 'B'] as const;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -944,7 +946,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const port = Number(process.env.PORT ?? process.env.PASEO_PORT ?? 3000);
+  const port = Number(process.env.PORT ?? process.env.PASEO_PORT ?? 7414);
   const host = process.env.HOST || '127.0.0.1';
   const server = createApp();
   server.listen(port, host, () => {
