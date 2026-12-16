@@ -509,15 +509,19 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
     const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) ? store.accountBySession(cookie) : undefined;
-    if (cookie && previous) return { account: previous, token: cookie };
+    const secure = req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
+    // Reissue on every authenticated request so an active session slides its expiry forward.
+    const setSession = (token: string): void => {
+      res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+    };
+    if (cookie && previous) { setSession(cookie); return { account: previous, token: cookie }; }
     const token = id();
     let name: string;
     do { name = `Guest-${randomBytes(4).toString('hex')}`; }
     while (store.accountIdByName(byName(name)) !== undefined);
     const account: Account = { id: id(), name, prefs: {}, presets: [] };
     store.createGuest(account, token);
-    const secure = req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
-    res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+    setSession(token);
     return { account, token };
   }
   function accountView(account: Account, token: string) {

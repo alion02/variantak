@@ -382,6 +382,25 @@ test('ping replies without a cacheable body or an account session', async t => {
   assert.equal(await res.text(), '');
 });
 
+test('authenticated requests reissue the session cookie to slide its expiry', async t => {
+  const f = await fixture(t);
+  const first = await fetch(`${f.origin()}/api/bootstrap`);
+  const issued = first.headers.get('set-cookie');
+  assert.ok(issued);
+  assert.match(issued, /Max-Age=31536000/);
+  const session = issued.split(';')[0];
+  const { account } = await first.json() as Bootstrap;
+
+  const again = await fetch(`${f.origin()}/api/bootstrap`, { headers: { Cookie: session } });
+  assert.equal(again.headers.get('set-cookie'), issued);
+  assert.equal((await again.json() as Bootstrap).account.name, account.name);
+
+  const secure = await fetch(`${f.origin()}/api/bootstrap`, {
+    headers: { Cookie: session, 'X-Forwarded-Proto': 'https' },
+  });
+  assert.match(secure.headers.get('set-cookie') ?? '', /; Secure$/);
+});
+
 test('private challenge, account confirmation, persistence, and archive position', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), stranger = f.browser();
