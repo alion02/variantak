@@ -96,7 +96,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     host.innerHTML = `<form class="page-wrap" id="create-form">
       <div class="panel"><div class="panel-head">Presets</div><div class="panel-body row">
         <select name="preset" aria-label="Preset">${options([['', '-- Select preset --'], ...presets.map((p, i): [number, string] => [i, p.name])], selectedPreset)}</select>
-        <button type="button" class="danger" id="delete-preset"${selectedPreset === '' ? ' disabled' : ''}>Del</button>
+        <button type="button" class="danger" id="delete-preset"${selectedPreset === '' ? ' disabled' : ''}>Delete preset</button>
         <input name="presetName" maxlength="40" placeholder="Preset name…" aria-label="Preset name" value="${esc(selectedPreset === '' ? '' : presets[Number(selectedPreset)]?.name)}">
         <button type="button" id="save-preset">Save preset</button>
       </div></div>
@@ -112,8 +112,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         </div></div>
         <div class="panel"><div class="panel-head">Board &amp; start position</div><div class="panel-body">
           ${field('Board size', `<select name="size">${options(sizes.map(s => [s, `${s}x${s}`]), n)}</select>`)}
-          <div class="hole-row"><div class="hole-side"><span class="label" id="hole-count">Holes (${settings.holes.length})</span><button type="button" class="sm" id="clear-holes">Clear</button></div>
-            <div class="hole-grid" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
+          <div class="hole-row"><div class="hole-side"><span id="hole-count">Holes (${settings.holes.length})</span><button type="button" class="sm" id="clear-holes" aria-label="Clear holes">Clear</button></div>
+            <div class="hole-grid" role="group" aria-labelledby="hole-count" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
           ${source ? check('source', 'Start from the selected game position', usingSource) : ''}
           <div class="field"><label for="field-tps">Start TPS (blank = empty, D = duck)</label><input id="field-tps" name="tps" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
         </div></div>
@@ -126,6 +126,19 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     const elem = <T extends HTMLElement = HTMLInputElement>(name: string) => form.elements.namedItem(name) as unknown as T;
     const fail = (err: unknown) => { $('.form-error', form).textContent = errorText(err); };
     const visibilitySelect = elem<HTMLSelectElement>('visibility');
+    const holeCells = form.querySelectorAll<HTMLButtonElement>('[data-hole]');
+    const holeCount = $('#hole-count', form);
+    const clearHoles = $<HTMLButtonElement>('#clear-holes', form);
+    const syncHoles = () => {
+      const locked = !!source && elem('source').checked;
+      const holes = new Set(settings.holes);
+      for (const cell of holeCells) {
+        cell.disabled = locked;
+        cell.setAttribute('aria-pressed', String(holes.has(cell.dataset.hole!)));
+      }
+      holeCount.textContent = `Holes (${holes.size})`;
+      clearHoles.disabled = locked || holes.size === 0;
+    };
     const displayConditional = () => {
       const isLocal = elem('local').checked;
       elem('opponent').disabled = isLocal;
@@ -146,6 +159,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         elem('tps').disabled = elem('source').checked;
         elem('size').disabled = elem('source').checked;
       }
+      syncHoles();
     };
     function capture() {
       opponent = elem('opponent').value.trim(); color = elem('color').value as Setup['color']; local = elem('local').checked;
@@ -183,20 +197,17 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       settings.holes = settings.holes.filter(k => k.split(',').every(v => Number(v) < settings.size));
       render(); $<HTMLSelectElement>('[name=size]', host).focus();
     };
-    const countHoles = () => { $('#hole-count', form).textContent = `Holes (${settings.holes.length})`; };
-    form.querySelectorAll<HTMLButtonElement>('[data-hole]').forEach(b => b.onclick = () => {
-      if (source && elem('source').checked) return;
+    holeCells.forEach(b => b.onclick = () => {
       const k = b.dataset.hole!;
-      const on = b.getAttribute('aria-pressed') === 'true';
-      b.setAttribute('aria-pressed', String(!on));
-      settings.holes = on ? settings.holes.filter(v => v !== k) : [...settings.holes, k];
-      countHoles();
+      settings.holes = settings.holes.includes(k) ? settings.holes.filter(v => v !== k) : [...settings.holes, k];
+      syncHoles();
       persist();
     });
-    $('#clear-holes', form).onclick = () => {
+    clearHoles.onclick = () => {
+      const selected = Array.from(holeCells).find(cell => cell.getAttribute('aria-pressed') === 'true');
       settings.holes = [];
-      form.querySelectorAll('[data-hole]').forEach(b => b.setAttribute('aria-pressed', 'false'));
-      countHoles();
+      if (document.activeElement === clearHoles) selected?.focus();
+      syncHoles();
       persist();
     };
     elem<HTMLSelectElement>('preset').onchange = () => {

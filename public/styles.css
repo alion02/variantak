@@ -105,7 +105,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .muted { color: var(--ui-muted); }
 .nowrap { white-space: nowrap; }
 .label, .field > label { color: var(--ui-muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
-#hole-count, .field > label[for="field-tps"] { text-transform: none; }
+.field > label[for="field-tps"] { text-transform: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > input { width: 100%; }
 .field p { font-size: 12px; }
@@ -134,12 +134,14 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 #history-filter { width: 220px; }
 
 /* New game */
-.hole-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 6px 0; }
-.hole-side { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.hole-grid { display: inline-grid; grid-template-columns: repeat(var(--n), 24px); gap: 2px; padding: 4px; border: 1px solid var(--ui-border); background: var(--ui-bg); }
-.hole-cell { width: 24px; height: 24px; padding: 0; border: 1px solid var(--ui-border); background: var(--ui-surface-2); color: var(--ui-danger); font-size: 10px; }
-.hole-cell[aria-pressed=true] { border-color: var(--ui-danger); background: #080808; color: var(--ui-danger); }
-.hole-cell[aria-pressed=true]::after { content: "x"; }
+.hole-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 0; border-bottom: 1px solid var(--ui-border); }
+.hole-side { display: flex; flex: none; flex-direction: column; align-items: flex-start; gap: 6px; color: var(--ui-muted); font-size: 12px; }
+.hole-grid { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 3px; width: min(100%, calc(var(--n) * 28px + 9px)); min-width: 0; padding: 5px; border: 1px solid var(--ui-border); background: var(--ui-bg); }
+.hole-cell { width: 100%; min-width: 0; aspect-ratio: 1; padding: 0; font-size: 13px; line-height: 1; }
+.hole-cell[aria-pressed=true] { border-color: var(--ui-accent); background: var(--ui-bg); color: var(--ui-accent); }
+.hole-cell[aria-pressed=true]::after { content: "×"; }
+.hole-cell[aria-pressed=true]:hover:not(:disabled) { border-color: var(--ui-text); background: var(--ui-surface-2); }
+.hole-cell[aria-pressed=true]:active:not(:disabled) { background: var(--ui-accent); color: var(--ui-accent-fg); }
 .side-title { margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--ui-border); color: var(--ui-accent); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .panel-body:not(.grid-2) > .side-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 .side-rules .side-title { grid-column: 1 / -1; }
@@ -239,5 +241,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
   .account-pill { max-width: 90px; }
   .toggle-grid { grid-template-columns: minmax(0, 1fr); }
   .hole-row { flex-direction: column; }
+  .hole-side { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
