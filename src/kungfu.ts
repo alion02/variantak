@@ -166,7 +166,11 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   const { actor, action } = cmd;
   if (action.type === 'place') {
     let next: State;
-    if (s.sides[actor].fog) {
+    if (s.sides[actor].fog === 'free') {
+      // Free probing: a hidden failure throws like any illegal move, so the pending
+      // command is dropped without charging the placement cooldown or recording an event.
+      next = applyAction(state, s, action, actor, options);
+    } else if (s.sides[actor].fog !== 'off') {
       const visible = visibleSquares(state, s, actor);
       const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
       const duck = duckKnown(state, s, actor, visible) ? state.duck : undefined;

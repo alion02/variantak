@@ -30,7 +30,7 @@ const invalid = (message: string): never => { throw new RequestError(message); }
 const id = () => randomBytes(18).toString('base64url');
 const byName = normalizeName;
 const isColor = (v: unknown): v is Color => v === 'W' || v === 'B';
-const isFog = (s: Settings) => s.sides.W.fog || s.sides.B.fog;
+const isFog = (s: Settings) => s.sides.W.fog !== 'off' || s.sides.B.fog !== 'off';
 
 function object(value: unknown, field = 'request'): Input {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(`Invalid ${field}`);
@@ -184,10 +184,17 @@ function maskState(state: State, visible: Set<string>): State {
 /** Do not turn hidden duck targets or hidden blockers into a server error oracle. */
 function validateMove(state: State, settings: Settings, action: Action, actor: Color, simultaneous = false): State {
   const options = simultaneous ? { ignoreTurn: true, deferTurn: true, deferEnd: true } : {};
-  if (!settings.sides[actor].fog || (action.type !== 'place' && action.type !== 'spread')) {
+  const fog = settings.sides[actor].fog;
+  if (fog === 'off' || (action.type !== 'place' && action.type !== 'spread')) {
     return applyAction(state, settings, action, actor, options);
   }
   const squares = publicSquares(state, settings, actor);
+  if (fog === 'free') {
+    // Free probing: a failed blind placement throws before mutating anything, so the
+    // turn, clock, history and reserves stay untouched. A spread still may not enter fog.
+    if (action.type === 'place') return applyAction(state, settings, action, actor, options);
+    return applyAction(state, settings, action, actor, { ...options, visible: squares });
+  }
   // The apparent state carries no counts, so paying for a placement is the real state's business:
   // an empty reserve wastes the turn like any other blind probe instead of being refused outright.
   const apparent = maskState(state, squares);
@@ -566,8 +573,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     // Fog covers a fogged seat while the game is live. A spectator normally sees the
     // whole board, but can ask to watch through either colour's fog (?fog=W or ?fog=B).
     const requestedFog = role === 'spectator' ? query.get('fog') : null;
-    const spectatorFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog ? requestedFog : undefined;
-    const seatFog = actor && game.settings.sides[actor].fog ? actor : undefined;
+    const spectatorFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog !== 'off' ? requestedFog : undefined;
+    const seatFog = actor && game.settings.sides[actor].fog !== 'off' ? actor : undefined;
     const fogged = game.status !== 'finished' ? seatFog ?? spectatorFog : undefined;
     const visible = fogged && publicSquares(game.state, game.settings, fogged);
     const runtime = game.runtime && kungFuView(game.runtime, visible, fogged ?? actor, role === 'local' ? colors : isColor(role) ? [role] : []);

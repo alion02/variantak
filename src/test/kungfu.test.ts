@@ -19,7 +19,7 @@ function settings(tps = ''): Settings {
 
 test('countdown and equal-time placements resolve White first without charging the loser', () => {
   const s = settings();
-  s.sides.B.fog = true;
+  s.sides.B.fog = 'on';
   const run = createKungFu(1000);
   let state = initialState(s);
   submitKungFu(run, state, s, flatAt(0), 'B', 1400);
@@ -147,7 +147,7 @@ test('only occupied squares cool down', () => {
 
 test('fog spends the placement cooldown if the new duck target was secretly occupied', () => {
   const s = settings('x5/x5/x5/x5/2,x4 1 2');
-  s.sides.W.duck = s.sides.W.fog = true;
+  s.sides.W.duck = true; s.sides.W.fog = 'on';
   const run = createKungFu(1000);
   const state = initialState(s);
   submitKungFu(run, state, s, { ...flatAt(1), duck: { x: 0, y: 0 } }, 'W', 4000);
@@ -160,13 +160,35 @@ test('fog spends the placement cooldown if the new duck target was secretly occu
 
 test('fog spends the placement cooldown on a placement onto the unseen duck', () => {
   const s = settings('x5/x5/x5/x5/1,x3,D 1 2');
-  s.sides.W.duck = s.sides.W.fog = true;
+  s.sides.W.duck = true; s.sides.W.fog = 'on';
   const run = createKungFu(1000);
   const state = initialState(s);
   submitKungFu(run, state, s, { ...flatAt(4), duck: { x: 2, y: 2 } }, 'W', 4000);
   const attempt = runKungFu(run, state, s, 4000)[0];
   assert.equal(attempt.state.board, state.board);
   assert.deepEqual(attempt.state.duck, { x: 4, y: 0 });
+  assert.equal(run.placements.W, 4350);
+});
+
+test('free fog probing in kung-fu drops failed hidden placements without cooldown or history', () => {
+  const s = settings('x4,2/x5/x5/x5/1,x4 1 1');
+  s.sides.W.fog = 'free';
+  const run = createKungFu(1000);
+  const state = initialState(s);
+  // White's capstone probe hits Black's hidden wall on e5 and is refused for free.
+  submitKungFu(run, state, s, flatAt(4, 'C', 4), 'W', 4000);
+  assert.equal(run.pending.length, 1);
+  assert.deepEqual(runKungFu(run, state, s, 4000), []);
+  assert.equal(run.pending.length, 0);
+  assert.equal(run.placements.W, undefined);
+  assert.equal(run.squares['4,4'], undefined);
+  assert.equal(kungFuAt(run), Infinity);
+  // The same placement on a visible empty square is still a real move.
+  submitKungFu(run, state, s, flatAt(1), 'W', 4000);
+  const events = runKungFu(run, state, s, 4000);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(events[0].action?.type, 'place');
   assert.equal(run.placements.W, 4350);
 });
 
@@ -252,7 +274,7 @@ test('a queued spread is withdrawn when its origin stack changes', () => {
 test('fog blind probes in kung-fu do not dodge the swap opening', () => {
   const s = settings();
   s.opening = 'swap';
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const run = createKungFu(1000);
   let state = initialState(s);
   submitKungFu(run, state, s, flatAt(0), 'W', 4000);
@@ -277,7 +299,7 @@ test('fog blind probes in kung-fu do not dodge the swap opening', () => {
   // Also check hidden duck target failures during swap in kung-fu.
   const duckS = settings();
   duckS.opening = 'swap';
-  for (const side of Object.values(duckS.sides)) side.fog = side.duck = true;
+  for (const side of Object.values(duckS.sides)) { side.fog = 'on'; side.duck = true; }
   const duckRun = createKungFu(1000);
   let duckState = initialState(duckS);
   submitKungFu(duckRun, duckState, duckS, { ...flatAt(0), duck: { x: 2, y: 2 } }, 'W', 4000);

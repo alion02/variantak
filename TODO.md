@@ -13,4 +13,3 @@
 - rule explanations
 - tournament (details tbd)
 - fix embed it's bad (thing that pops up on discord when linked: the text is robotic, focuses on the wrong things, has no image...)
-- alternative fog mode where probing into the fog is free (doesn't eat your move, doesn't record it, doesn't give you time, etc.)

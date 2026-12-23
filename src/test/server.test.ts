@@ -184,8 +184,8 @@ test('undoing pie restores seats, masked history, the opening offer, and pre-inc
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const s = settings({ opening: 'pie' });
-  Object.assign(s.sides.W, { base: 60, increment: 3, fog: true });
-  Object.assign(s.sides.B, { base: 30, increment: 7, fog: true });
+  Object.assign(s.sides.W, { base: 60, increment: 3, fog: 'on' });
+  Object.assign(s.sides.B, { base: 30, increment: 7, fog: 'on' });
   const { white, black } = await undoRoom(f, s);
   const start = await white.view();
   now += 1000;
@@ -545,7 +545,7 @@ test('fog strips the start TPS, hidden stack and history move from players, but 
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings({ tps: '2,x4/x5/x5/x5/x5 1 2' });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   assert.equal((await observer<Bootstrap>('/api/bootstrap')).open[0].settings.tps, '');
@@ -575,7 +575,7 @@ test('a spectator can watch a live fog game through either side\'s fog', async t
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings({ tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -611,7 +611,7 @@ test('fog withholds reserve counts and wastes the turn an empty reserve cannot p
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   const s = settings({ size: 3 });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   s.sides.W.stones = 1;
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
@@ -632,7 +632,7 @@ test('fog reveals the full board, history, and road result when a game ends by r
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings({ size: 3 });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   s.sides.W.road = s.sides.B.road = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
@@ -662,7 +662,7 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings();
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -677,7 +677,7 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   assert.deepEqual((await observer<View>(game)).history.at(-1)?.action, failedProbe);
   // Also check simultak: Black fails onto White's piece while White places elsewhere.
   const sim = settings({ order: 'simultak', tps: 'x5/x5/x5/x5/1,x4 1 2' });
-  sim.sides.W.fog = sim.sides.B.fog = true;
+  sim.sides.W.fog = sim.sides.B.fog = 'on';
   const { id: simId } = await a<{ id: string }>('/api/games', 'POST', { settings: sim, color: 'W' }, 201);
   const simGame = `/api/games/${simId}`;
   await b(`${simGame}/join`, 'POST', {});
@@ -689,7 +689,7 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   assert.deepEqual((await b<View>(simGame)).history.at(-1)?.action, failedProbe);
   // Also check duck: Black places on a square White sees, with a duck onto White's hidden stone.
   const duckS = settings();
-  for (const side of Object.values(duckS.sides)) side.fog = side.duck = true;
+  for (const side of Object.values(duckS.sides)) { side.fog = 'on'; side.duck = true; }
   const { id: duckId } = await a<{ id: string }>('/api/games', 'POST', { settings: duckS, color: 'W' }, 201);
   const duckGame = `/api/games/${duckId}`;
   await b(`${duckGame}/join`, 'POST', {});
@@ -702,7 +702,7 @@ test('fog sends each history position\'s own visibility while live and clears it
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings();
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -732,7 +732,7 @@ test('fog rejects spreading into fogged squares instead of forfeiting the turn',
   const a = f.browser(), b = f.browser();
   // White has a 2-stack on a1; Black has a wall on b1 (so b1 is in White's fog).
   const s = settings({ tps: 'x5/x5/x5/x5/11,2S,x3 1 2' });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -756,7 +756,7 @@ test('simultak fog blind probes do not dodge the swap opening', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   const s = settings({ order: 'simultak', opening: 'swap', tps: 'x5/x5/x2,1,x2/x5/x5 1 1' });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -780,7 +780,7 @@ test('fogged doubled actions spend a blind probe without moving or revealing the
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   const s = settings({ order: 'doubled' });
-  for (const side of Object.values(s.sides)) side.fog = side.duck = true;
+  for (const side of Object.values(s.sides)) { side.fog = 'on'; side.duck = true; }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -804,11 +804,90 @@ test('fogged doubled actions spend a blind probe without moving or revealing the
   assert.deepEqual((await b<View>(game)).state.board, {});
 });
 
+test('free fog probing rejects hidden failures without turn, history, clock or reserve changes', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
+  s.sides.W.fog = 'free';
+  Object.assign(s.sides.W, { base: 60, increment: 5 });
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  now += 1000;
+  const before = await a<View>(game);
+  const cap: Action = { type: 'place', at: { x: 4, y: 4 }, kind: 'C' };
+  await a(`${game}/action`, 'POST', { action: cap }, 400);
+  const after = await a<View>(game);
+  assert.equal(after.state.turn, 'W');
+  assert.equal(after.history.length, before.history.length);
+  assert.deepEqual(after.state.board, before.state.board);
+  assert.deepEqual(after.clocks, before.clocks);
+  assert.equal((await observer<View>(game)).state.reserves!.W.caps, 1);
+
+  // A visible empty placement is still a normal move, clock increment included.
+  now += 1000;
+  await a(`${game}/action`, 'POST', { action: flat(1) });
+  const moved = await a<View>(game);
+  assert.equal(moved.state.turn, 'B');
+  assert.equal(moved.history.length, before.history.length + 1);
+  assert.deepEqual(moved.state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+  assert.equal(moved.clocks!.W, before.clocks!.W - 2000 + 5000);
+});
+
+test('simultak free fog probing does not lock in a failed blind probe', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  const s = settings({ order: 'simultak', tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
+  s.sides.W.fog = 'free';
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 4, y: 4 }, kind: 'C' } }, 400);
+  const rejected = await a<View>(game);
+  assert.equal(rejected.submitted, false);
+  assert.equal(rejected.history.length, 1);
+  // The player can still choose another action for the same round.
+  await a(`${game}/action`, 'POST', { action: flat(1) });
+  const picked = await a<View>(game);
+  assert.equal(picked.submitted, true);
+  assert.equal(picked.history.length, 1);
+});
+
+test('kung-fu free fog probing fails free while a real placement still lands', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ order: 'kung-fu', tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
+  s.sides.W.fog = 'free';
+  for (const side of Object.values(s.sides)) {
+    side.placementMs = 40; side.movementMs = 40; side.travelMs = 100;
+  }
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  now += 3001;
+  const before = await observer<View>(game);
+  await a(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 4, y: 4 }, kind: 'C' } });
+  now += 1;
+  const failed = await observer<View>(game);
+  assert.equal(failed.history.length, before.history.length);
+  assert.equal(failed.state.reserves!.W.caps, 1);
+  // No placement cooldown was charged: the next placement is not held back.
+  await a(`${game}/action`, 'POST', { action: flat(1) });
+  now += 1;
+  const placed = await observer<View>(game);
+  assert.equal(placed.history.length, before.history.length + 1);
+  assert.deepEqual(placed.state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+});
+
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), observer = f.browser();
   const s = settings({ tps: 'x5/x5/x5/x5/1,x3,D 1 1' });
-  for (const side of Object.values(s.sides)) side.fog = side.duck = true;
+  for (const side of Object.values(s.sides)) { side.fog = 'on'; side.duck = true; }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -1012,7 +1091,7 @@ test('simultak records single-move intermediate history and reveals adjacent sim
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   const s = settings({ order: 'simultak' });
-  s.sides.W.fog = s.sides.B.fog = true;
+  s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -1038,7 +1117,7 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   const a = f.browser(), b = f.browser();
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2' });
   for (const side of Object.values(ks.sides)) {
-    side.fog = true;
+    side.fog = 'on';
     side.placementMs = 40;
     side.movementMs = 40;
     side.travelMs = 280;
@@ -1105,7 +1184,7 @@ test('kung-fu refresh cursors count visible replay entries and reset on role, fi
   t.mock.method(Date, 'now', () => now);
   const s = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
   // White and the spectator get the unmasked fast path; fogged Black cannot see the takeoff.
-  s.sides.B.fog = true; s.sides.W.travelMs = 100;
+  s.sides.B.fog = 'on'; s.sides.W.travelMs = 100;
   const { id } = await white<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const room = `/api/games/${id}`;
   await black(`${room}/join`, 'POST', {});
@@ -1217,7 +1296,7 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   // Black on a2 and b2 (height 1) sees a1 and b1, but not c1 or d1.
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
   for (const side of Object.values(ks.sides)) {
-    side.fog = true;
+    side.fog = 'on';
     side.road = 'off';
     side.placementMs = 40;
     side.movementMs = 40;
@@ -1265,7 +1344,7 @@ test('fog kung-fu shows opponent legs entering or leaving sight and follows chan
   const a = f.browser(), b = f.browser();
   // Black's flat on c2 sees c1 but not a1, b1 or d1.
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x2,2,x2/111,x4 1 2' });
-  ks.sides.B.fog = true;
+  ks.sides.B.fog = 'on';
   for (const side of Object.values(ks.sides)) {
     side.placementMs = 40;
     side.movementMs = 40;
@@ -1323,8 +1402,8 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
 
   // Online timed game with pie and fog: Start clocks appear on join, survive pie swap and restart.
   const pie = settings({ opening: 'pie' });
-  Object.assign(pie.sides.W, { base: 60, increment: 3, fog: true });
-  Object.assign(pie.sides.B, { base: 30, increment: 7, fog: true });
+  Object.assign(pie.sides.W, { base: 60, increment: 3, fog: 'on' });
+  Object.assign(pie.sides.B, { base: 30, increment: 7, fog: 'on' });
   const { id: pieId } = await a<{ id: string }>('/api/games', 'POST', { settings: pie, color: 'W' }, 201);
   const pieRoom = `/api/games/${pieId}`;
   assert.equal((await a<View>(pieRoom)).history[0].clocks, undefined);

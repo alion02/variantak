@@ -1,5 +1,6 @@
 export type Color = 'W' | 'B';
 export type Kind = 'F' | 'S' | 'C';
+export type FogMode = 'off' | 'on' | 'free';
 export type Piece = { color: Color; kind: Kind };
 export type Pos = { x: number; y: number };
 export type Side = {
@@ -21,7 +22,7 @@ export type Side = {
   duck: boolean;
   void: 'off' | 'return' | 'remove';
   voidCaps: boolean;
-  fog: boolean;
+  fog: FogMode;
 };
 export type Settings = {
   size: number;
@@ -163,7 +164,7 @@ export function defaultSettings(size = 5): Settings {
     duck: false,
     void: 'off',
     voidCaps: false,
-    fog: false,
+    fog: 'off',
   };
   return {
     size, holes: [], komi: 0, opening: 'swap',
@@ -202,6 +203,12 @@ function choice<T extends string>(value: unknown, fallback: T, values: readonly 
 export function normalizeStackPlacement(value: unknown): Side['placeOnOwnStacks'] {
   if (typeof value === 'boolean') return value ? 'any' : 'off';
   return choice(value, 'off', ['off', 'any', 'flat-or-cap', 'flat'], 'place on own stacks');
+}
+
+/** Saved games and presets may still have the original fog checkbox value. */
+export function normalizeFog(value: unknown, fallback: FogMode = 'off'): FogMode {
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
+  return choice(value, fallback, ['off', 'on', 'free'], 'fog');
 }
 
 export function normalizeSettings(input: unknown): Settings {
@@ -260,7 +267,7 @@ export function normalizeSettings(input: unknown): Settings {
     s.duck = bool(given.duck, s.duck, 'duck');
     s.void = choice(given.void, s.void, ['off', 'return', 'remove'], 'void');
     s.voidCaps = bool(given.voidCaps, s.voidCaps, 'void caps');
-    s.fog = bool(given.fog, s.fog, 'fog');
+    s.fog = normalizeFog(given.fog, s.fog);
   }
 
   if (raw.tps !== undefined) {
@@ -666,14 +673,18 @@ export function applyAction(
   } else if (action.type === 'place') {
     const p = at(action.at, settings, actor);
     const k = key(p);
-    if (duckAt(state, p) && !options.strictFog && settings.sides[actor].fog && !duckKnown(state, settings, actor)) {
+    const fog = settings.sides[actor].fog;
+    if (duckAt(state, p) && fog !== 'off' && !duckKnown(state, settings, actor)) {
+      // In free probing a blind failure costs nothing, so it refuses instead of spending the turn.
+      if (options.strictFog || fog === 'free') throw new Error('Cannot place on this square');
       return next; // A blind probe into the hidden duck, like one into a hidden stack.
     }
     const pieces = placePieces(state, settings, actor, p, action.kind);
     const stack = state.board[k] ?? [];
     const target = top(stack);
     if (target && !canPlaceOnStack(target, action.kind, actor, settings)) {
-      if (!options.strictFog && settings.sides[actor].fog && !visibleSquares(state, settings, actor).has(k)) {
+      if (fog !== 'off' && !visibleSquares(state, settings, actor).has(k)) {
+        if (options.strictFog || fog === 'free') throw new Error('Square is occupied');
         return next; // A blind probe lost its turn, but its piece and duck stay where they were.
       }
       throw new Error('Square is occupied');
@@ -813,7 +824,7 @@ export function finish(state: State, settings: Settings, actor: Color): State {
 export function visibleSquares(state: State, settings: Settings, color: Color): Set<string> {
   const side = settings.sides[color];
   const all = [...squares(settings)];
-  if (!side.fog) return new Set(all.map(key));
+  if (side.fog === 'off') return new Set(all.map(key));
   const seen = new Set<string>();
   for (const origin of all) {
     const originKey = key(origin);

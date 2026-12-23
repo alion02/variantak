@@ -155,7 +155,7 @@ test('a migrated in-flight spread resumes with viewer-specific history deltas af
   t.mock.method(Date, 'now', () => now);
   const settings = testSettings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
   settings.sides.W.travelMs = 100;
-  settings.sides.B.fog = true; // Black sees a1 and b1, but not c1 or d1.
+  settings.sides.B.fog = 'on'; // Black sees a1 and b1, but not c1 or d1.
   const start = initialState(settings), runtime = createKungFu(now - 3000);
   const action: Action = { type: 'spread', from: { x: 0, y: 0 }, drops: [1, 2, 3].map(x => ({ at: { x, y: 0 }, count: 1 })) };
   submitKungFu(runtime, start, settings, action, 'W', now);

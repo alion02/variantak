@@ -107,7 +107,7 @@ function tagList(s: Settings): string[] {
   ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
   ...(either('placeOnOwnStacks') !== 'off' ? [`stackplace:${either('placeOnOwnStacks')}`] : []),
   ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
-  ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog || B.fog ? ['fog'] : []), ...(s.tps ? ['tps'] : []),
+  ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog !== 'off' || B.fog !== 'off' ? [`fog${W.fog === 'free' || B.fog === 'free' ? ':free' : ''}`] : []), ...(s.tps ? ['tps'] : []),
   W.base === B.base && W.increment === B.increment ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`];
 }
 const tags = (settings: Settings) => `<div class="tags">${tagList(settings).map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div>`;
@@ -606,7 +606,7 @@ function renderMeta() {
   const player = ['W', 'B', 'local'].includes(g.role);
   const freeOrder = ['simultak', 'kung-fu'].includes(g.settings.order);
   const switchRole = g.status === 'finished' && freeOrder ? actor() : g.status === 'live' && g.role === 'local' && g.settings.order === 'kung-fu' ? localKungColor : undefined;
-  const watchFog = g.status === 'live' && g.role === 'spectator' && (g.settings.sides.W.fog || g.settings.sides.B.fog);
+  const watchFog = g.status === 'live' && g.role === 'spectator' && (g.settings.sides.W.fog !== 'off' || g.settings.sides.B.fog !== 'off');
   const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} fog`;
   const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
     ${g.status === 'open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
@@ -796,7 +796,6 @@ function showRules(s: Settings) {
     perSide('Torus', v => v.torus),
     perSide('Duck', v => v.duck),
     perSide('Void caps', v => v.voidCaps),
-    perSide('Fog', v => v.fog),
   ];
   showDialog('Game rules', `<div class="dialog-body"><table class="data-table rules-table"><thead><tr><th scope="col">Rule</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 }

@@ -501,7 +501,7 @@ test('own reserve counts follow the viewer placements, including the colours an 
 test('own reserve counts ignore failed fog probes and Simultak conflicts', () => {
   const s = defaultSettings(5);
   s.opening = 'none';
-  s.sides.W.fog = true;
+  s.sides.W.fog = 'on';
   const start: State = { ...initialState(s), board: { '0,0': [{ color: 'W', kind: 'F' }], '4,4': [{ color: 'B', kind: 'S' }] } };
   // White's capstone probe hits Black's hidden wall on e5 and comes back to the reserve.
   const cap = { type: 'place' as const, at: { x: 4, y: 4 }, kind: 'C' as const };

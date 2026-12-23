@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { KungFu } from './kungfu.js';
-import { normalizeStackPlacement, type Action, type Color, type FlightView, type Settings, type SpreadView, type State } from './rules.js';
+import { normalizeFog, normalizeStackPlacement, type Action, type Color, type FlightView, type Settings, type SpreadView, type State } from './rules.js';
 
 export type Input = Record<string, unknown>;
 export type Preset = { name: string; settings: Settings };
@@ -210,7 +210,10 @@ function serializeAccountData(account: Account): string {
 
 function parseGameSettings(json: string): Settings {
   const settings = JSON.parse(json) as Settings;
-  for (const side of Object.values(settings.sides)) side.placeOnOwnStacks = normalizeStackPlacement(side.placeOnOwnStacks);
+  for (const side of Object.values(settings.sides)) {
+    side.placeOnOwnStacks = normalizeStackPlacement(side.placeOnOwnStacks);
+    side.fog = normalizeFog(side.fog);
+  }
   return settings;
 }
 

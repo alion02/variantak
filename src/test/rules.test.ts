@@ -344,6 +344,29 @@ test('road priority, crossroads, and genuine noncontractible torus cycles', () =
   assert.equal(hasRoad(staircase, t, 'W'), false);
 });
 
+test('free fog probing makes hidden placement failures free instead of spending the turn', () => {
+  const normalized = normalizeSettings({ sides: { W: { fog: true }, B: { fog: false } } });
+  assert.equal(normalized.sides.W.fog, 'on');
+  assert.equal(normalized.sides.B.fog, 'off');
+  assert.equal(normalizeSettings({ sides: { W: { fog: 'free' } } }).sides.W.fog, 'free');
+  assert.throws(() => normalizeSettings({ sides: { W: { fog: 'sometimes' } } }), /fog/i);
+
+  const s = normalizeSettings({ ...open, sides: { W: { fog: 'free' } } });
+  const state = active(s, { '0,0': [piece('W')], '4,4': [piece('B', 'S')] });
+  assert.equal(visibleSquares(state, s, 'W').has('4,4'), false);
+  assert.throws(() => applyAction(state, s, place(4, 4, 'C')), /occupied/);
+  assert.throws(() => applyAction(state, s, place(4, 4)), /occupied/);
+  // The refused probe did not spend anything: a real placement still works.
+  const placed = applyAction(state, s, place(1, 0));
+  assert.deepEqual(placed.board['1,0'], [piece('W')]);
+  assert.equal(placed.reserves!.W.stones, state.reserves!.W.stones - 1);
+  assert.equal(placed.turn, 'B');
+  // A successful placement into an empty fogged square is still a normal move.
+  const blind = applyAction(state, s, place(2, 2));
+  assert.deepEqual(blind.board['2,2'], [piece('W')]);
+  assert.equal(blind.turn, 'B');
+});
+
 test('fog visibility follows reachable drops and failed hidden placements are forfeits', () => {
   const s = normalizeSettings({ ...open, sides: { W: { fog: true, duck: true, snak: 'unique', placeOnOwnStacks: 'any' } } });
   const state = { ...active(s, {
