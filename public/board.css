@@ -27,9 +27,15 @@
 .tak-turn { grid-column: 2; grid-row: 1; position: relative; }
 /* Match the row height reserved by Board.fit(). */
 .tak-clocks { display: flex; justify-content: space-between; height: max(18px, 1.15em); }
-.tak-clock { display: flex; align-items: center; padding-inline: 0.55em; font-size: max(11px, 0.72em); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tak-clock { display: flex; align-items: center; padding-inline: 0.55em; font-size: max(11px, 0.72em); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; transform-origin: left bottom; }
+.tak-clock.p2 { transform-origin: right bottom; }
 .tak-clock small { font-size: 0.72em; }
-.tak-clock.is-blinking .tak-clock-digits { opacity: 0; }
+.tak-clock.is-heartbeat { animation: tak-clock-heartbeat 1s ease-out var(--tak-heartbeat-delay, 0ms) infinite; }
+@keyframes tak-clock-heartbeat {
+  from { transform: scale(1.2); }
+  to { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .tak-clock.is-heartbeat { animation: none; } }
 .tak-turn-order { display: grid; grid-template-columns: repeat(20, 1fr); gap: 0; height: calc(var(--tak-board) / 20); }
 .tak-turn-order span { width: 100%; height: 100%; }
 .tak-turn-order .p1 { background: var(--q-color-player1); }

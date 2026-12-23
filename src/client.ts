@@ -9,7 +9,7 @@ import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
-type Prefs = BoardPrefs & { blinkingTimer: boolean; networkStats: boolean };
+type Prefs = BoardPrefs & { timerHeartbeat: boolean; networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
 type UndoView = { token: string; request?: { by: Color; id: string } };
 type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; fog?: Color; runtime?: BoardOptions['runtime']; visibility: GameVisibility; now?: number };
@@ -21,8 +21,8 @@ const roles: Record<Color, string> = { W: 'White', B: 'Black' };
 const orderLabels: Record<Settings['order'], string> = { alternating: 'Alternating', doubled: 'Doubled', 'thue-morse': 'Thue-Morse', simultak: 'Simultak', 'kung-fu': 'Kung-fu' };
 const openingLabels: Record<Settings['opening'], string> = { swap: 'Swap opening', none: 'No swap', double: 'Double black stack', danish: 'Danish sandwich', noedge: 'No edge', pie: 'Pie rule' };
 const openingTags: Record<Settings['opening'], string> = { swap: 'swap', none: 'no-swap', double: 'double', danish: 'danish', noedge: 'no-edge', pie: 'pie' };
-const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, blinkingTimer: true, networkStats: false };
-const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['blinkingTimer', 'Blinking timer'], ['networkStats', 'Extended network statistics']];
+const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, timerHeartbeat: true, networkStats: false };
+const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['timerHeartbeat', 'Timer heartbeat'], ['networkStats', 'Extended network statistics']];
 const tool = (id: string, name: string, svg: string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
 const empty = (text: string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
@@ -551,7 +551,7 @@ function updateClocks(now = serverNow()) {
   const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
   for (const c of ['W', 'B'] as const) {
     const balance = g.settings.sides[c].base ? clocks?.[c] : undefined;
-    const display = balance === undefined ? undefined : clockDisplay(balance, g.clockAt, now, active.includes(c), prefs.blinkingTimer);
+    const display = balance === undefined ? undefined : clockDisplay(balance, g.clockAt, now, active.includes(c), prefs.timerHeartbeat);
     if (display) nextIn = Math.min(nextIn, display.nextIn);
     board.setClock(c, display);
   }
@@ -832,7 +832,8 @@ const fetchBootstrap = coalesceRefresh(async () => {
   try {
     const next = await api<Bootstrap>('bootstrap?finished=0');
     bootstrap = next;
-    setPrefs({ ...defaultPrefs, ...(next.account.prefs ?? {}) }, false);
+    const { blinkingTimer, ...saved } = (next.account.prefs ?? {}) as Partial<Prefs> & { blinkingTimer?: boolean };
+    setPrefs({ ...defaultPrefs, ...(typeof blinkingTimer === 'boolean' ? { timerHeartbeat: blinkingTimer } : {}), ...saved }, false);
     updateHeader();
     if (page === 'lobby') renderLobby();
     if (page === 'settings') showTransfer();

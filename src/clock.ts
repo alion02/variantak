@@ -14,10 +14,10 @@ export function recordClockSample(
   return { samples: next, offset: best.offset };
 }
 
-export type ClockDisplay = { secs: number; tenth?: number; blink: boolean; nextIn: number };
+export type ClockDisplay = { secs: number; tenth?: number; heartbeat?: number; nextIn: number };
 
-/** The displayed time and the next boundary that can change its digits or visibility. */
-export function clockDisplay(remainingAtAnchor: number, clockAt: number | undefined, now: number, counting: boolean, blinking = true): ClockDisplay {
+/** The displayed time, whole-second heartbeat phase (ms into the current beat), and next boundary. */
+export function clockDisplay(remainingAtAnchor: number, clockAt: number | undefined, now: number, counting: boolean, heartbeat = true): ClockDisplay {
   const anchor = Math.max(0, remainingAtAnchor);
   const running = counting && clockAt !== undefined;
   const raw = running ? clockAt + anchor - now : anchor;
@@ -26,13 +26,16 @@ export function clockDisplay(remainingAtAnchor: number, clockAt: number | undefi
   const below = (edge: number) => Math.floor(raw - edge) + 1;
   if (remaining >= 60_000) {
     const secs = Math.ceil(remaining / 1000);
-    return { secs, blink: false, nextIn: running ? Math.min(raw - (secs - 1) * 1000, below(60_000)) : Infinity };
+    return { secs, nextIn: running ? Math.min(raw - (secs - 1) * 1000, below(60_000)) : Infinity };
   }
   // Truncate to a tenth (59.999 -> 59.9), but don't show zero before expiry.
   const ticks = remaining > 0 ? Math.max(1, Math.floor(remaining / 100)) : 0;
-  const blink = running && blinking && remaining < 10_000 && remaining % 1000 >= 500;
-  const nextIn = running && remaining > 0 ? (ticks > 1 ? below(ticks * 100) : raw) : Infinity;
-  return { secs: Math.floor(ticks / 10), tenth: ticks % 10, blink, nextIn };
+  const phase = running && heartbeat && remaining > 0 && remaining <= 10_000 ? (10_000 - remaining) % 1000 : undefined;
+  let nextIn = running && remaining > 0 ? (ticks > 1 ? below(ticks * 100) : raw) : Infinity;
+  if (running && heartbeat && remaining > 10_000) nextIn = Math.min(nextIn, raw - 10_000);
+  const display: ClockDisplay = { secs: Math.floor(ticks / 10), tenth: ticks % 10, nextIn };
+  if (phase !== undefined) display.heartbeat = phase;
+  return display;
 }
 
 // A missed notification or a sleeping tab shouldn't put the animation seconds behind play.

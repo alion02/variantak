@@ -29,7 +29,7 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 - In Doubled and Thue-Morse games, if duck is enabled, move it only on the action that hands play to the opponent. In Thue-Morse, read the turn strip from left to right: the outlined square is the player to move in the position you are viewing.
 - Under fog, **Fog of war** can be **On** or **On (free probing)**. With free probing a blind placement that fails costs nothing: the turn, clocks, history and kung-fu placement cooldown stay unchanged. Use the **No fog / White view / Black view** button to switch fog views while watching a live fog game or reviewing a finished one.
 - Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
-- Game clocks sit above the flat count bar in timed games. They show tenths below one minute, and the running clock blinks below ten seconds unless **Blinking timer** is turned off in **Settings**.
+- Game clocks sit above the flat count bar in timed games. They show tenths below one minute, and the running clock pulses every whole second starting at ten seconds remaining unless **Timer heartbeat** is turned off in **Settings**.
 - The number next to the connection indicator is your round-trip time to Variantak. Turn on **Extended network statistics** in **Settings** to see recent average ping, jitter, failed probes, and room, server, and move timings on live online boards, including when spectating.
 
 ## Performance

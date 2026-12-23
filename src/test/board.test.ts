@@ -222,24 +222,48 @@ test('timed boards keep clock nodes and digits across moves and with the turn in
     assert.equal(white.attrs.get('aria-label'), 'White clock');
     assert.equal(black.attrs.get('aria-label'), 'Black clock');
     const square = root.querySelector('.tak-square');
-    board.setClock('W', { secs: 9, tenth: 8, blink: true, nextIn: 100 });
-    board.setClock('B', { secs: 62, blink: false, nextIn: Infinity });
+    board.setClock('W', { secs: 9, tenth: 4, heartbeat: 600, nextIn: 100 });
+    board.setClock('B', { secs: 62, nextIn: Infinity });
     assert.equal(root.querySelector('.tak-square'), square);
-    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['9.', '8']);
+    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['9.', '4']);
     assert.equal(white.children[0].children[1].tagName, 'small');
-    assert.equal(white.classList.contains('is-blinking'), true);
+    assert.equal(white.classList.contains('is-heartbeat'), true);
+    assert.equal(white.style['--tak-heartbeat-delay'], '-600ms');
+    assert.equal(black.classList.contains('is-heartbeat'), false);
     assert.deepEqual(black.children[0].children.map(n => n.textContent), ['1:02', '']);
+    // In-sync ticks keep the running CSS animation untouched.
+    board.setClock('W', { secs: 9, tenth: 4, heartbeat: 605, nextIn: 95 });
+    assert.equal(white.style['--tak-heartbeat-delay'], '-600ms');
+    // A phase jump (e.g. undo or clock resync) snaps the CSS animation to the new phase.
+    board.setClock('W', { secs: 8, tenth: 8, heartbeat: 200, nextIn: 100 });
+    assert.equal(white.style['--tak-heartbeat-delay'], '-200ms');
     const moved = applyAction(state, settings, { type: 'place', kind: 'F', at: { x: 0, y: 0 } });
     board.update({ ...opts, hasClocks: true, state: moved });
     assert.equal(root.querySelector('.tak-clocks'), strip);
+    assert.equal(white.classList.contains('is-heartbeat'), true);
     board.update({ ...opts, hasClocks: true, prefs: { turn: false } });
     assert.equal(root.querySelector('.tak-turn-names'), null);
     assert.equal(root.querySelector('.tak-clocks'), strip);
+    // In live kung-fu, board patches keep the clock strip mounted inside the same turn section.
+    const kungFu = { ...defaultSettings(), order: 'kung-fu' as const };
+    const kfState = initialState(kungFu);
+    const kfRuntime = { startAt: 0, placements: {}, squares: {}, flights: [], pending: [] };
+    board.update({ state: kfState, settings: kungFu, interactive: true, actor: 'W', hasClocks: true, runtime: kfRuntime });
+    const kfTurn = root.querySelector('.tak-clocks')!.parentElement;
+    board.update({ state: applyAction(kfState, kungFu, { type: 'place', kind: 'F', at: { x: 0, y: 0 } }), settings: kungFu, interactive: true, actor: 'W', hasClocks: true, runtime: kfRuntime });
+    assert.equal(root.querySelector('.tak-clocks')!.parentElement, kfTurn);
     board.setClock('W', undefined);
     assert.deepEqual(white.children[0].children.map(n => n.textContent), ['—', '']);
-    assert.equal(white.classList.contains('is-blinking'), false);
+    assert.equal(white.classList.contains('is-heartbeat'), false);
+    assert.equal(white.style['--tak-heartbeat-delay'], '');
     board.destroy();
   });
+});
+
+test('board CSS animates the clock heartbeat from 120% back to 100% with ease-out every second', () => {
+  const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tak-clock\.is-heartbeat\s*\{[^}]*animation:\s*tak-clock-heartbeat\s+1s\s+ease-out\s+var\(--tak-heartbeat-delay,\s*0ms\)\s+infinite/);
+  assert.match(css, /@keyframes\s+tak-clock-heartbeat\s*\{\s*from\s*\{\s*transform:\s*scale\(1\.2\);\s*\}\s*to\s*\{\s*transform:\s*scale\(1\);\s*\}\s*\}/);
 });
 
 test('Thue-Morse turn strip shows 20 turns starting with the viewed turn, including an inverted TPS schedule', () => {

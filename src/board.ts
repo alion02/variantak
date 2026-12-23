@@ -73,6 +73,22 @@ const STONE = 0.5;
 const RAISE = LIFT / 100;
 const MAX_FLATS = 35;
 const MAX_CAPS = 8;
+const HEARTBEAT_MS = 1000;
+const HEARTBEAT_TOLERANCE_MS = 50;
+
+function modHeartbeat(ms: number): number {
+  return ((ms % HEARTBEAT_MS) + HEARTBEAT_MS) % HEARTBEAT_MS;
+}
+
+function heartbeatDiff(a: number, b: number): number {
+  const diff = modHeartbeat(a - b);
+  return Math.min(diff, HEARTBEAT_MS - diff);
+}
+
+function heartbeatDelay(phase: number): string {
+  const delay = Math.round(modHeartbeat(phase)) % HEARTBEAT_MS;
+  return delay ? `${-delay}ms` : '0ms';
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
   const node = document.createElement(tag);
@@ -139,7 +155,7 @@ export class Board {
   private restoreFocus = false;
   private countdown?: HTMLElement;
   private clockStrip?: HTMLElement;
-  private clockNodes = new Map<Color, { box: HTMLElement; whole: HTMLElement; tenth: HTMLElement }>();
+  private clockNodes = new Map<Color, { box: HTMLElement; whole: HTMLElement; tenth: HTMLElement; beatEpoch?: number }>();
   private reserveCards = new Map<Color, HTMLElement>();
   /** The top piece of every stack in the pieces layer, by square. */
   private stackTops = new Map<string, HTMLElement>();
@@ -193,7 +209,28 @@ export class Board {
     const tenth = display?.tenth === undefined ? '' : String(display.tenth);
     if (clock.whole.textContent !== whole) clock.whole.textContent = whole;
     if (clock.tenth.textContent !== tenth) clock.tenth.textContent = tenth;
-    clock.box.classList.toggle('is-blinking', !!display?.blink);
+    const phase = display?.heartbeat;
+    if (phase === undefined) {
+      clock.beatEpoch = undefined;
+      if (clock.box.classList.contains('is-heartbeat')) {
+        clock.box.classList.remove('is-heartbeat');
+        clock.box.style.setProperty('--tak-heartbeat-delay', '');
+      }
+      return;
+    }
+    const now = performance.now();
+    const active = clock.box.classList.contains('is-heartbeat');
+    const synced = active && clock.beatEpoch !== undefined && heartbeatDiff(now - clock.beatEpoch, phase) < HEARTBEAT_TOLERANCE_MS;
+    if (synced) return;
+    clock.beatEpoch = now - phase;
+    clock.box.style.setProperty('--tak-heartbeat-delay', heartbeatDelay(phase));
+    if (active) {
+      clock.box.style.animation = 'none';
+      void clock.box.offsetWidth;
+      clock.box.style.animation = '';
+    } else {
+      clock.box.classList.add('is-heartbeat');
+    }
   }
 
   update(options: BoardOptions): void {
@@ -1276,7 +1313,8 @@ export class Board {
     const moveNumber = `${Math.floor(state.ply / 2) + 1}.`;
     if (patch) {
       grid.querySelector('.tak-pieces')!.replaceWith(pieces);
-      view.querySelector('.tak-turn')?.replaceWith(this.renderTurn());
+      const turn = view.querySelector('.tak-turn');
+      if (turn) this.renderTurn(turn as HTMLElement);
       const number = view.querySelector('.tak-move-number');
       if (number && number.textContent !== moveNumber) number.textContent = moveNumber;
       if (reserveLook !== this.reserveLook) view.querySelector('.tak-reserves')!.replaceWith(this.renderReserves());
@@ -1332,10 +1370,21 @@ export class Board {
   }
 
   /** Player names over a bar that is split by the flat count, with the side to move underlined. */
-  private renderTurn(): HTMLElement {
+  private renderTurn(existing?: HTMLElement): HTMLElement {
     const { settings, state, names, hasClocks } = this.options!;
-    const section = element('section', 'tak-turn');
-    if (hasClocks) section.append(this.renderClocks());
+    const section = existing ?? element('section', 'tak-turn');
+    if (existing) {
+      // Keep the mounted clock strip attached so a running heartbeat animation does not restart on every move.
+      for (const child of [...section.children]) if (child !== this.clockStrip) child.remove();
+      if (hasClocks && (!this.clockStrip || this.clockStrip.parentElement !== section)) section.append(this.renderClocks());
+    } else if (hasClocks) {
+      // Re-attaching the clock strip restarts CSS animations; refresh each delay so the beat resumes seamlessly.
+      const now = performance.now();
+      for (const clock of this.clockNodes.values()) {
+        if (clock.beatEpoch !== undefined) clock.box.style.setProperty('--tak-heartbeat-delay', heartbeatDelay(now - clock.beatEpoch));
+      }
+      section.append(this.renderClocks());
+    }
     if (this.prefs.turn === false) {
       section.setAttribute('aria-label', 'Game clocks');
       return section;
