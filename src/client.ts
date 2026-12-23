@@ -304,12 +304,6 @@ function shell() {
           ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
           <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
         </div></div>
-        <div class="turn-state" id="turn-state" role="status"></div>
-        <div class="table-players" id="table-players" role="group" aria-label="Players">
-          ${(['W', 'B'] as const).map(c => `<div class="player-card" data-color="${c}">
-            <div class="player-identity"><span class="player-stone" role="img" aria-label="${roles[c]}" title="${roles[c]}"></span><span class="player-name"></span><span class="player-you" hidden>You</span></div>
-          </div>`).join('')}
-        </div>
         <div id="room-meta"></div>
         <div class="room-actions" id="room-actions" hidden>
           <div class="table-context" id="table-context" hidden>
@@ -476,26 +470,9 @@ function renderTable() {
   const who = actor();
   const entries = timeline.entries;
   const settings = boardSettings();
-  const currentResult = state.result ?? (!reviewing ? game?.result : undefined);
-  const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
-  const turn = turnless && who && (game?.status === 'finished' || timeline.selected || live && game?.local && settings.order === 'simultak') ? who : state.turn;
   const now = serverNow();
-  const prestart = game?.runtime && game.runtime.startAt > now && !reviewing && game.status === 'live';
   const steps = timeline.stepIndices;
   const stepPos = timeline.stepPosition(steps);
-  const turnHtml = currentResult ? resultText(currentResult)
-    : game?.status === 'open' ? 'Waiting for opponent'
-      : prestart ? 'Starting soon'
-        : live && game?.submitted ? 'Move locked in'
-          : live && settings.order === 'kung-fu' ? 'Both players active'
-            : live && settings.order === 'simultak' && !game?.local ? 'Both players choose'
-              : live && who && !game?.local ? (who === turn ? 'Your turn' : 'Opponent’s turn')
-                : `${roles[turn]} to move`;
-  const mode = timeline.selected ? 'Branch' : reviewing ? 'Review' : game?.role === 'spectator' && game.status === 'live' ? 'Spectating' : '';
-  const turnState = $('#turn-state');
-  const status = `<span>${esc(turnHtml)}</span>${mode ? `<span class="tag">${mode}</span>` : ''}`;
-  if (turnState.innerHTML !== status) turnState.innerHTML = status;
-  renderPlayers(!currentResult && game?.status !== 'open' && !prestart && (!turnless || !live || game?.local && settings.order === 'simultak') ? turn : undefined);
   renderMoves?.(entries, steps[stepPos] ?? 0);
   const range = $<HTMLInputElement>('#scrubber');
   const tr = timeline.timeRange(kungFuEnd());
@@ -553,40 +530,24 @@ function renderTable() {
 }
 function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText = ''; renderTable(); }
 function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); statusText = ''; renderTable(); }
-function renderPlayers(turn: Color | undefined) {
-  for (const c of ['W', 'B'] as const) {
-    const card = $(`.player-card[data-color="${c}"]`);
-    card.classList.toggle('on-turn', c === turn);
-    const name = $('.player-name', card);
-    const text = !game || game.local ? roles[c] : game.players[c] ?? 'Open seat';
-    if (name.textContent !== text) { name.textContent = text; name.title = text; }
-    $('.player-you', card).hidden = game?.role !== c;
-  }
-}
 function updateClocks(now = serverNow()) {
   clearTimeout(clockJob);
   const g = game;
-  if (!g || !board) return;
+  if (!g?.clocks || !board) return;
   const reviewing = !timeline.atLive;
   const live = g.status === 'live' && !reviewing;
   const startAt = live ? g.runtime?.startAt : undefined;
   const starting = startAt !== undefined && startAt > now;
   let nextIn = starting ? startAt - now : Infinity;
-  if (g.clocks) {
-    const clocks = live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd());
-    const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
-    for (const c of ['W', 'B'] as const) {
-      const balance = g.settings.sides[c].base ? clocks?.[c] : undefined;
-      const display = balance === undefined ? undefined : clockDisplay(balance, g.clockAt, now, active.includes(c), prefs.blinkingTimer);
-      if (display) nextIn = Math.min(nextIn, display.nextIn);
-      board.setClock(c, display);
-    }
+  const clocks = live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd());
+  const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
+  for (const c of ['W', 'B'] as const) {
+    const balance = g.settings.sides[c].base ? clocks?.[c] : undefined;
+    const display = balance === undefined ? undefined : clockDisplay(balance, g.clockAt, now, active.includes(c), prefs.blinkingTimer);
+    if (display) nextIn = Math.min(nextIn, display.nextIn);
+    board.setClock(c, display);
   }
-  if (Number.isFinite(nextIn)) clockJob = setTimeout(() => {
-    // Refresh the turn line as soon as the countdown ends, without rebuilding the board on every tick.
-    if (starting && serverNow() >= startAt) renderTable();
-    else updateClocks();
-  }, clockDelay(nextIn - (serverNow() - now)));
+  if (Number.isFinite(nextIn)) clockJob = setTimeout(() => updateClocks(), clockDelay(nextIn - (serverNow() - now)));
 }
 function renderUndo() {
   const isSandbox = page === 'sandbox';
