@@ -7,6 +7,8 @@
   --ui-border-strong: #666666;
   --ui-text: #eaeaea;
   --ui-muted: #9a9a9a;
+  /* A data URI cannot read --ui-muted, so keep this fill in sync with it. The odd height matches the odd padding box of a control, so the arrow stays on whole pixels. */
+  --ui-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 21'%3E%3Cpath d='M6 8h10l-5 5z' fill='%239a9a9a'/%3E%3C/svg%3E");
   --ui-accent: #59cce3;
   --ui-accent-fg: #0b0b0b;
   --ui-danger: #e05555;
@@ -51,7 +53,9 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .number-stepper .step { position: relative; flex: none; width: 22px; padding: 0; font-size: 14px; font-weight: 700; letter-spacing: 0; line-height: 1; text-transform: none; }
 .number-stepper .step + .step { margin-left: -1px; }
 .number-stepper .step:hover:not(:disabled) { z-index: 1; }
-:where(select) { padding-right: 22px; background-image: linear-gradient(45deg, transparent 50%, var(--ui-muted) 50%), linear-gradient(135deg, var(--ui-muted) 50%, transparent 50%); background-position: calc(100% - 11px) 50%, calc(100% - 6px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; cursor: pointer; }
+/* The arrow is one SVG shape on a tile as tall as the control, so it is drawn as a vector at any size and position. Firefox
+   draws the former pair of 45deg hard-stop gradients as bare steps that shift with the size of the control. */
+:where(select) { padding-right: 22px; background-image: var(--ui-arrow); background-position: right center; background-size: 22px 100%; background-repeat: no-repeat; cursor: pointer; }
 :where(input[type=checkbox]) { flex: none; display: inline-grid; place-content: center; width: 14px; height: 14px; padding: 0; border-color: var(--ui-border-strong); vertical-align: middle; cursor: pointer; }
 :where(input[type=checkbox]):checked { border-color: var(--ui-accent); background: var(--ui-accent); }
 :where(input[type=checkbox]):checked::after { content: "x"; color: var(--ui-accent-fg); font-size: 10px; font-weight: 700; line-height: 1; }
