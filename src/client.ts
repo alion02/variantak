@@ -294,7 +294,6 @@ function shell() {
   statusText = '';
   main.innerHTML = `<div class="game-layout">
     <section class="board-stage" aria-label="Tak table"><div class="board-host" id="board-host"></div>
-      <div class="board-tools"><button type="button" class="sm" id="flip-board" title="Flip board">Flip</button><button type="button" class="sm" id="toggle-coords" title="Coordinates">XY</button><button type="button" class="sm" id="toggle-roads" title="Road connections">Rd</button>${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : '<button type="button" class="sm" id="copy-room" title="Copy room link">Link</button>'}</div>
       <dl class="board-network" id="board-network" aria-label="Extended network statistics" hidden>
         <div><dt>Avg<span class="visually-hidden"> ping</span></dt><dd data-stat="average">—</dd></div>
         <div><dt>Jitter</dt><dd data-stat="jitter">—</dd></div>
@@ -311,7 +310,7 @@ function shell() {
       <div class="move-table" id="move-table"></div>
       <div class="sidebar-section replay"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first', 'First position', 'first')}${tool('prev', 'Previous position', 'prev')}${tool('next', 'Next position', 'next')}${tool('last', 'Latest position', 'last')}</div><div class="branch-manager" id="branch-manager" hidden></div></div>
       <div class="sidebar-section piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
-      <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div>
+      <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><div class="table-tools">${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : game?.local ? '' : '<button type="button" class="sm" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>'}<button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div></div>
     </aside>
   </div>`;
   board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
@@ -321,11 +320,8 @@ function shell() {
     const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-undo]');
     if (button && !button.disabled) void takeBack(button.dataset.undo!);
   });
-  $('#flip-board').onclick = () => setPrefs({ ...prefs, flip: !prefs.flip });
-  $('#toggle-coords').onclick = () => setPrefs({ ...prefs, coords: prefs.coords === false });
-  $('#toggle-roads').onclick = () => setPrefs({ ...prefs, roads: prefs.roads === false });
   if (isSandbox) $('#reset-board').onclick = resetSandbox;
-  else $('#copy-room').onclick = () => void copyLocation();
+  else if (!game?.local) $('#copy-room').onclick = () => void copyLocation();
   const range = $<HTMLInputElement>('#scrubber');
   range.oninput = () => {
     const tr = timeline.timeRange(kungFuEnd());
@@ -520,9 +516,6 @@ function renderTable() {
     now: serverNow,
     flightNow: live ? flightNow : undefined,
   });
-  $('#toggle-coords').setAttribute('aria-pressed', String(prefs.coords !== false));
-  $('#toggle-roads').setAttribute('aria-pressed', String(prefs.roads !== false));
-  $('#flip-board').setAttribute('aria-pressed', String(!!prefs.flip));
   $('#board-note').textContent = statusText || defaultStatus();
   syncPieces();
   renderMeta();
@@ -613,7 +606,7 @@ function renderMeta() {
     && (g.settings.sides.W.fog !== 'off' || g.settings.sides.B.fog !== 'off');
   const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} view`;
   const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
-    ${g.status === 'open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
+    ${g.status === 'open' && player ? '<button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
     ${watchFog ? `<button type="button" id="spectator-fog" title="Cycle fog view">${fogLabel}</button>` : ''}
     ${g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && interactive() && actor() === 'B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole === 'W' ? 'Black' : 'White'}</button>` : ''}
@@ -632,7 +625,6 @@ function renderMeta() {
     const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
     try { await api(`games/${encodeURIComponent(g.id)}/join`, 'POST', {}); await fetchGame(true); void fetchBootstrap(); } catch (err) { anError(err); button.disabled = false; }
   });
-  box.querySelector('#share-room')?.addEventListener('click', () => void copyLocation());
   box.querySelector('#remove-room')?.addEventListener('click', async event => {
     const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
     try { await removeRoom(g.id); } catch (err) { anError(err); button.disabled = false; }

@@ -157,11 +157,9 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 /* Game */
 .game-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 310px; min-height: 0; overflow: hidden; }
 .board-stage { position: relative; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
-.board-host { flex: 1; min-width: 0; min-height: 0; padding: 34px 12px 12px; }
-.board-tools { position: absolute; top: 6px; right: 8px; z-index: 25; display: flex; gap: 4px; }
-.board-tools button { border-color: rgba(128, 128, 128, 0.6); }
-.board-stage:has(.board-network:not([hidden])) .board-host { padding-top: 78px; }
-.board-network { position: absolute; top: 30px; right: 8px; z-index: 25; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 8px; width: min(290px, calc(100% - 16px)); padding: 4px 6px; border: 1px solid var(--ui-border); background: var(--ui-surface); font-size: 10px; white-space: nowrap; pointer-events: none; }
+.board-host { flex: 1; min-width: 0; min-height: 0; padding: 12px; }
+.board-stage:has(.board-network:not([hidden])) .board-host { padding-top: 54px; }
+.board-network { position: absolute; top: 6px; right: 8px; z-index: 25; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 8px; width: min(290px, calc(100% - 16px)); padding: 4px 6px; border: 1px solid var(--ui-border); background: var(--ui-surface); font-size: 10px; white-space: nowrap; pointer-events: none; }
 .board-network div { display: flex; justify-content: space-between; gap: 3px; }
 .board-network dt { color: var(--ui-muted); }
 .sidebar { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-left: 1px solid var(--ui-border); background: var(--ui-surface); }
@@ -201,6 +199,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .branch-manager select { flex: 1; min-width: 0; }
 .piece-panel { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .piece-switch { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
+.table-tools { display: flex; gap: 4px; flex-shrink: 0; }
 .board-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; color: var(--ui-muted); font-size: 12px; }
 
 /* Dialog and toast */
