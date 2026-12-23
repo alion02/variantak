@@ -1,6 +1,7 @@
 const paths: Record<string, string> = {
   first: '<path d="M6 5v14m12-13-8 6 8 6"/>', last: '<path d="M18 5v14M6 6l8 6-8 6"/>', prev: '<path d="m15 5-7 7 7 7"/>', next: '<path d="m9 5 7 7-7 7"/>',
-  flat: '<path d="M5 8h14v8H5z"/>', wall: '<path d="M9 4h6v16H9z"/>', cap: '<circle cx="12" cy="12" r="7"/>',
+  // Pieces are solid and proportioned like the stones on the board.
+  flat: '<path d="M2 2h20v20H2z" fill="currentColor" stroke="none"/>', wall: '<path d="M8.25 2h7.5v20h-7.5z" transform="rotate(-45 12 12)" fill="currentColor" stroke="none"/>', cap: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/>',
 };
 export function icon(name: string, size = 14) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true">${paths[name] ?? ''}</svg>`;

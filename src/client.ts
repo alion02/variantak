@@ -331,7 +331,7 @@ function shell() {
       <section class="sidebar-section piece-panel" id="piece-panel" aria-label="Next piece">
         <span class="label">Next piece</span>
         <div class="piece-switch">
-          ${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}
+          ${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i, 12)}${l}</button>`).join('')}
         </div>
       </section>
     </aside>
