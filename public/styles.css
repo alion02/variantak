@@ -133,6 +133,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .data-table .actions > * + * { margin-left: 4px; }
 .tags { display: flex; flex-wrap: wrap; gap: 3px; }
 .tag { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-strong); background: var(--ui-bg); font-size: 10px; letter-spacing: 0.04em; line-height: 1.5; text-transform: uppercase; white-space: nowrap; }
+.tag[title] { cursor: help; }
 .tag.accent { border-color: var(--ui-accent); color: var(--ui-accent); }
 .tag.warn { border-color: var(--ui-warn); color: var(--ui-warn); }
 #history-filter { width: 220px; }
@@ -209,6 +210,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
 .dialog-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .rules-table thead th:not(:first-child) { width: 26%; text-align: center; }
 .rules-table td { text-align: center; }
+.rules-table tbody tr[title] { cursor: help; }
 .shortcut-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: baseline; font-size: 12px; }
 .shortcut-grid dt { white-space: nowrap; }
 .shortcut-grid dd { color: var(--ui-muted); }

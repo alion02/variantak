@@ -1,6 +1,7 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from './clock.js';
 import { enumsSide, mountCreate, type GameSource, type Preset } from './create.js';
+import { clockDescription, holeNames, komiDescription, matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, sideRuleNames } from './rule-help.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
 import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
@@ -100,20 +101,54 @@ function openCreate(source?: GameSource, settings?: Settings) {
   seed = { source, settings };
   navigate('/new', true);
 }
-function tagList(s: Settings): string[] {
+function tagEntries(s: Settings): { label: string; title: string }[] {
   const { W, B } = s.sides;
   const active = (side: Side) => s.order === 'kung-fu' ? side : { ...side, placementMs: 0, movementMs: 0, travelMs: 0 };
+  const wActive = active(W), bActive = active(B);
+  const diffs = (Object.keys(wActive) as (keyof Side)[]).filter(k => wActive[k] !== bActive[k]).map(k => sideRuleNames[k]);
+  const sideNote = (text: string, wHas: boolean, bHas: boolean) => wHas && bHas ? text : `${text} ${wHas ? 'White' : 'Black'} only.`;
   const either = <K extends 'snak' | 'void' | 'placeOnOwnStacks'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
   const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
-  return [`${s.size}x${s.size}`, ...(s.holes.length ? [`holes:${s.holes.length}`] : []), ...(s.komi ? [`komi:${s.komi > 0 ? '+' : ''}${s.komi}`] : []),
-  ...(s.order !== 'alternating' ? [s.order] : []), ...(s.opening !== 'swap' ? [openingTags[s.opening]] : []),
-  ...(W.torus || B.torus ? ['torus'] : []), ...(JSON.stringify(active(W)) !== JSON.stringify(active(B)) ? ['asym'] : []),
-  ...(either('placeOnOwnStacks') !== 'off' ? [`stackplace:${either('placeOnOwnStacks')}`] : []),
-  ...(either('snak') !== 'off' ? [`snak:${either('snak')}`] : []), ...(W.duck || B.duck ? ['duck'] : []),
-  ...(either('void') !== 'off' ? [`void:${either('void')}`] : []), ...(W.fog !== 'off' || B.fog !== 'off' ? [`fog${W.fog === 'free' || B.fog === 'free' ? ':free' : ''}`] : []), ...(s.tps ? ['tps'] : []),
-  W.base === B.base && W.increment === B.increment ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`];
+  const list: { label: string; title: string }[] = [{ label: `${s.size}x${s.size}`, title: `${s.size}x${s.size} board.` }];
+  if (s.holes.length) list.push({ label: `holes:${s.holes.length}`, title: `Cut-out ${s.holes.length === 1 ? 'square' : 'squares'}: ${holeNames(s.holes).join(', ')}.` });
+  if (s.komi) list.push({ label: `komi:${s.komi > 0 ? '+' : ''}${s.komi}`, title: komiDescription(s.komi) });
+  if (s.order !== 'alternating') list.push({ label: s.order, title: orderHelp.options[s.order] });
+  if (s.opening !== 'swap') list.push({ label: openingTags[s.opening], title: openingHelp.options[s.opening] });
+  if (W.torus || B.torus) list.push({ label: 'torus', title: sideNote(sideFieldHelp.torus, W.torus, B.torus) });
+  if (diffs.length) list.push({ label: 'asym', title: `White and Black have different rules (${diffs.join(', ')}).` });
+  const stackPlace = either('placeOnOwnStacks');
+  if (stackPlace !== 'off') {
+    const opts = sideEnumHelp.placeOnOwnStacks.options as Record<string, string>;
+    list.push({ label: `stackplace:${stackPlace}`, title: sideNote(opts[stackPlace], W.placeOnOwnStacks === stackPlace, B.placeOnOwnStacks === stackPlace) });
+  }
+  const snak = either('snak');
+  if (snak !== 'off') {
+    const opts = sideEnumHelp.snak.options as Record<string, string>;
+    list.push({ label: `snak:${snak}`, title: sideNote(opts[snak], W.snak === snak, B.snak === snak) });
+  }
+  if (W.duck || B.duck) list.push({ label: 'duck', title: sideNote(sideFieldHelp.duck, W.duck, B.duck) });
+  const voidMode = either('void');
+  if (voidMode !== 'off') {
+    const opts = sideEnumHelp.void.options as Record<string, string>;
+    list.push({ label: `void:${voidMode}`, title: sideNote(opts[voidMode], W.void === voidMode, B.void === voidMode) });
+  }
+  if (W.fog !== 'off' || B.fog !== 'off') {
+    const free = W.fog === 'free' || B.fog === 'free';
+    const mode = free ? 'free' : 'on';
+    const title = W.fog === B.fog ? sideEnumHelp.fog.options[mode]
+      : W.fog === 'off' || B.fog === 'off' ? sideNote(sideEnumHelp.fog.options[mode], W.fog !== 'off', B.fog !== 'off')
+      : `White: ${W.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}. Black: ${B.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}.`;
+    list.push({ label: `fog${free ? ':free' : ''}`, title });
+  }
+  if (s.tps) list.push({ label: 'tps', title: 'Starts from a custom TPS position.' });
+  const sameClock = W.base === B.base && W.increment === B.increment;
+  list.push({
+    label: sameClock ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`,
+    title: sameClock ? clockDescription(W.base, W.increment) : `White: ${clockDescription(W.base, W.increment)} Black: ${clockDescription(B.base, B.increment)}`,
+  });
+  return list;
 }
-const tags = (settings: Settings) => `<div class="tags">${tagList(settings).map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div>`;
+const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => `<span class="tag" title="${esc(t.title)}">${esc(t.label)}</span>`).join('')}</div>`;
 function gameTitle(g: GameSummary) {
   if (g.local) return 'Local game';
   if (g.players.W && g.players.B) return `${g.players.W} vs ${g.players.B}`;
@@ -126,7 +161,7 @@ function renderLobby(force = false) {
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
   const waiting = bootstrap ? '' : 'Loading…';
-  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent">you</span>' : g.invited ? ' <span class="tag warn">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent" title="Your open game.">you</span>' : g.invited ? ' <span class="tag warn" title="Direct invite for you.">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g => `<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g, g.mine ? 'Open' : 'Watch', !!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
     <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
@@ -292,7 +327,7 @@ function shell() {
       <section class="sidebar-section room-meta" aria-label="Game settings">
         <div class="table-tools">
         ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
-          <button type="button" id="room-rules">Rules</button>
+          <button type="button" id="room-rules" title="View game rules">Rules</button>
           <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
         </div>
         <div id="room-tags"></div>
@@ -300,7 +335,7 @@ function shell() {
       <section class="sidebar-section room-actions" id="room-actions" aria-label="Game actions" hidden>
         <div class="table-context" id="table-context" hidden>
           <button type="button" class="primary" id="join-room" hidden>Join game</button>
-          <button type="button" id="swap" hidden>Swap colors</button>
+          <button type="button" id="swap" title="Swap seats with White instead of placing a stone." hidden>Swap colors</button>
           <button type="button" id="spectator-fog" title="Cycle fog view" hidden>No fog</button>
           <button type="button" id="switch-local" hidden></button>
           <button type="button" id="reuse-position" hidden>New game from here</button>
@@ -793,42 +828,50 @@ function showRules(s: Settings) {
   type Value = string | number | boolean;
   const standard = defaultSettings(s.size);
   const display = (v: Value) => typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v).replace(/^[a-z]/, c => c.toUpperCase());
-  const cell = (value: Value, nonStandard: boolean, span = false) => {
+  const titleAttr = (text?: string) => text ? ` title="${esc(text)}"` : '';
+  const cell = (value: Value, nonStandard: boolean, span = false, title?: string) => {
     const text = esc(display(value));
-    return `<td${span ? ' colspan="2"' : ''}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
+    return `<td${span ? ' colspan="2"' : ''}${titleAttr(title)}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
   };
-  const row = (label: string, white: Value, black: Value = white, whiteNonStd = false, blackNonStd = whiteNonStd) => {
-    const cells = white === black && whiteNonStd === blackNonStd
-      ? cell(white, whiteNonStd, true)
-      : `${cell(white, whiteNonStd)}${cell(black, blackNonStd)}`;
-    return `<tr><th scope="row">${esc(label)}</th>${cells}</tr>`;
+  const row = (label: string, white: Value, black: Value = white, help?: string, wHelp?: string, bHelp: string | undefined = wHelp, whiteNonStd = false, blackNonStd = whiteNonStd) => {
+    const cells = white === black && wHelp === bHelp && whiteNonStd === blackNonStd
+      ? cell(white, whiteNonStd, true, wHelp)
+      : `${cell(white, whiteNonStd, false, wHelp)}${cell(black, blackNonStd, false, bHelp)}`;
+    return `<tr${titleAttr(help)}><th scope="row">${esc(label)}</th>${cells}</tr>`;
   };
-  const clock = (v: Side) => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed';
-  const perSide = (label: string, value: (side: Side) => Value) => {
+  const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined) => {
     const white = value(s.sides.W), black = value(s.sides.B);
-    return row(label, white, black, white !== value(standard.sides.W), black !== value(standard.sides.B));
+    return row(label, white, black, help, cellHelp?.(s.sides.W), cellHelp?.(s.sides.B),
+      white !== value(standard.sides.W), black !== value(standard.sides.B));
   };
   const rows = [
-    row('Board size', `${s.size}x${s.size}`),
-    row('Turn order', orderLabels[s.order], undefined, s.order !== standard.order),
-    row('Opening', openingLabels[s.opening], undefined, s.opening !== standard.opening),
-    row('Komi', s.komi, undefined, s.komi !== standard.komi),
-    perSide('Stones', v => v.stones),
-    perSide('Capstones', v => v.caps),
-    perSide('Carry', v => v.carry),
-    row('Clock', clock(s.sides.W), clock(s.sides.B)),
+    row('Board size', `${s.size}x${s.size}`, undefined, matchHelp.size),
+    ...(s.holes.length ? [row('Holes', holeNames(s.holes).join(', '), undefined, matchHelp.holes, undefined, undefined, true)] : []),
+    ...(s.tps ? [row('Start TPS', 'Custom', undefined, matchHelp.tps, s.tps, undefined, true)] : []),
+    row('Turn order', orderLabels[s.order], undefined, orderHelp.label, orderHelp.options[s.order], undefined, s.order !== standard.order),
+    row('Opening', openingLabels[s.opening], undefined, openingHelp.label, openingHelp.options[s.opening], undefined, s.opening !== standard.opening),
+    row('Komi', s.komi, undefined, matchHelp.komi, komiDescription(s.komi), undefined, s.komi !== standard.komi),
+    perSide('Stones', v => v.stones, sideFieldHelp.stones),
+    perSide('Capstones', v => v.caps, sideFieldHelp.caps),
+    perSide('Carry', v => v.carry, sideFieldHelp.carry),
+    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', 'Starting time and the increment added after each move.', v => clockDescription(v.base, v.increment)),
     ...(s.order === 'kung-fu' ? [
-      perSide('Placement cooldown', v => `${v.placementMs} ms`),
-      perSide('Stack cooldown', v => `${v.movementMs} ms`),
-      perSide('Travel per square', v => `${v.travelMs} ms`),
+      perSide('Placement cooldown', v => `${v.placementMs} ms`, sideFieldHelp.placementMs),
+      perSide('Stack cooldown', v => `${v.movementMs} ms`, sideFieldHelp.movementMs),
+      perSide('Travel per square', v => `${v.travelMs} ms`, sideFieldHelp.travelMs),
     ] : []),
-    ...enumsSide.map(([id, label, choices]) => perSide(label, side => choices.find(([value]) => value === side[id])?.[1] ?? side[id])),
-    perSide('Walls', v => v.walls),
-    perSide('Board fill', v => v.fill),
-    perSide('Flat out', v => v.flatOut),
-    perSide('Torus', v => v.torus),
-    perSide('Duck', v => v.duck),
-    perSide('Void caps', v => v.voidCaps),
+    ...enumsSide.map(([id, label, choices]) => perSide(
+      label,
+      side => choices.find(([value]) => value === side[id])?.[1] ?? side[id],
+      sideEnumHelp[id].label,
+      side => (sideEnumHelp[id].options as Record<string, string>)[side[id]],
+    )),
+    perSide('Walls', v => v.walls, sideFieldHelp.walls),
+    perSide('Board fill', v => v.fill, sideFieldHelp.fill),
+    perSide('Flat out', v => v.flatOut, sideFieldHelp.flatOut),
+    perSide('Torus', v => v.torus, sideFieldHelp.torus),
+    perSide('Duck', v => v.duck, sideFieldHelp.duck),
+    perSide('Void caps', v => v.voidCaps, sideFieldHelp.voidCaps),
   ];
   showDialog('Game rules', `<div class="dialog-body"><table class="data-table rules-table"><thead><tr><th scope="col">Rule</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 }
