@@ -1,9 +1,11 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { boardImage, type Scene } from './board-image.js';
+import { embedTags, gameEmbed, pageEmbed, showcase } from './embed.js';
 import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, sameFlights, settleKungFu, submitKungFu } from './kungfu.js';
 import type { Action, Color, Pos, Settings, SpreadView, State } from './rules.js';
 import {
@@ -29,6 +31,8 @@ class RequestError extends Error {
 const invalid = (message: string): never => { throw new RequestError(message); };
 const id = () => randomBytes(18).toString('base64url');
 const byName = normalizeName;
+const isGameId = (v: string) => /^[A-Za-z0-9_-]{24}$/.test(v);
+const isSecure = (req: IncomingMessage) => req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
 const isColor = (v: unknown): v is Color => v === 'W' || v === 'B';
 const isFog = (s: Settings) => s.sides.W.fog !== 'off' || s.sides.B.fog !== 'off';
 
@@ -406,7 +410,7 @@ const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webp': 'image/webp'
 };
-function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string): void {
+function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string, head: () => string): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new RequestError('Not found', 404);
   const built = pathname.startsWith('/dist/');
   const fileRoot = resolve(root, built ? 'dist' : 'public');
@@ -419,7 +423,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   try { content = readFileSync(path); }
   catch {
     if (built || (ext && !pathname.startsWith('/game/') && !pathname.startsWith('/games/'))) throw new RequestError('Not found', 404);
-    content = readFileSync(resolve(fileRoot, 'index.html'));
+    content = Buffer.from(readFileSync(resolve(fileRoot, 'index.html'), 'utf8').replace('<!-- head -->', head));
     type = mime['.html'];
   }
   res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Content-Length': content.length });
@@ -518,7 +522,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
     const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) ? store.accountBySession(cookie) : undefined;
-    const secure = req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
+    const secure = isSecure(req);
     // Reissue on every authenticated request so an active session slides its expiry forward.
     const setSession = (token: string): void => {
       res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
@@ -547,7 +551,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       mine: !!account && gameRole(row, account) !== 'spectator', invited: !!account && row.invite === account.id
     };
   }
-  function summary(game: Game, account?: Account) {
+  function summary(game: Omit<Game, 'history'>, account?: Account) {
     const players: Partial<Record<Color, string>> = {};
     for (const c of colors) {
       const seat = game.seats[c];
@@ -668,12 +672,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     };
   }
   function gameFor(gameId: string, account: Account): Game {
-    const game = /^[A-Za-z0-9_-]{24}$/.test(gameId) ? (liveGames.get(gameId) ?? store.getGame(gameId)) : undefined;
+    const game = isGameId(gameId) ? (liveGames.get(gameId) ?? store.getGame(gameId)) : undefined;
     if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
     return game;
   }
   function gameMetaFor(gameId: string, account: Account): { game: Omit<Game, 'history'>; historyLength: number; live?: Game } {
-    if (!/^[A-Za-z0-9_-]{24}$/.test(gameId)) throw new RequestError('Game not found', 404);
+    if (!isGameId(gameId)) throw new RequestError('Game not found', 404);
     const live = liveGames.get(gameId);
     if (live) {
       if (!canView(live, account)) throw new RequestError('Game not found', 404);
@@ -682,6 +686,38 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const meta = store.getGameMeta(gameId);
     if (!meta || !canView(meta.game, account)) throw new RequestError('Game not found', 404);
     return meta;
+  }
+  /** Link embeds are for whoever has the link: only games anyone may open, and nothing that fog hides from a player. */
+  function linkedGame(gameId: string): Omit<Game, 'history'> | undefined {
+    const game = isGameId(gameId) ? liveGames.get(gameId) ?? store.getGameMeta(gameId)?.game : undefined;
+    return game && isPublic(game) ? game : undefined;
+  }
+  function embedScene({ settings, state, status, runtime }: Omit<Game, 'history'>): Scene {
+    if (status !== 'finished' && isFog(settings)) return { settings };
+    return { settings, state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state };
+  }
+  const sceneKey = ({ settings: { size, holes, order, sides }, state }: Scene) => createHash('sha256').update(JSON.stringify([
+    size, holes, order, colors.map(c => [sides[c].torus, sides[c].carry]),
+    state && [state.board, state.duck, state.reserves, state.last, state.turn, state.result],
+  ])).digest('base64url').slice(0, 12);
+  const defaultScene = showcase();
+  const images = new Map<string, Promise<Buffer>>();
+  /** Drawing is quick but runs beside live games, so links that many people see are drawn once. */
+  function embedImage(scene: Scene): Promise<Buffer> {
+    const k = sceneKey(scene);
+    const image = images.get(k) ?? boardImage(scene);
+    images.delete(k);
+    images.set(k, image);
+    if (images.size > 64) images.delete(images.keys().next().value!);
+    return image;
+  }
+  function pageHead(req: IncomingMessage, path: string): string {
+    const gameId = /^\/game\/([^/]+)\/*$/.exec(path)?.[1];
+    const game = gameId ? linkedGame(gameId) : undefined;
+    // Sites keep the image they saw at an address, so each position gets its own.
+    const image = game ? `/embed/${game.id}.png?v=${sceneKey(embedScene(game))}` : `/embed.png?v=${sceneKey(defaultScene)}`;
+    return embedTags({ imageAlt: 'A Tak board', ...(game ? gameEmbed(summary(game)) : pageEmbed(path.replace(/\/+$/, ''))), image },
+      `${isSecure(req) ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`, path);
   }
   function create(input: Input, account: Account, now: number): Game {
     const settings = normalizeSettings(input.settings);
@@ -775,8 +811,17 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       let url: URL, path: string;
       try { url = new URL(req.url ?? '/', 'http://localhost'); path = decodeURIComponent(url.pathname); }
       catch { return invalid('Invalid request path'); }
-      if (!path.startsWith('/api/')) { staticFile(req, res, path); return; }
       const method = req.method;
+      const imagePath = /^\/embed(?:\/([^/]+))?\.png$/.exec(path);
+      if (imagePath && (method === 'GET' || method === 'HEAD')) {
+        const game = imagePath[1] ? linkedGame(imagePath[1]) : undefined;
+        if (imagePath[1] && !game) throw new RequestError('Not found', 404);
+        const image = await embedImage(game ? embedScene(game) : defaultScene);
+        res.writeHead(200, { 'Content-Type': mime['.png'], 'Cache-Control': 'public, max-age=300', 'Content-Length': image.length });
+        res.end(method === 'HEAD' ? undefined : image);
+        return;
+      }
+      if (!path.startsWith('/api/')) { staticFile(req, res, path, () => pageHead(req, path)); return; }
       // Keep latency probes independent of sessions, database reads and game ticks.
       if (method === 'GET' && path === '/api/ping') {
         res.writeHead(204, { 'Cache-Control': 'no-store' });

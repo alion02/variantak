@@ -40,6 +40,7 @@ For busy kung-fu rooms, see [Diagnosing kung-fu lag](OPERATIONS.md#diagnosing-ku
 
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.
 - `src/server.ts`, `src/store.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
+- `src/embed.ts` and `src/board-image.ts`: titles, descriptions and board pictures for link embeds.
 - `src/client.ts`, `src/create.ts`, `src/board.ts`, `src/themes.ts` and `src/timeline.ts`: pages, game setup, board rendering and input, board themes, and review.
 
 The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. The board themes follow its color model; the interface uses the system monospace font.

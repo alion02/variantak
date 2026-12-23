@@ -1157,6 +1157,66 @@ test('serves all browser modules and resolves clocks without a client move', asy
   assert.equal(ended.status, 'finished');
 });
 
+test('link embeds describe public games and show their board without leaking private or fogged ones', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser();
+  await a('/api/account', 'PATCH', { name: 'Ann "<b>" $&' });
+  await b('/api/account', 'PATCH', { name: 'Bob' });
+  async function embed(path: string) {
+    const res = await fetch(`${f.origin()}${path}`, { headers: { 'X-Forwarded-Proto': 'https' } });
+    assert.equal(res.headers.get('set-cookie'), null);
+    const html = await res.text();
+    const tag = (name: string) => new RegExp(`"${name}" content="([^"]*)"`).exec(html)?.[1] ?? '';
+    const image = new URL(tag('og:image'));
+    assert.equal(image.origin, f.origin().replace('http:', 'https:'));
+    const png = await fetch(`${f.origin()}${image.pathname}${image.search}`);
+    assert.equal(png.headers.get('content-type'), 'image/png');
+    const bytes = Buffer.from(await png.arrayBuffer());
+    assert.deepEqual([bytes.toString('latin1', 1, 4), bytes.readUInt32BE(16), bytes.readUInt32BE(20)], ['PNG', 1200, 630]);
+    return { title: tag('og:title'), description: tag('og:description'), image: image.pathname + image.search };
+  }
+  async function room(setup: Settings, options: object = {}) {
+    const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: setup, color: 'W', ...options }, 201);
+    return { id, page: `/game/${id}`, game: `/api/games/${id}` };
+  }
+
+  const site = await embed('/');
+  assert.equal(site.title, 'Variantak');
+  assert.notEqual((await embed('/new')).title, 'Variantak');
+
+  const open = await room(settings({ opening: 'swap' }));
+  const waiting = await embed(open.page);
+  assert.equal(waiting.title, 'Ann &#34;&#60;b&#62;&#34; $&#38; is looking for an opponent');
+  assert.equal(waiting.description, 'Join as Black for a game of 5x5 Tak with no road wins. No clock.');
+  await b(`${open.game}/join`, 'POST', {});
+  const live = await embed(open.page);
+  assert.match(live.title, / vs Bob$/);
+  await a(`${open.game}/action`, 'POST', { action: flat(0) });
+  assert.notEqual((await embed(open.page)).image, live.image);
+  await a(`${open.game}/resign`, 'POST', {});
+  assert.match((await embed(open.page)).description, /^Bob wins by resignation. /);
+
+  const foggy = settings();
+  foggy.sides.W.fog = foggy.sides.B.fog = 'on';
+  const fog = await room(foggy);
+  await b(`${fog.game}/join`, 'POST', {});
+  const hidden = await embed(fog.page);
+  assert.match(hidden.description, /fog of war/);
+  await a(`${fog.game}/action`, 'POST', { action: flat(0) });
+  assert.deepEqual(await embed(fog.page), hidden);
+  await a(`${fog.game}/resign`, 'POST', {});
+  assert.notEqual((await embed(fog.page)).image, hidden.image);
+
+  const review = await room(settings(), { visibility: 'review' });
+  await b(`${review.game}/join`, 'POST', {});
+  const invite = await room(settings(), { opponent: 'Bob' });
+  const local = await room(settings(), { local: true });
+  for (const { id, page } of [review, invite, local, { id: 'A'.repeat(24), page: `/game/${'A'.repeat(24)}` }]) {
+    assert.deepEqual(await embed(page), site);
+    assert.equal((await fetch(`${f.origin()}/embed/${id}.png`)).status, 404);
+  }
+});
+
 test('remembers the last setup per account and marks a player\'s own and invited games', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser(), c = f.browser();
