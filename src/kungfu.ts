@@ -165,29 +165,46 @@ export function sameFlights(a: readonly FlightView[] = [], b: readonly FlightVie
 function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: number): Omit<KungFuChange, 'flights'> | undefined {
   const { actor, action } = cmd;
   if (action.type === 'place') {
+    const fog = s.sides[actor].fog;
+    // Fog 'on' is the only mode that turns a hidden outcome into a charged probe.
+    const probing = fog !== 'off' && fog !== 'free';
     let next: State;
-    if (s.sides[actor].fog === 'free') {
+    let apparent: State | undefined;
+    let visible: Set<string> | undefined;
+    if (fog === 'free') {
       // Free probing: a hidden failure throws like any illegal move, so the pending
       // command is dropped without charging the placement cooldown or recording an event.
       next = applyAction(state, s, action, actor, options);
-    } else if (s.sides[actor].fog !== 'off') {
-      const visible = visibleSquares(state, s, actor);
-      const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible.has(k)));
+    } else if (probing) {
+      visible = visibleSquares(state, s, actor);
+      const board = Object.fromEntries(Object.entries(state.board).filter(([k]) => visible!.has(k)));
       const duck = duckKnown(state, s, actor, visible) ? state.duck : undefined;
       // Validate public information first, even on an unsuccessful blind probe.
-      const apparent = applyAction({ ...state, board, duck }, s, action, actor, options);
+      apparent = applyAction({ ...state, board, duck }, s, action, actor, options);
       try { next = applyAction(state, s, action, actor, options); }
       catch { next = { ...state, ply: apparent.ply, last: [] }; }
     } else next = applyAction(state, s, action, actor, options);
     const hit = key(action.at);
     if (next.board !== state.board) {
       const reserved = run.flights.filter(f => key(f.to) === hit);
-      if (reserved.length && !canDrop(action.kind, planned(reserved.sort(arrivalOrder)[0]), reserved[0].pieces.length === 1)) return;
-      if (next.duck !== state.duck && next.duck && run.flights.some(f => key(f.to) === key(next.duck!))) return;
-      cooldown(run, s, next, action.at, time);
-      if (next.duck !== state.duck) {
-        if (state.duck) cooldown(run, s, next, state.duck, time);
-        if (next.duck) cooldown(run, s, next, next.duck, time);
+      const blocked = reserved.length > 0 &&
+        !canDrop(action.kind, planned(reserved.sort(arrivalOrder)[0]), reserved[0].pieces.length === 1);
+      const duckBlocked = next.duck !== state.duck && !!next.duck &&
+        run.flights.some(f => key(f.to) === key(next.duck!));
+      if (blocked || duckBlocked) {
+        // Fog hides the reservation that refuses this move, so the attempt is blind:
+        // record and charge it exactly like any other failed probe. A rejection on
+        // information the player can see stays free, as it does without fog.
+        const blind = !!apparent && ((blocked && !visible!.has(hit)) ||
+          (duckBlocked && !visible!.has(key(next.duck!))));
+        if (!apparent || !blind) return;
+        next = { ...state, ply: apparent.ply, last: [] };
+      } else {
+        cooldown(run, s, next, action.at, time);
+        if (next.duck !== state.duck) {
+          if (state.duck) cooldown(run, s, next, state.duck, time);
+          if (next.duck) cooldown(run, s, next, next.duck, time);
+        }
       }
     }
     run.placements[actor] = timeAdd(time, s.sides[actor].placementMs);

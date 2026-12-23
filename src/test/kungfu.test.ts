@@ -192,6 +192,81 @@ test('free fog probing in kung-fu drops failed hidden placements without cooldow
   assert.equal(run.placements.W, 4350);
 });
 
+test('a blocker into a hidden reserved square is charged like any other failed fog probe', () => {
+  const s = settings('x5/x5/x5/x5/1,x,1,x,x 1 2');
+  s.sides.B.fog = 'on';
+
+  // Control: the same blocker onto White's hidden flat on c1 is a standard failed fog probe.
+  const control = createKungFu(1000);
+  const base = initialState(s);
+  submitKungFu(control, base, s, flatAt(2, 'C'), 'B', 4000);
+  const probe = runKungFu(control, base, s, 4000);
+  assert.equal(probe.length, 1);
+  assert.equal(probe[0].state.board, base.board);
+  assert.equal(probe[0].state.ply, base.ply + 1);
+  assert.equal(control.placements.B, 4350);
+
+  // The empty b1 is just as hidden, and so is the flight heading for it: a wall or
+  // capstone aimed there must still record the attempt and spend the cooldown.
+  for (const kind of ['S', 'C'] as const) {
+    const run = createKungFu(1000);
+    let state = initialState(s);
+    submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
+    state = runKungFu(run, state, s, 4000)[0].state;
+    submitKungFu(run, state, s, flatAt(1, kind), 'B', 4010);
+    const blocked = runKungFu(run, state, s, 4010);
+    assert.equal(blocked.length, 1, `${kind} into the reserved square records the attempt`);
+    assert.equal(blocked[0].state.board, state.board, `${kind} still places nothing`);
+    assert.equal(blocked[0].state.ply, state.ply + 1);
+    assert.equal(run.placements.B, 4360, `${kind} into the reserved square spends the cooldown`);
+    // The refusal comes from fog, not from anything Black could see, so it costs a probe.
+    state = blocked[0].state;
+    assert.deepEqual(runKungFu(run, state, s, 4100)[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+  }
+});
+
+test('free probing and a reservation in plain sight both refuse a blocker for free', () => {
+  // Free probing never spends a hidden failure, reservations included.
+  const freeS = settings('x5/x5/x5/x5/1,x,1,x,x 1 2');
+  freeS.sides.B.fog = 'free';
+  const free = createKungFu(1000);
+  let freeState = initialState(freeS);
+  submitKungFu(free, freeState, freeS, spread(0, 1), 'W', 4000);
+  freeState = runKungFu(free, freeState, freeS, 4000)[0].state;
+  submitKungFu(free, freeState, freeS, flatAt(1, 'C'), 'B', 4010);
+  assert.deepEqual(runKungFu(free, freeState, freeS, 4010), []);
+  assert.equal(free.placements.B, undefined);
+
+  // Black owns a1, so b1 and White's leg into it are in plain sight: refusing is free.
+  const s = settings('x5/x5/x5/x5/2,x,1,x,x 1 2');
+  s.sides.B.fog = 'on';
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(2, 1), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  submitKungFu(run, state, s, flatAt(1, 'S'), 'B', 4010);
+  assert.deepEqual(runKungFu(run, state, s, 4010), []);
+  assert.equal(run.placements.B, undefined);
+  assert.deepEqual(runKungFu(run, state, s, 4100)[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+});
+
+test('a blind duck target refused by a reservation is charged like a failed fog probe', () => {
+  const s = settings('x5/x5/x5/x5/1,x,1,x,x 1 2');
+  s.sides.B.fog = 'on'; s.sides.B.duck = true;
+  const run = createKungFu(1000);
+  let state = initialState(s);
+  submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
+  state = runKungFu(run, state, s, 4000)[0].state;
+  // Black cannot see b1, so its duck aiming there meets a reservation it never saw.
+  submitKungFu(run, state, s, { ...flatAt(2), duck: { x: 1, y: 0 } }, 'B', 4010);
+  const blocked = runKungFu(run, state, s, 4010);
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].state.board, state.board);
+  assert.equal(blocked[0].state.duck, state.duck);
+  assert.equal(run.placements.B, 4360);
+  assert.deepEqual(runKungFu(run, blocked[0].state, s, 4100)[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
+});
+
 test('swap opening makes each player place an opposing flat before anything else', () => {
   const s = settings();
   s.opening = 'swap';
