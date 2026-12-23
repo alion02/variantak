@@ -48,7 +48,6 @@ let moveTiming: number | undefined;
 let localKungColor: Color = 'W';
 let spectatorFog: Color | 'off' = 'off';
 let analysisColor: Color | undefined;
-let statusText = '';
 let renderMoves: ReturnType<typeof mountMoves> | undefined;
 let historyQuery = '';
 let historyMine = false;
@@ -273,18 +272,8 @@ function renderCreate() {
     saveSetup: async setup => { await api('account', 'PATCH', { setup }); if (bootstrap) bootstrap.account.setup = setup; },
   });
 }
-function setStatus(text: string) {
-  statusText = text;
-  renderBoardNote();
-  syncPieces();
-}
-function renderBoardNote() {
-  const note = main.querySelector('#board-note');
-  if (note && note.textContent !== statusText) note.textContent = statusText;
-}
 function shell() {
   const isSandbox = page === 'sandbox';
-  statusText = '';
   main.innerHTML = `<div class="game-layout">
     <section class="board-stage" aria-label="Tak table"><div class="board-host" id="board-host"></div>
       <dl class="board-network" id="board-network" aria-label="Extended network statistics" hidden>
@@ -295,7 +284,6 @@ function shell() {
         <div><dt>Server<span class="visually-hidden"> processing</span></dt><dd data-stat="server">—</dd></div>
         <div><dt>Move<span class="visually-hidden"> acknowledgement</span></dt><dd data-stat="move">—</dd></div>
       </dl>
-      <div class="board-note" id="board-note" role="status"></div>
     </section>
     <aside class="sidebar" aria-label="Table information">
       <header class="sidebar-section table-toolbar">
@@ -349,7 +337,7 @@ function shell() {
       </section>
     </aside>
   </div>`;
-  board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
+  board = new Board($('#board-host'), action => void submit(action), syncPieces, action => cancelQueued(action));
   renderMoves = mountMoves($('#move-table'));
   $('#table-help').onclick = help;
   $('#room-rules').onclick = () => showRules(boardSettings());
@@ -381,7 +369,7 @@ function shell() {
 }
 function resetSandbox() {
   board?.cancel();
-  sandbox = new Timeline(openingDemo()); timeline = sandbox; statusText = ''; renderTable();
+  sandbox = new Timeline(openingDemo()); timeline = sandbox; renderTable();
   notify('Sandbox reset.');
 }
 function syncPieces() {
@@ -413,19 +401,19 @@ function formatScrubTime(ms: number): string {
 function selectPosition(index: number) {
   const prevCursor = timeline.cursor, prevTime = timeline.time;
   timeline.move(index);
-  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) board?.cancel();
   renderTable();
 }
 function stepTimeline(delta: number) {
   const prevCursor = timeline.cursor, prevTime = timeline.time;
   timeline.stepBy(delta);
-  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) board?.cancel();
   renderTable();
 }
 function scrubTime(at: number, endAt: number) {
   const prevCursor = timeline.cursor, prevTime = timeline.time;
   timeline.seekTime(at, endAt);
-  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) { board?.cancel(); statusText = ''; }
+  if (prevCursor !== timeline.cursor || prevTime !== timeline.time) board?.cancel();
   renderTable();
 }
 function mountMoves(table: HTMLElement) {
@@ -542,13 +530,12 @@ function renderTable() {
     now: serverNow,
     flightNow: live ? flightNow : undefined,
   });
-  renderBoardNote();
   syncPieces();
   renderRoomControls();
   updateClocks(now);
 }
-function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText = ''; renderTable(); }
-function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); statusText = ''; renderTable(); }
+function pickBranch(id: number) { board?.cancel(); timeline.choose(id); renderTable(); }
+function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); renderTable(); }
 function updateClocks(now = serverNow()) {
   clearTimeout(clockJob);
   const g = game;
@@ -597,7 +584,7 @@ async function takeBack(operation: string) {
     if (operation !== 'undo' || !timeline.canUndo(page === 'sandbox')) return;
     board?.cancel();
     timeline.undo(page === 'sandbox');
-    statusText = ''; renderTable();
+    renderTable();
     return;
   }
   if (!game?.undo || !timeline.atLive) return;
@@ -717,7 +704,7 @@ async function submit(action: Action) {
       const current = timeline.current;
       const base = settleFlights(current.state, settings, current.flights);
       const state = applyAction(base, settings, action, c, { ignoreTurn: true, strictFog: true });
-      timeline.append({ state, action, actor: c }, notation(action, settings, c), page === 'sandbox', settings); statusText = ''; renderTable();
+      timeline.append({ state, action, actor: c }, notation(action, settings, c), page === 'sandbox', settings); renderTable();
     } catch (err) { moveError(action, err); }
     return;
   }

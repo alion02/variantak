@@ -463,6 +463,26 @@ test('board submits the first action of a pair immediately and previews a duck o
   });
 });
 
+test('reports every change of the selected piece, so outside controls can follow it', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    const start = applyAction(initialState(settings), settings, { type: 'place', at: { x: 0, y: 0 }, kind: 'F' });
+    const state = applyAction(start, settings, { type: 'place', at: { x: 4, y: 4 }, kind: 'F' });
+    const seen: (string | undefined)[] = [];
+    const actions: Action[] = [];
+    const board: Board = new Board(root as unknown as HTMLElement, action => actions.push(action), () => seen.push(board.selectedKind));
+    const click = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!.dispatch('click', { detail: 0 });
+    board.update({ state, settings, interactive: true });
+    board.toggleKind('S'); board.toggleKind('S');
+    board.toggleKind('C'); click('1,1');
+    assert.deepEqual(actions, [{ type: 'place', at: { x: 1, y: 1 }, kind: 'C' }]);
+    board.toggleKind('F'); board.update({ state, settings, interactive: false });
+    assert.deepEqual(seen, ['S', undefined, 'C', undefined, 'F', undefined]);
+    board.destroy();
+  });
+});
+
 test('a live draft keeps its hand through unrelated updates and clears highlights on submit', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings(5);

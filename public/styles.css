@@ -198,8 +198,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .piece-panel { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .piece-switch { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .piece-switch button { padding-inline: 3px; }
-.board-note { position: absolute; z-index: 26; inset: auto 0 4px; width: max-content; max-width: calc(100% - 20px); margin-inline: auto; color: var(--ui-text); font-size: 12px; text-align: center; pointer-events: none; }
-.board-note:not(:empty) { padding: 4px 8px; border: 1px solid var(--ui-border); background: var(--ui-surface); }
 
 /* Dialog and toast */
 dialog { width: min(520px, 94vw); max-width: none; max-height: 88vh; padding: 0; overflow: auto; border: 1px solid var(--ui-border-strong); background: var(--ui-surface); color: var(--ui-text); }

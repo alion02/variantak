@@ -111,7 +111,7 @@ export class Board {
   private vertical = false;
   private draft?: Draft;
   private pendingDuck?: { action: Action; state: State; targets: Set<string> };
-  private kind?: Kind; // An implicit flat on an empty square is not a reserve selection.
+  private pickedKind?: Kind; // An implicit flat on an empty square is not a reserve selection.
   private hover?: Pos;
   private focus?: Pos;
   /** The square marked as aiming a drop, so the mark can be taken off when the pointer moves on. */
@@ -136,7 +136,6 @@ export class Board {
   private layoutKey = '';
   private runtimeKey = '';
   private previousStateKey = '';
-  private lastStatus = '';
   private restoreFocus = false;
   private countdown?: HTMLElement;
   private clockStrip?: HTMLElement;
@@ -148,7 +147,7 @@ export class Board {
   private hidden = new Map<HTMLElement, Set<HTMLElement>>();
   private observer: ResizeObserver;
 
-  constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onStatus?: (text: string) => void,
+  constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onSelect?: () => void,
     private onCancel?: (action: Action) => void) {
     root.replaceChildren(this.view);
     this.view.addEventListener('pointerdown', this.pointerDown);
@@ -167,6 +166,13 @@ export class Board {
 
   get selectedKind(): Kind | undefined { return this.kind; }
 
+  private get kind(): Kind | undefined { return this.pickedKind; }
+  private set kind(kind: Kind | undefined) {
+    if (this.pickedKind === kind) return;
+    this.pickedKind = kind;
+    this.onSelect?.();
+  }
+
   canSelectKind(kind: Kind): boolean { return this.canPlay() && this.canPlaceKind(kind); }
 
   toggleKind(kind: Kind): void {
@@ -176,7 +182,6 @@ export class Board {
     this.pendingDuck = undefined;
     this.kind = kind;
     this.render();
-    this.status(`${KINDS[kind]} selected.`, true);
   }
 
   /** Update the clock without redrawing the board or rebuilding its bars. */
@@ -202,7 +207,6 @@ export class Board {
     const runtimeChanged = runtimeKey !== this.runtimeKey;
     const queued = new Set((options.runtime?.pending ?? []).map(p => this.premoveId(p.actor, p.action, options.settings)));
     for (const id of this.withdrawn) if (!queued.has(id)) this.withdrawn.delete(id);
-    const hadSelection = this.hasSelection;
     const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
       signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
     // A real-time refresh may change a drop's target stack without invalidating the spread.
@@ -228,7 +232,6 @@ export class Board {
         this.startTimers();
       } else this.render();
     }
-    if (hadSelection && !this.hasSelection) this.status('', true);
   }
 
   destroy(): void {
@@ -250,7 +253,6 @@ export class Board {
     if (!this.hasSelection) return;
     this.clearSelection();
     this.render();
-    this.status('Selection cleared.');
   }
 
   private get actor(): Color { return this.options!.actor ?? this.options!.state.turn; }
@@ -271,12 +273,6 @@ export class Board {
     this.draft = undefined;
     this.pendingDuck = undefined;
     this.kind = undefined;
-    this.lastStatus = '';
-  }
-
-  private status(text: string, force = false) {
-    if (force || this.lastStatus !== text) this.onStatus?.(text);
-    this.lastStatus = text;
   }
 
   private draftSurvives(previous: State): boolean {
@@ -489,12 +485,6 @@ export class Board {
     this.kind = undefined;
     this.draft = { from: at, held: stack.slice(-count), drops: [] };
     this.render();
-    this.describeCarry();
-  }
-
-  private describeCarry() {
-    const n = this.draft?.held.length;
-    if (n) this.status(`Carrying ${n} ${n === 1 ? 'stone' : 'stones'}.`);
   }
 
   private count(held: Piece[], how: DropCount) {
@@ -552,18 +542,12 @@ export class Board {
       }
       const count = this.count(draft.held, how ?? (alt ? 'all' : 1));
       if (!count) return;
-      if (!this.canDropAt(at, draft.held.slice(0, count))) {
-        this.status('Capstones cannot enter the void.');
-        return;
-      }
+      if (!this.canDropAt(at, draft.held.slice(0, count))) return;
       // The heading of the last step: the line a plain spread is held to, and the axis of a stutterstep.
       draft.direction = step.vector;
       draft.drops.push({ at, count });
       draft.held = draft.held.slice(count);
-      if (draft.held.length && !this.candidates(draft).length && !this.dropHere(draft, draft.held.length)) {
-        this.status('No legal exit from the void for the stones in hand.');
-        return;
-      }
+      if (draft.held.length && !this.candidates(draft).length && !this.dropHere(draft, draft.held.length)) return;
     }
     if (draft.held.length === 0) {
       if (!draft.drops.length) {
@@ -582,15 +566,13 @@ export class Board {
   private keepDraft(draft: Draft) {
     this.draft = draft;
     this.render();
-    this.describeCarry();
   }
 
-  private preview(action: Action, skipDuck: boolean): { state?: State; error?: string } {
+  /** The position after an action, or undefined if it is illegal. */
+  private preview(action: Action, skipDuck: boolean): State | undefined {
     try {
-      return { state: applyAction(this.settledState, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility }) };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Illegal move.' };
-    }
+      return applyAction(this.settledState, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility });
+    } catch { return undefined; }
   }
 
   private premoveId(actor: Color, action: Action, settings = this.settings): string {
@@ -602,18 +584,18 @@ export class Board {
     return this.options!.banned?.some(a => actionId(a, this.settings, this.actor) === id) ?? false;
   }
 
-  /** Legal duck squares after an action, or an error if the action itself is illegal. */
-  private duckChoices(action: Action): { state?: State; targets: Set<string>; error?: string } {
-    const trial = this.preview(action, true);
+  /** Legal duck squares after an action; no state if the action itself is illegal. */
+  private duckChoices(action: Action): { state?: State; targets: Set<string> } {
+    const state = this.preview(action, true);
     const targets = new Set<string>();
-    if (!trial.state) return { targets, error: trial.error };
+    if (!state) return { targets };
     for (let y = 0; y < this.settings.size; y++) for (let x = 0; x < this.settings.size; x++) {
       const at = { x, y };
-      if (this.isVoid(at) || trial.state.board[key(at)]?.length) continue;
+      if (this.isVoid(at) || state.board[key(at)]?.length) continue;
       const withDuck = { ...action, duck: at };
-      if (!this.isBanned(withDuck) && this.preview(withDuck, false).state) targets.add(key(at));
+      if (!this.isBanned(withDuck) && this.preview(withDuck, false)) targets.add(key(at));
     }
-    return { state: trial.state, targets };
+    return { state, targets };
   }
 
   /** After a real time update, keep the duck stage if its action is still possible. */
@@ -624,31 +606,19 @@ export class Board {
     else this.pendingDuck = undefined;
   }
 
-  private propose(action: Action): boolean {
-    const moveDuck = needsDuck(this.settledState, this.settings, this.actor, action.type);
-    if (!moveDuck && this.isBanned(action)) { this.status('That move is unavailable this round.'); return false; }
-    if (moveDuck) {
-      const { state, targets, error } = this.duckChoices(action);
-      if (!state) { this.status(error ?? 'Illegal move.'); return false; }
+  private propose(action: Action) {
+    if (needsDuck(this.settledState, this.settings, this.actor, action.type)) {
+      const { state, targets } = this.duckChoices(action);
+      if (!state) return;
       if (targets.size) {
         this.pendingDuck = { action, state, targets };
         this.draft = undefined;
         this.kind = undefined;
         this.render();
-        this.status('Choose an empty square for the duck.');
-        return true;
+        return;
       }
-      const final = this.preview(action, false);
-      if (!final.state || this.isBanned(action)) {
-        this.status(final.error ?? 'That move is unavailable this round.');
-        return false;
-      }
-    } else {
-      const trial = this.preview(action, false);
-      if (!trial.state) { this.status(trial.error ?? 'Illegal move.'); return false; }
     }
-    this.submit(action);
-    return true;
+    if (!this.isBanned(action) && this.preview(action, false)) this.submit(action);
   }
 
   private submit(action: Action) {
@@ -659,7 +629,6 @@ export class Board {
     // real time play do not rebuild the board before handing that press to the client.
     if (redraw) this.render();
     else if (revealed) { this.renderPremoves(); this.renderHover(); }
-    this.status('', true);
     this.onMove(action);
   }
 
@@ -668,7 +637,6 @@ export class Board {
     if (this.pendingDuck) {
       const action = { ...this.pendingDuck.action, duck: at };
       if (this.pendingDuck.targets.has(key(at)) && !this.isBanned(action)) this.submit(action);
-      else this.status('Choose an empty square for the duck.');
       return;
     }
     // Pointing along the row or column of a step aims that step instead of the square itself.
@@ -701,7 +669,6 @@ export class Board {
     this.withdrawn.add(this.premoveId(premove.actor, premove.action));
     this.renderPremoves();
     this.renderHover();
-    this.status(premove.action.type === 'spread' ? 'Queued spread canceled.' : 'Queued placement canceled.', true);
     this.onCancel?.(premove.action);
   }
 
