@@ -3,7 +3,7 @@ import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSam
 import { enumsSide, mountCreate, type GameSource, type Preset } from './create.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
-import { applyAction, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
+import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
@@ -791,21 +791,32 @@ function setPrefs(next: Prefs, sync = true) {
 }
 function showRules(s: Settings) {
   type Value = string | number | boolean;
+  const standard = defaultSettings(s.size);
   const display = (v: Value) => typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v).replace(/^[a-z]/, c => c.toUpperCase());
-  const row = (label: string, white: Value, black: Value = white) => {
-    const cells = white === black ? `<td colspan="2">${esc(display(white))}</td>` : `<td>${esc(display(white))}</td><td>${esc(display(black))}</td>`;
+  const cell = (value: Value, nonStandard: boolean, span = false) => {
+    const text = esc(display(value));
+    return `<td${span ? ' colspan="2"' : ''}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
+  };
+  const row = (label: string, white: Value, black: Value = white, whiteNonStd = false, blackNonStd = whiteNonStd) => {
+    const cells = white === black && whiteNonStd === blackNonStd
+      ? cell(white, whiteNonStd, true)
+      : `${cell(white, whiteNonStd)}${cell(black, blackNonStd)}`;
     return `<tr><th scope="row">${esc(label)}</th>${cells}</tr>`;
   };
-  const perSide = (label: string, value: (side: Side) => Value) => row(label, value(s.sides.W), value(s.sides.B));
+  const clock = (v: Side) => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed';
+  const perSide = (label: string, value: (side: Side) => Value) => {
+    const white = value(s.sides.W), black = value(s.sides.B);
+    return row(label, white, black, white !== value(standard.sides.W), black !== value(standard.sides.B));
+  };
   const rows = [
     row('Board size', `${s.size}x${s.size}`),
-    row('Turn order', orderLabels[s.order]),
-    row('Opening', openingLabels[s.opening]),
-    row('Komi', s.komi),
+    row('Turn order', orderLabels[s.order], undefined, s.order !== standard.order),
+    row('Opening', openingLabels[s.opening], undefined, s.opening !== standard.opening),
+    row('Komi', s.komi, undefined, s.komi !== standard.komi),
     perSide('Stones', v => v.stones),
     perSide('Capstones', v => v.caps),
     perSide('Carry', v => v.carry),
-    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed'),
+    row('Clock', clock(s.sides.W), clock(s.sides.B)),
     ...(s.order === 'kung-fu' ? [
       perSide('Placement cooldown', v => `${v.placementMs} ms`),
       perSide('Stack cooldown', v => `${v.movementMs} ms`),
