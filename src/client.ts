@@ -276,18 +276,12 @@ function renderCreate() {
 }
 function setStatus(text: string) {
   statusText = text;
-  const element = main.querySelector('#board-note');
-  if (element) element.textContent = text || defaultStatus();
+  renderBoardNote();
   syncPieces();
 }
-function defaultStatus() {
-  if (timeline && currentState().result) return 'Review with the move list';
-  if (game?.status === 'open') return 'Waiting for a player';
-  if (game?.role === 'spectator' && game.status === 'live') return 'Spectating';
-  if (game?.submitted) return 'Action locked in';
-  if (game?.status === 'live' && game.settings.order === 'kung-fu') return 'Moves queue during cooldown';
-  if (game?.status === 'live' && game.settings.order === 'simultak') return 'Actions are picked in secret';
-  return 'Click to place / Right-click for capstone or wall';
+function renderBoardNote() {
+  const note = main.querySelector('#board-note');
+  if (note && note.textContent !== statusText) note.textContent = statusText;
 }
 function shell() {
   const isSandbox = page === 'sandbox';
@@ -304,24 +298,59 @@ function shell() {
       </dl>
     </section>
     <aside class="sidebar" aria-label="Table information">
-      <div class="sidebar-section turn-state" id="turn-state"></div>
-      <div class="sidebar-section room-meta" id="room-meta"></div>
-      <div class="sidebar-section clock-box" id="clocks" hidden></div>
+      <header class="table-head">
+        <div class="table-toolbar"><h2>${isSandbox ? 'Sandbox' : game?.local ? 'Local game' : 'Game'}</h2><div class="table-tools">
+          <button type="button" id="room-rules">Rules</button>
+          ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
+          <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
+        </div></div>
+        <div class="turn-state" id="turn-state" role="status"></div>
+        <div class="table-players" id="table-players" role="group" aria-label="Players">
+          ${(['W', 'B'] as const).map(c => `<div class="player-card" data-color="${c}">
+            <div class="player-identity"><span class="player-stone" role="img" aria-label="${roles[c]}" title="${roles[c]}"></span><span class="player-name"></span><span class="player-you" hidden>You</span></div>
+            <div class="clock-time" hidden></div>
+          </div>`).join('')}
+        </div>
+        <div id="room-meta"></div>
+        <div class="table-context" id="table-context" hidden>
+          <button type="button" class="primary" id="join-room" hidden>Join game</button>
+          <button type="button" id="swap" hidden>Swap colors</button>
+          <button type="button" id="spectator-fog" title="Cycle fog view" hidden>No fog</button>
+          <button type="button" id="switch-local" hidden></button>
+          <button type="button" id="reuse-position" hidden>New game from here</button>
+        </div>
+        <div class="table-actions" id="table-actions" hidden>
+          <div class="undo-controls" id="undo-controls" role="group" aria-label="Undo" hidden>
+            <button type="button" id="undo-main" data-undo="undo">Undo</button>
+            <button type="button" data-undo="accept" hidden>Accept undo</button>
+            <button type="button" data-undo="decline" title="Keep playing from this position" hidden>Decline</button>
+          </div>
+          <button type="button" class="danger" id="remove-room" hidden>Remove room</button>
+          <button type="button" class="danger" id="resign" hidden>Resign</button>
+          <button type="button" id="reset-board"${isSandbox ? '' : ' hidden'}>Reset sandbox</button>
+        </div>
+        <div class="piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
+        <div class="board-note" id="board-feedback"><span id="board-note" role="status"></span></div>
+      </header>
+      <section class="replay" aria-label="Timeline"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first', 'First position', 'first')}${tool('prev', 'Previous position', 'prev')}${tool('next', 'Next position', 'next')}${tool('last', 'Latest position', 'last')}</div><div class="branch-manager" id="branch-manager" hidden><select id="branch-list" aria-label="Analysis branch"></select><button type="button" class="danger" id="delete-branch">Delete branch</button></div></section>
       <div class="move-table" id="move-table"></div>
-      <div class="sidebar-section replay"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first', 'First position', 'first')}${tool('prev', 'Previous position', 'prev')}${tool('next', 'Next position', 'next')}${tool('last', 'Latest position', 'last')}</div><div class="branch-manager" id="branch-manager" hidden></div></div>
-      <div class="sidebar-section piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
-      <div class="sidebar-section board-note"><span id="board-note" aria-live="polite"></span><div class="table-tools">${isSandbox ? '<button type="button" class="sm" id="reset-board" title="Reset sandbox">Reset</button>' : game?.local ? '' : '<button type="button" class="sm" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>'}<button type="button" class="sm" id="table-help" aria-label="How to play" title="How to play">?</button></div></div>
     </aside>
   </div>`;
   board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
   renderMoves = mountMoves($('#move-table'));
   $('#table-help').onclick = help;
-  $('#room-meta').addEventListener('click', event => {
+  $('#room-rules').onclick = () => showRules(boardSettings());
+  $('#undo-controls').addEventListener('click', event => {
     const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-undo]');
     if (button && !button.disabled) void takeBack(button.dataset.undo!);
   });
   if (isSandbox) $('#reset-board').onclick = resetSandbox;
-  else if (!game?.local) $('#copy-room').onclick = () => void copyLocation();
+  else {
+    main.querySelector<HTMLButtonElement>('#copy-room')?.addEventListener('click', () => void copyLocation());
+    bindRoomControls();
+  }
+  $<HTMLSelectElement>('#branch-list').onchange = event => pickBranch(Number((event.currentTarget as HTMLSelectElement).value));
+  $('#delete-branch').onclick = () => deleteBranch(timeline.selected);
   const range = $<HTMLInputElement>('#scrubber');
   range.oninput = () => {
     const tr = timeline.timeRange(kungFuEnd());
@@ -339,13 +368,14 @@ function shell() {
 }
 function resetSandbox() {
   board?.cancel();
-  sandbox = new Timeline(openingDemo()); timeline = sandbox; renderTable();
+  sandbox = new Timeline(openingDemo()); timeline = sandbox; statusText = ''; renderTable();
   notify('Sandbox reset.');
 }
 function syncPieces() {
   const panel = main.querySelector<HTMLElement>('#piece-panel'); if (!panel || !timeline || !board) return;
   const display = page === 'sandbox' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
   panel.hidden = !display;
+  $('#board-feedback').hidden = !display;
   const table = board;
   const can = interactive();
   panel.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => {
@@ -449,19 +479,23 @@ function renderTable() {
   const settings = boardSettings();
   const currentResult = state.result ?? (!reviewing ? game?.result : undefined);
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
-  const turn = (game?.status === 'finished' || timeline.selected) && turnless && who ? who : state.turn;
+  const turn = turnless && who && (game?.status === 'finished' || timeline.selected || live && game?.local && settings.order === 'simultak') ? who : state.turn;
   const prestart = game?.runtime && game.runtime.startAt > serverNow() && !reviewing && game.status === 'live';
   const steps = timeline.stepIndices;
   const stepPos = timeline.stepPosition(steps);
-  const name = currentResult ? resultText(currentResult, !game?.local ? game?.players : undefined)
+  const turnHtml = currentResult ? resultText(currentResult)
     : game?.status === 'open' ? 'Waiting for opponent'
-      : reviewing && !isDemo && game?.status === 'live' ? `Reviewing position ${stepPos}`
-        : settings.order === 'kung-fu' && game?.status === 'live' ? (prestart ? 'Starting shortly' : 'Both players active')
-          : settings.order === 'simultak' && game?.status === 'live' ? (game.submitted ? 'Waiting for opponent' : game.local && who ? `${roles[who]} chooses a move` : 'Both players choose a move')
-            : `${roles[turn]} to move`;
-  const badge = currentResult ? 'Finished' : game?.status === 'open' ? 'Open' : timeline.selected ? 'Branch' : reviewing ? 'Review' : isDemo ? 'Sandbox' : game?.role === 'spectator' ? 'Spectating' : who && !turnless && who !== turn ? 'Opponent turn' : prestart ? 'Countdown' : 'Your move';
-  const turnHtml = `<div class="turn-name"><span class="turn-stone${turn === 'B' ? ' black' : ''}"></span>${esc(name)}</div><span class="tag${badge === 'Your move' ? ' accent' : ''}">${badge}</span>`;
-  const turnState = $('#turn-state'); if (turnState.innerHTML !== turnHtml) turnState.innerHTML = turnHtml;
+      : prestart ? 'Starting soon'
+        : live && game?.submitted ? 'Move locked in'
+          : live && settings.order === 'kung-fu' ? 'Both players active'
+            : live && settings.order === 'simultak' && !game?.local ? 'Both players choose'
+              : live && who && !game?.local ? (who === turn ? 'Your turn' : 'Opponent’s turn')
+                : `${roles[turn]} to move`;
+  const mode = timeline.selected ? 'Branch' : reviewing ? 'Review' : game?.role === 'spectator' && game.status === 'live' ? 'Spectating' : '';
+  const turnState = $('#turn-state');
+  const status = `<span>${esc(turnHtml)}</span>${mode ? `<span class="tag">${mode}</span>` : ''}`;
+  if (turnState.innerHTML !== status) turnState.innerHTML = status;
+  renderPlayers(!currentResult && game?.status !== 'open' && !prestart && (!turnless || !live || game?.local && settings.order === 'simultak') ? turn : undefined);
   renderMoves?.(entries, steps[stepPos] ?? 0);
   const range = $<HTMLInputElement>('#scrubber');
   const tr = timeline.timeRange(kungFuEnd());
@@ -482,17 +516,12 @@ function renderTable() {
   const atEnd = timeline.index < 0 && timeline.time === undefined;
   for (const id of ['first', 'prev']) $<HTMLButtonElement>(`#${id}`).disabled = atStart;
   for (const id of ['next', 'last']) $<HTMLButtonElement>(`#${id}`).disabled = atEnd || entries.length < 2;
-  const branch = $('#branch-manager'); branch.hidden = timeline.branches.length === 0;
-  if (!branch.hidden) {
-    const inner = `<select id="branch-list" aria-label="Analysis branch"><option value="0">Main line</option>${timeline.branches.map(b => `<option value="${b.id}">${esc(b.head)}</option>`).join('')}</select><button type="button" id="main-line"${timeline.selected ? '' : ' disabled'}>Main line</button><button type="button" class="danger" id="delete-branch" title="Delete branch"${timeline.selected ? '' : ' disabled'}>Del</button>`;
-    if (branch.dataset.content !== inner) {
-      branch.innerHTML = inner; branch.dataset.content = inner;
-      $('#main-line').onclick = () => pickBranch(0);
-      $('#delete-branch').onclick = () => deleteBranch(timeline.selected);
-      $<HTMLSelectElement>('#branch-list').onchange = event => pickBranch(Number((event.currentTarget as HTMLSelectElement).value));
-    }
-    $<HTMLSelectElement>('#branch-list').value = String(timeline.selected);
-  }
+  $('#branch-manager').hidden = timeline.branches.length === 0;
+  const branchList = $<HTMLSelectElement>('#branch-list');
+  const options = `<option value="0">Main line</option>${timeline.branches.map(b => `<option value="${b.id}">${esc(b.head)}</option>`).join('')}`;
+  if (branchList.dataset.content !== options) { branchList.innerHTML = options; branchList.dataset.content = options; }
+  branchList.value = String(timeline.selected);
+  $<HTMLButtonElement>('#delete-branch').disabled = !timeline.selected;
   const scrubAt = tr ? tr.current : entry.at;
   // A reviewed kung-fu position freezes its flights and the cooldowns its entries charged at that moment.
   const runtime = live ? game?.runtime
@@ -516,16 +545,26 @@ function renderTable() {
     now: serverNow,
     flightNow: live ? flightNow : undefined,
   });
-  $('#board-note').textContent = statusText || defaultStatus();
+  renderBoardNote();
   syncPieces();
-  renderMeta();
+  renderRoomControls();
   updateClocks();
 }
 function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText = ''; renderTable(); }
 function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); statusText = ''; renderTable(); }
+function renderPlayers(turn: Color | undefined) {
+  for (const c of ['W', 'B'] as const) {
+    const card = $(`.player-card[data-color="${c}"]`);
+    card.classList.toggle('on-turn', c === turn);
+    const name = $('.player-name', card);
+    const text = !game || game.local ? roles[c] : game.players[c] ?? 'Open seat';
+    if (name.textContent !== text) { name.textContent = text; name.title = text; }
+    $('.player-you', card).hidden = game?.role !== c;
+  }
+}
 function updateClocks() {
   clearTimeout(clockJob);
-  const element = main.querySelector<HTMLElement>('#clocks');
+  const element = main.querySelector<HTMLElement>('#table-players');
   if (!element) return;
   const g = game;
   const now = serverNow();
@@ -533,40 +572,46 @@ function updateClocks() {
   // The countdown ends between server updates, so the turn line has to follow the clock.
   if (element.dataset.starting === 'true' && !starting) { element.dataset.starting = 'false'; renderTable(); return; }
   element.dataset.starting = String(starting);
-  element.hidden = !g?.clocks;
   let nextIn = starting ? g!.runtime!.startAt - now : Infinity;
-  if (g?.clocks) {
-    const reviewing = !timeline.atLive;
-    const live = g.status === 'live' && !reviewing;
-    const clocks = live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd());
-    const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
-    const content = (['W', 'B'] as const).map(c => {
-      const timed = g.settings.sides[c].base > 0;
-      const balance = timed ? clocks?.[c] : undefined;
-      const counting = balance !== undefined && active.includes(c);
-      const { secs, nextIn: wait } = balance !== undefined ? clockDisplay(balance, g.clockAt, now, counting) : { secs: 0, nextIn: Infinity };
-      if (wait < nextIn) nextIn = wait;
-      return `<div class="clock-card ${c === 'W' ? 'white' : 'black'}${counting ? ' active-clock' : ''}"><div class="clock-name">${esc(g.local ? roles[c] : g.players[c] ?? '-')}</div><div class="clock-time">${balance !== undefined ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '--:--'}</div></div>`;
-    }).join('');
-    if (element.dataset.content !== content) { element.dataset.content = content; element.innerHTML = content; }
+  const reviewing = !timeline.atLive;
+  const live = g?.status === 'live' && !reviewing;
+  const clocks = g?.clocks && (live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd()));
+  const active = live && !starting && g ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
+  for (const c of ['W', 'B'] as const) {
+    const clock = $(`.player-card[data-color="${c}"] .clock-time`, element);
+    const balance = g?.settings.sides[c].base ? clocks?.[c] : undefined;
+    const counting = balance !== undefined && active.includes(c);
+    const { secs, nextIn: wait } = balance !== undefined ? clockDisplay(balance, g?.clockAt, now, counting) : { secs: 0, nextIn: Infinity };
+    nextIn = Math.min(nextIn, wait);
+    const text = balance !== undefined ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '—';
+    clock.hidden = !g?.clocks;
+    clock.classList.toggle('running', counting);
+    if (clock.textContent !== text) clock.textContent = text;
   }
   if (g?.status === 'live' && Number.isFinite(nextIn)) clockJob = setTimeout(updateClocks, clockDelay(nextIn));
 }
-function undoControls(): string {
+function renderUndo() {
   const isSandbox = page === 'sandbox';
   const analysis = isSandbox || game?.status === 'finished';
-  if (analysis && !isSandbox && !timeline.selected) return ''; // Never edit a recorded main line.
-  if (!analysis && (game?.status !== 'live' || game.role === 'spectator' || game.settings.order === 'kung-fu')) return '';
-  // A move in flight locks input, but doesn't change whether the displayed position can be undone.
+  const group = $('#undo-controls');
+  group.hidden = !analysis && (game?.status !== 'live' || game.role === 'spectator' || game.settings.order === 'kung-fu');
+  if (group.hidden) return;
   const available = analysis ? timeline.canUndo(isSandbox) : !!game?.undo && timeline.atLive && pending !== 'undo';
-  const round = !analysis && game?.settings.order === 'simultak';
-  const unit = round ? 'round' : 'move';
-  const button = (operation: string, label: string, title: string) => `<button type="button" data-undo="${operation}" title="${title}"${available ? '' : ' disabled'}>${label}</button>`;
-  const request = game?.undo?.request;
-  if (request) return request.by === game?.role ? button('cancel', 'Cancel request', 'Withdraw your undo request')
-    : button('accept', 'Accept undo', `Take back the last ${unit}`) + button('decline', 'Decline', 'Keep playing from this position');
-  return !analysis && !game?.local ? button('request', 'Request undo', `Ask to take back the last ${unit}`)
-    : button('undo', round ? 'Undo round' : 'Undo', `Undo the last ${unit} (Ctrl/Cmd+Z)`);
+  const unit = !analysis && game?.settings.order === 'simultak' ? 'round' : 'move';
+  const request = !analysis ? game?.undo?.request : undefined;
+  const incoming = !!request && request.by !== game?.role;
+  const mainButton = $<HTMLButtonElement>('#undo-main');
+  const accept = $<HTMLButtonElement>('[data-undo="accept"]', group);
+  const decline = $<HTMLButtonElement>('[data-undo="decline"]', group);
+  const mode = request ? 'cancel' : !analysis && !game?.local ? 'request' : 'undo';
+  const label = mode === 'cancel' ? 'Cancel undo' : mode === 'request' ? 'Request undo' : unit === 'round' ? 'Undo round' : 'Undo';
+  mainButton.dataset.undo = mode;
+  if (mainButton.textContent !== label) mainButton.textContent = label;
+  mainButton.title = mode === 'cancel' ? 'Undo requested — withdraw request' : mode === 'request' ? `Ask to take back the last ${unit}` : `Undo the last ${unit} (Ctrl/Cmd+Z)`;
+  accept.title = `Take back the last ${unit}`;
+  mainButton.hidden = incoming;
+  accept.hidden = decline.hidden = !incoming;
+  mainButton.disabled = accept.disabled = decline.disabled = !available;
 }
 async function takeBack(operation: string) {
   if (pending) return;
@@ -589,60 +634,70 @@ async function takeBack(operation: string) {
     if (routeVersion === version) { pending = undefined; renderTable(); }
   }
 }
-function renderMeta() {
-  const box = $('#room-meta');
-  const undo = undoControls();
-  if (!game) {
-    const content = `${tags(sandboxSettings)}<p class="muted">Standard rules in a local, ephemeral sandbox.</p><div class="row controls">${undo}</div>`;
-    if (box.dataset.content !== content) { box.dataset.content = content; box.innerHTML = content; }
-    return;
-  }
+function switchColor(g: GameView): Color | undefined {
+  if (g.status === 'finished' && ['simultak', 'kung-fu'].includes(g.settings.order)) return actor();
+  if (g.status === 'live' && g.role === 'local' && g.settings.order === 'kung-fu') return localKungColor;
+  return undefined;
+}
+function renderRoomControls() {
+  const meta = $('#room-meta');
+  const summary = tags(boardSettings());
+  if (meta.dataset.content !== summary) { meta.innerHTML = summary; meta.dataset.content = summary; }
+  renderUndo();
   const g = game;
-  const joinable = g.status === 'open' && g.role === 'spectator';
-  const player = ['W', 'B', 'local'].includes(g.role);
-  const freeOrder = ['simultak', 'kung-fu'].includes(g.settings.order);
-  const switchRole = g.status === 'finished' && freeOrder ? actor() : g.status === 'live' && g.role === 'local' && g.settings.order === 'kung-fu' ? localKungColor : undefined;
-  const watchFog = (g.status === 'finished' || g.status === 'live' && g.role === 'spectator')
-    && (g.settings.sides.W.fog !== 'off' || g.settings.sides.B.fog !== 'off');
-  const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} view`;
-  const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
-    ${g.status === 'open' && player ? '<button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
-    ${watchFog ? `<button type="button" id="spectator-fog" title="Cycle fog view">${fogLabel}</button>` : ''}
-    ${g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && interactive() && actor() === 'B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
-    ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole === 'W' ? 'Black' : 'White'}</button>` : ''}
-    ${g.status === 'finished' ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
-    <button type="button" id="room-rules">Rules</button>${undo}
-    ${g.status === 'live' && player ? '<button type="button" class="danger" id="resign">Resign</button>' : ''}`;
-  const you = g.role === 'W' || g.role === 'B' ? `You: ${roles[g.role]}` : g.role === 'local' ? 'Local' : 'Spectator';
-  const request = g.undo?.request;
-  const note = request ? (request.by === g.role ? 'Waiting for undo approval.' : `${roles[request.by]} asks to undo the last ${g.settings.order === 'simultak' ? 'round' : 'move'}.`)
-    : g.status === 'finished' ? 'Play a move to start an analysis branch.' : g.local ? 'Both colors play on this device.'
-      : g.status === 'open' ? 'Invite another player to start the game.' : `${g.players.W ?? '-'} vs ${g.players.B ?? '-'}`;
-  const content = `<div class="row-between meta-head">${tags(g.settings)}<span class="tag">${you}</span></div><p class="muted">${esc(note)}</p><div class="row controls">${controls}</div>`;
-  if (box.dataset.content === content) return;
-  box.dataset.content = content; box.innerHTML = content;
-  box.querySelector<HTMLButtonElement>('#join-room')?.addEventListener('click', async event => {
-    const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
-    try { await api(`games/${encodeURIComponent(g.id)}/join`, 'POST', {}); await fetchGame(true); void fetchBootstrap(); } catch (err) { anError(err); button.disabled = false; }
-  });
-  box.querySelector('#remove-room')?.addEventListener('click', async event => {
-    const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
-    try { await removeRoom(g.id); } catch (err) { anError(err); button.disabled = false; }
-  });
-  box.querySelector('#switch-local')?.addEventListener('click', () => {
-    const next = switchRole === 'W' ? 'B' : 'W';
+  if (g) {
+    const player = g.role !== 'spectator';
+    const switched = switchColor(g);
+    const fog = $('#spectator-fog');
+    const view = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} view`;
+    fog.hidden = !(g.status === 'finished' || g.status === 'live' && !player) || (g.settings.sides.W.fog === 'off' && g.settings.sides.B.fog === 'off');
+    if (fog.textContent !== view) fog.textContent = view;
+    const switchPlayer = $('#switch-local');
+    switchPlayer.hidden = !switched;
+    if (switched) {
+      const label = `Play as ${switched === 'W' ? 'Black' : 'White'}`;
+      if (switchPlayer.textContent !== label) switchPlayer.textContent = label;
+    }
+    const swap = $<HTMLButtonElement>('#swap');
+    swap.hidden = !(g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && actor() === 'B');
+    swap.disabled = !interactive();
+    $('#join-room').hidden = !(g.status === 'open' && !player);
+    $('#remove-room').hidden = !(g.status === 'open' && player);
+    $('#resign').hidden = !(g.status === 'live' && player);
+    $('#reuse-position').hidden = g.status !== 'finished';
+  }
+  const context = $('#table-context'), actions = $('#table-actions');
+  context.hidden = !context.querySelector(':scope > :not([hidden])');
+  actions.hidden = !actions.querySelector(':scope > :not([hidden])');
+}
+function bindRoomControls() {
+  $<HTMLButtonElement>('#join-room').onclick = async event => {
+    const button = event.currentTarget as HTMLButtonElement, id = game!.id;
+    button.disabled = true;
+    try { await api(`games/${encodeURIComponent(id)}/join`, 'POST', {}); if (game?.id === id) await fetchGame(true); void fetchBootstrap(); }
+    catch (err) { anError(err); }
+    finally { button.disabled = false; }
+  };
+  $<HTMLButtonElement>('#remove-room').onclick = async event => {
+    const button = event.currentTarget as HTMLButtonElement;
+    button.disabled = true;
+    try { await removeRoom(game!.id); } catch (err) { anError(err); button.disabled = false; }
+  };
+  $('#switch-local').onclick = () => {
+    const g = game!, next = switchColor(g) === 'W' ? 'B' : 'W';
     if (g.status === 'finished') analysisColor = next; else localKungColor = next;
     board?.cancel(); renderTable();
-  });
-  box.querySelector('#spectator-fog')?.addEventListener('click', () => {
+  };
+  $('#spectator-fog').onclick = () => {
     // Cycle only through the fogged sides, then back to the clear board.
-    const choices: (Color | 'off')[] = ['off', ...(['W', 'B'] as const).filter(c => g.settings.sides[c].fog !== 'off')];
+    const choices: (Color | 'off')[] = ['off', ...(['W', 'B'] as const).filter(c => game!.settings.sides[c].fog !== 'off')];
     spectatorFog = choices[(choices.indexOf(spectatorFog) + 1) % choices.length];
-    renderMeta();
+    renderRoomControls();
     void fetchGame(true);
-  });
-  box.querySelector('#swap')?.addEventListener('click', () => void submit({ type: 'pie' }));
-  box.querySelector('#reuse-position')?.addEventListener('click', () => {
+  };
+  $('#swap').onclick = () => void submit({ type: 'pie' });
+  $('#reuse-position').onclick = () => {
+    const g = game!;
     if (timeline.selected) {
       const current = timeline.current;
       const settled = settleFlights(current.state, g.settings, current.flights);
@@ -661,13 +716,13 @@ function renderMeta() {
     } else {
       openCreate({ id: g.id, index: timeline.cursor }, g.settings);
     }
-  });
-  box.querySelector('#room-rules')?.addEventListener('click', () => showRules(g.settings));
-  box.querySelector('#resign')?.addEventListener('click', () => {
+  };
+  $('#resign').onclick = () => {
+    const g = game!;
     showDialog('Resign this game?', `<form id="resign-form" class="dialog-body"><p>This ends the game immediately.</p><div class="row-between form-bottom"><p class="form-error" role="alert"></p><div class="row"><button type="button" id="cancel-resign">Cancel</button><button type="submit" class="danger">Resign</button></div></div></form>`);
     $('#cancel-resign').onclick = () => dialog.close();
     bindForm($<HTMLFormElement>('#resign-form'), async () => { await api(`games/${encodeURIComponent(g.id)}/resign`, 'POST', { actor: actor() }); dialog.close(); await fetchGame(true); void fetchBootstrap(); });
-  });
+  };
 }
 function moveError(action: Action, err: unknown) {
   // A refused placement belongs to the square that was clicked, floating above it.
@@ -802,7 +857,11 @@ function showRules(s: Settings) {
   showDialog('Game rules', `<div class="dialog-body"><table class="data-table rules-table"><thead><tr><th scope="col">Rule</th><th scope="col">White</th><th scope="col">Black</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 }
 function help() {
-  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p><dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks, a selected piece can go onto a stack you control; the setting chooses which pieces: Any piece, Flat or cap, or Flat. Any of them can cover a flat; only a capstone can cover a wall, flattening it. Nothing can cover a capstone.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
+  const order = boardSettings().order;
+  const variantTip = order === 'simultak' ? '<p>Choose your move in secret. Both moves resolve once both players submit.</p>'
+    : order === 'kung-fu' ? '<p>Moves made during a cooldown are queued. Repeat a queued placement or lift and return a queued stack to cancel it.</p>' : '';
+  const reviewTip = game?.status === 'finished' ? '<p>Play a move from any non-final position to start an analysis branch. Choose <strong>Main line</strong> to return to the recorded game.</p>' : '';
+  showDialog('How to play', `<div class="dialog-body"><p>Connect opposite edges with your flats and capstones. Walls block a road; a lone capstone can flatten a wall. A full board or exhausted reserve can end the game on flats.</p>${variantTip}${reviewTip}<dl class="shortcut-grid"><dt><kbd>Click</kbd></dt><dd>Place a flat, pick up a stack, or drop one carried piece. While carrying, any square along the row or column of a legal drop aims that drop, for a click or a number key alike.</dd><dt><kbd>Right click</kbd></dt><dd>Place a capstone or wall, pick up one piece, or drop the carried stack.</dd><dt><kbd>Next piece</kbd></dt><dd>Select a piece for your next click; click the button again to clear it. With Place on own stacks, a selected piece can go onto a stack you control; the setting chooses which pieces: Any piece, Flat or cap, or Flat. Any of them can cover a flat; only a capstone can cover a wall, flattening it. Nothing can cover a capstone.</dd><dt><kbd>Reserve</kbd></dt><dd>Click the flats for a flat, again for a wall; click the capstones for a capstone.</dd><dt><kbd>1</kbd> <kbd>…</kbd> <kbd>9</kbd></dt><dd>Set the number of pieces to pick up or drop.</dd><dt><kbd>&#96;</kbd> <kbd>Esc</kbd></dt><dd>Leave a friendly stone showing; cancel a spread.</dd><dt><kbd>Left</kbd> <kbd>Right</kbd></dt><dd>Previous or next position.</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or latest position.</dd><dt><kbd>Ctrl/Cmd+Z</kbd></dt><dd>Undo at the latest local, sandbox or analysis position.</dd></dl></div>`);
 }
 const fetchBootstrap = coalesceRefresh(async () => {
   try {
@@ -954,7 +1013,7 @@ document.addEventListener('visibilitychange', () => { void adjustWake(); if (!do
 document.addEventListener('keydown', event => {
   if (!board || dialog.open || event.defaultPrevented || event.altKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
   if (event.ctrlKey || event.metaKey) {
-    const undo = main.querySelector<HTMLButtonElement>('button[data-undo="undo"]:enabled');
+    const undo = main.querySelector<HTMLButtonElement>('#undo-controls:not([hidden]) button[data-undo="undo"]:enabled:not([hidden])');
     if (undo && !event.shiftKey && event.key.toLowerCase() === 'z') { event.preventDefault(); if (!event.repeat) undo.click(); }
     return;
   }
