@@ -498,6 +498,32 @@ test('own reserve counts follow the viewer placements, including the colours an 
   assert.equal(ownReserves(returned, entries, 2, 'W'), undefined);
 });
 
+test('own reserve counts ignore failed fog probes and Simultak conflicts', () => {
+  const s = defaultSettings(5);
+  s.opening = 'none';
+  s.sides.W.fog = true;
+  const start: State = { ...initialState(s), board: { '0,0': [{ color: 'W', kind: 'F' }], '4,4': [{ color: 'B', kind: 'S' }] } };
+  // White's capstone probe hits Black's hidden wall on e5 and comes back to the reserve.
+  const cap = { type: 'place' as const, at: { x: 4, y: 4 }, kind: 'C' as const };
+  const failed = applyAction(start, s, cap, 'W');
+  assert.deepEqual(failed.reserves, start.reserves);
+  const probe: Entry = { state: failed, actor: 'W', action: cap };
+  const entries: Entry[] = [{ state: start }, probe];
+  assert.deepEqual(ownReserves(s, entries, 1, 'W'), { stones: 21, caps: 1 });
+
+  // A real visible placement does spend its piece.
+  const flat = { type: 'place' as const, at: { x: 1, y: 0 }, kind: 'F' as const };
+  const placed = applyAction(failed, s, flat, 'B');
+  const move: Entry = { state: placed, actor: 'B', action: flat };
+  entries.push(move);
+  assert.deepEqual(ownReserves(s, entries, 2, 'B'), { stones: 20, caps: 1 });
+
+  // A Simultak conflict is recorded with the attempted action but never applied.
+  const conflict: Entry = { state: placed, actor: 'W', action: cap, label: 'Conflict' };
+  entries.push(conflict);
+  assert.deepEqual(ownReserves(s, entries, 3, 'W'), { stones: 21, caps: 1 });
+});
+
 test('review clocks step through recorded entries, interpolate kung-fu time, and handle branches and legacy games', () => {
   const s = defaultSettings(5);
   const s0 = initialState(s);

@@ -95,7 +95,16 @@ export function ownReserves(
     const entry = entries[i];
     if (entry.action?.type !== 'place' || !entry.actor) continue;
     const before = i ? entries[i - 1].state : initialState(settings);
-    for (const placed of placementPieces(before, settings, entry.actor, entry.action.kind)) {
+    const pieces = placementPieces(before, settings, entry.actor, entry.action.kind);
+    // A failed fog probe or a Simultak conflict records the attempt without placing
+    // anything, so the piece came back to the reserve instead of being spent.
+    const size = settings.size;
+    const target = settings.sides[entry.actor].torus
+      ? { x: ((entry.action.at.x % size) + size) % size, y: ((entry.action.at.y % size) + size) % size }
+      : entry.action.at;
+    const id = key(target);
+    if ((entry.state.board[id]?.length ?? 0) !== (before.board[id]?.length ?? 0) + pieces.length) continue;
+    for (const placed of pieces) {
       if (placed.color !== viewer) continue;
       if (placed.kind === 'C') caps--; else stones--;
     }

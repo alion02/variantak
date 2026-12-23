@@ -13,5 +13,4 @@
 - rule explanations
 - tournament (details tbd)
 - fix embed it's bad (thing that pops up on discord when linked: the text is robotic, focuses on the wrong things, has no image...)
-- capstone can just disappear from the game when trying to place into the fog (failed probe), verified in kungfu + fog but also check non-kungfu
 - alternative fog mode where probing into the fog is free (doesn't eat your move, doesn't record it, doesn't give you time, etc.)
