@@ -18,7 +18,7 @@ export const orderHelp: OptionHelp<Settings['order']> = {
     doubled: 'White moves once, then each player gets two turns in a row (W, B, B, W, W...).',
     'thue-morse': 'Turns follow the Thue-Morse sequence (W, B, B, W, B, W, W, B...).',
     simultak: "Pick moves secretly and reveal them together. Overlapping moves bounce back and can't be repeated next round.",
-    'kung-fu': 'Real-time play with no turns. Cooldowns pace placements and stack moves.',
+    'kung-fu': 'Real-time play with no turns. Placements and stack moves have cooldowns.',
   },
 };
 
@@ -51,11 +51,11 @@ export const sideEnumHelp: {
     },
   },
   road: {
-    label: 'When an edge-to-edge road wins the game.',
+    label: 'Adjust how road wins are handled.',
     options: {
-      on: 'Complete a road of flats and capstones to win.',
-      crossroads: "Finishing either player's road wins the game for you.",
-      off: "Roads don't win. Only flat counts decide the game.",
+      on: 'A road of your color wins you the game.',
+      crossroads: "You must finishing either player's road to win the game.",
+      off: "Roads don't win. Try a different win condition.",
     },
   },
   snak: {
@@ -63,7 +63,7 @@ export const sideEnumHelp: {
     options: {
       off: 'Spreads stay in a straight line.',
       full: 'Turn any direction each step, even straight back.',
-      snake: 'Turn left or right each step, never straight back.',
+      snake: 'Turn clockwise or counterclockwise each step, never straight back.',
       unique: 'Turn freely, without visiting the same square twice in one spread.',
       stutterstep: 'Stay on one row or column, doubling back if you want.',
     },
@@ -80,8 +80,8 @@ export const sideEnumHelp: {
     label: "Hide squares your stacks can't reach.",
     options: {
       off: 'The whole board is visible.',
-      on: 'Hidden squares stay dark. A blind placement onto an occupied square wastes your turn.',
-      free: "Hidden squares stay dark, and a blocked blind placement doesn't cost a turn.",
+      on: 'Unreachable squares are in the fog. A blind placement onto an occupied square wastes your turn.',
+      free: "Unreachable squares are in the fog. A blocked blind placement doesn't cost a turn.",
     },
   },
 };
@@ -90,7 +90,7 @@ export const matchHelp = {
   local: 'Play both sides on this device. Always private.',
   komi: "Flats added to Black's final count. Negative values favor White.",
   size: 'Board width and height, from 3x3 to 9x9.',
-  holes: "Squares cut out of the board that pieces can't sit on.",
+  holes: "Squares missing from board.",
   source: 'Start from the board position you were viewing.',
   tps: 'Starting position in TPS notation. Leave blank for an empty board; use D for the duck.',
   separate: 'Give White and Black different piece counts, clocks, or rules.',
@@ -109,7 +109,7 @@ export const sideFieldHelp: Record<Exclude<keyof Side, keyof typeof sideEnumHelp
   fill: 'End on a flat count once the whole board is filled.',
   flatOut: 'End on a flat count when a player runs out of pieces.',
   torus: 'Opposite edges connect. A road wins by looping all the way around the board.',
-  duck: 'A shared blocker. Place it on a new empty square after playing; nothing can land on it or cross it.',
+  duck: 'A shared blocker. Place it on a new empty square after playing. Nothing can spread over it.',
   voidCaps: 'Void spreads can drop capstones too.',
 };
 
