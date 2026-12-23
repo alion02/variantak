@@ -570,23 +570,25 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function view(game: Game, account: Account, query: URLSearchParams) {
     const role = gameRole(game, account);
     const actor = role === 'local' ? localActor(game) : isColor(role) ? role : undefined;
-    // Fog covers a fogged seat while the game is live. A spectator normally sees the
-    // whole board, but can ask to watch through either colour's fog (?fog=W or ?fog=B).
-    const requestedFog = role === 'spectator' ? query.get('fog') : null;
-    const spectatorFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog !== 'off' ? requestedFog : undefined;
-    const seatFog = actor && game.settings.sides[actor].fog !== 'off' ? actor : undefined;
-    const fogged = game.status !== 'finished' ? seatFog ?? spectatorFog : undefined;
+    // Fog covers a fogged seat while the game is live. A spectator watching live, and
+    // anyone reviewing a finished game, can choose either colour's fog view (?fog=W or B).
+    const finished = game.status === 'finished';
+    const canChooseFog = role === 'spectator' || finished;
+    const requestedFog = canChooseFog ? query.get('fog') : null;
+    const chosenFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog !== 'off' ? requestedFog : undefined;
+    const seatFog = !finished && actor && game.settings.sides[actor].fog !== 'off' ? actor : undefined;
+    const fogged = seatFog ?? (canChooseFog ? chosenFog : undefined);
     const visible = fogged && publicSquares(game.state, game.settings, fogged);
     const runtime = game.runtime && kungFuView(game.runtime, visible, fogged ?? actor, role === 'local' ? colors : isColor(role) ? [role] : []);
     const state = visible ? maskState(game.state, visible) : game.state;
     // Kung-fu history is append-only within a role and status. Finishing a fog game
     // must replace the masked prefix with the revealed archive, not just append to it.
-    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}${role === 'spectator' && fogged ? `.fog.${fogged}` : ''}` : undefined;
-    if (game.status === 'finished') fogIndices.delete(game);
+    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}${fogged && !seatFog ? `.fog.${fogged}` : ''}` : undefined;
+    if (finished && !fogged) fogIndices.delete(game);
     let fogIndex: FogIndex | undefined;
     if (historyKey && fogged) {
       const indices = fogIndices.get(game) ?? new Map<string, FogIndex>();
-      const indexKey = role === 'spectator' ? `${role}.${fogged}` : role;
+      const indexKey = seatFog ? role : `${role}.fog.${fogged}`;
       fogIndex = indices.get(indexKey);
       if (!fogIndex) {
         fogIndex = { scanned: 0, visible: [], spreads: new Map() };
@@ -594,6 +596,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       }
       fogIndices.set(game, indices);
     }
+    // A live player's seat can change with the pie rule; a chosen fog view is fixed to that colour.
+    const pieAt = seatFog && game.pieAt !== undefined ? game.pieAt : undefined;
     let historyFrom: number | undefined;
     const from = query.get('historyFrom');
     if (historyKey && query.get('historyKey') === historyKey && from && /^\d+$/.test(from)) {
@@ -608,8 +612,6 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
     const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights, clocks }, offset) => {
       const index = rawFrom + offset;
-      // A player's seat can change with the pie rule; a spectator's chosen fog colour does not.
-      const pieAt = role !== 'spectator' ? game.pieAt : undefined;
       const seat = pieAt !== undefined && index < pieAt ? opposite(fogged) : fogged;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;

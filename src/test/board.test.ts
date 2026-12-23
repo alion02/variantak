@@ -538,6 +538,44 @@ test('a fogged view marks the counts it cannot know with a question mark', () =>
   });
 });
 
+test('a chosen fog viewer controls reserve and flat hints even when reviewing as another colour', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    settings.sides.W.fog = settings.sides.B.fog = 'on';
+    const state = { ...initialState(settings), board: { '0,0': [whiteFlat], '4,4': [blackFlat] } };
+    const masked = { ...state, board: { '0,0': [whiteFlat] } };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const reserves = () => root.querySelectorAll('.tak-reserve')
+      .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
+    const flats = () => root.querySelectorAll('.tak-bar-flats').map(el => el.textContent);
+    // Black is the analysis actor, but White's fog is on display: White's counts are exact.
+    board.update({ state: masked, settings, actor: 'B', viewer: 'W', visible: ['0,0'], ownReserves: { stones: 20, caps: 1 }, interactive: false });
+    assert.deepEqual(reserves(), ['W:20', `B:${state.reserves!.B.stones}?`]);
+    assert.deepEqual(flats(), ['1', '0?']);
+    assert.match(root.querySelector('.tak-turn')!.attrs.get('aria-label')!, /White 1, Black 0\?/);
+    board.destroy();
+  });
+});
+
+test('a refused placement floats a message above the clicked square and removes it when the animation ends', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings(5);
+    settings.opening = 'none';
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    board.update({ state: initialState(settings), settings, actor: 'W', interactive: false });
+    board.flashMessage({ x: 0, y: 0 }, 'Square is occupied');
+    const message = root.querySelector('.tak-message')!;
+    assert.equal(message.textContent, 'Square is occupied');
+    assert.equal(message.style.left, '10%'); // a1 is the bottom-left column
+    assert.equal(message.style.top, '80%'); // above the top edge of that square
+    assert.equal(message.parentElement?.classList.contains('tak-feedback'), true);
+    message.dispatch('animationend', {});
+    assert.equal(root.querySelector('.tak-message'), null);
+    board.destroy();
+  });
+});
+
 test('a kung-fu draft keeps its drops as flats enter and leave the entered path', () => {
   withFakeDom(ctx => {
     const t = liveSpreadTable(ctx, { '0,0': [blackFlat, whiteFlat, whiteFlat], '2,0': [blackFlat] });

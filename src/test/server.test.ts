@@ -599,12 +599,121 @@ test('a spectator can watch a live fog game through either side\'s fog', async t
   assert.equal(blackFog.fog, 'B');
   assert.deepEqual(Object.keys(blackFog.state.board), ['4,4']);
   assert.deepEqual(Object.keys(blackFog.history[0].state.board), ['4,4']);
-  // Players cannot change their own view with the query parameter.
+  // Players cannot change their own live view with the query parameter.
   assert.deepEqual(Object.keys((await a<View>(`${game}?fog=B`)).state.board), ['0,0']);
   await a(`${game}/resign`, 'POST', {});
+  // A finished game keeps the chosen fog view for review, history included, until asked otherwise.
   const done = await observer<View>(`${game}?fog=W`);
-  assert.equal(done.fog, undefined);
-  assert.deepEqual(Object.keys(done.state.board).sort(), ['0,0', '4,4']);
+  assert.equal(done.fog, 'W');
+  assert.deepEqual(Object.keys(done.state.board), ['0,0']);
+  assert.equal(done.state.reserves, undefined);
+  assert.deepEqual(Object.keys(done.history[0].state.board), ['0,0']);
+  assert.equal(done.history[0].visible!.includes('4,4'), false);
+  const revealed = await observer<View>(game);
+  assert.equal(revealed.fog, undefined);
+  assert.deepEqual(Object.keys(revealed.state.board).sort(), ['0,0', '4,4']);
+  // Players reviewing a finished game can also choose either colour's view.
+  const whiteReview = await a<View>(`${game}?fog=B`);
+  assert.equal(whiteReview.role, 'W');
+  assert.equal(whiteReview.fog, 'B');
+  assert.deepEqual(Object.keys(whiteReview.state.board), ['4,4']);
+  assert.equal(whiteReview.state.reserves, undefined);
+  const blackReview = await b<View>(`${game}?fog=W`);
+  assert.equal(blackReview.fog, 'W');
+  assert.deepEqual(Object.keys(blackReview.state.board), ['0,0']);
+  assert.deepEqual(Object.keys(blackReview.history[0].state.board), ['0,0']);
+});
+
+test('finished fog review follows the chosen colour across a pie swap and ignores fog-off sides', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ opening: 'pie' });
+  s.sides.W.fog = s.sides.B.fog = 'on';
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  // Black swaps colours: White's stone is now viewed from the other seat.
+  await b(`${game}/action`, 'POST', { action: { type: 'pie' } });
+  await a(`${game}/resign`, 'POST', {});
+  // White's fog colour stays fixed through the whole archive, including before the swap.
+  const white = await observer<View>(`${game}?fog=W`);
+  assert.equal(white.fog, 'W');
+  assert.ok(white.state.board['0,0']);
+  assert.ok(white.history[1].state.board['0,0']);
+  assert.equal(white.history[1].visible!.includes('0,0'), true);
+  // Black's fixed view never inherits White's stone, before or after the swap.
+  const black = await observer<View>(`${game}?fog=B`);
+  assert.equal(black.fog, 'B');
+  assert.deepEqual(black.state.board, {});
+  assert.equal(black.history[1].state.board['0,0'], undefined);
+  assert.equal(black.history.every(entry => !entry.visible?.includes('0,0')), true);
+
+  // A colour with fog turned off cannot be selected as a fog view.
+  const single = settings();
+  single.sides.W.fog = 'on';
+  const { id: singleId } = await a<{ id: string }>('/api/games', 'POST', { settings: single, color: 'W' }, 201);
+  const singleGame = `/api/games/${singleId}`;
+  await b(`${singleGame}/join`, 'POST', {});
+  await a(`${singleGame}/resign`, 'POST', {});
+  const noBlackFog = await observer<View>(`${singleGame}?fog=B`);
+  assert.equal(noBlackFog.fog, undefined);
+  assert.equal(noBlackFog.visible, undefined);
+  assert.equal((await observer<View>(`${singleGame}?fog=W`)).fog, 'W');
+});
+
+test('finished kung-fu fog review masks every view and never reuses another fog history key', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const ks = settings({ order: 'kung-fu' });
+  for (const side of Object.values(ks.sides)) {
+    side.fog = 'on';
+    side.placementMs = 40; side.movementMs = 40; side.travelMs = 100;
+  }
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  now += 3001;
+  await a(`${game}/action`, 'POST', { action: flat(0, 0) });
+  now += 100;
+  await observer<View>(game);
+  await b(`${game}/action`, 'POST', { action: flat(4, 4) });
+  now += 100;
+  await observer<View>(game);
+  await a(`${game}/resign`, 'POST', {});
+
+  const white = await observer<View>(`${game}?fog=W`);
+  assert.equal(white.status, 'finished');
+  assert.equal(white.fog, 'W');
+  assert.ok(white.state.board['0,0']);
+  assert.equal(white.state.board['4,4'], undefined);
+  assert.equal(white.state.reserves, undefined);
+  assert.equal(white.history.every(entry => entry.visible && !entry.visible.includes('4,4')), true);
+  assert.equal(white.history.some(entry => entry.visible?.includes('0,0')), true);
+
+  const black = await observer<View>(`${game}?fog=B`);
+  assert.equal(black.fog, 'B');
+  assert.ok(black.state.board['4,4']);
+  assert.equal(black.state.board['0,0'], undefined);
+  assert.equal(black.history.every(entry => entry.visible && !entry.visible.includes('0,0')), true);
+
+  // A clear read after masked views still has the whole archive, with no hidden-state leftovers.
+  const clear = await observer<View>(game);
+  assert.equal(clear.fog, undefined);
+  assert.ok(clear.state.board['0,0']);
+  assert.ok(clear.state.board['4,4']);
+  assert.equal(clear.history.every(entry => entry.visible === undefined), true);
+  assert.equal(clear.history.some(entry => entry.action?.type === 'place' && entry.action.at.x === 4), true);
+
+  // Each fog view has its own history key; an incremental request from another view resets cleanly.
+  assert.notEqual(white.historyKey, black.historyKey);
+  assert.notEqual(white.historyKey, clear.historyKey);
+  const crossed = await observer<View>(`${game}?fog=B&historyKey=${encodeURIComponent(white.historyKey!)}&historyFrom=${white.history.length}`);
+  assert.equal(crossed.fog, 'B');
+  assert.equal(crossed.historyFrom, undefined);
+  assert.deepEqual(crossed.history, black.history);
 });
 
 test('fog withholds reserve counts and wastes the turn an empty reserve cannot pay for', async t => {
@@ -818,7 +927,8 @@ test('free fog probing rejects hidden failures without turn, history, clock or r
   now += 1000;
   const before = await a<View>(game);
   const cap: Action = { type: 'place', at: { x: 4, y: 4 }, kind: 'C' };
-  await a(`${game}/action`, 'POST', { action: cap }, 400);
+  const hiddenStack = await a<{ error: string }>(`${game}/action`, 'POST', { action: cap }, 400);
+  assert.equal(hiddenStack.error, 'Square is occupied');
   const after = await a<View>(game);
   assert.equal(after.state.turn, 'W');
   assert.equal(after.history.length, before.history.length);
@@ -834,6 +944,15 @@ test('free fog probing rejects hidden failures without turn, history, clock or r
   assert.equal(moved.history.length, before.history.length + 1);
   assert.deepEqual(moved.state.board['1,0'], [{ color: 'W', kind: 'F' }]);
   assert.equal(moved.clocks!.W, before.clocks!.W - 2000 + 5000);
+
+  // A hidden duck refuses with the same message as a hidden stack.
+  const duckS = settings({ tps: 'x5/x5/x5/x5/1,x3,D 1 1' });
+  for (const side of Object.values(duckS.sides)) { side.fog = 'free'; side.duck = true; }
+  const { id: duckId } = await a<{ id: string }>('/api/games', 'POST', { settings: duckS, color: 'W' }, 201);
+  const duckGame = `/api/games/${duckId}`;
+  await b(`${duckGame}/join`, 'POST', {});
+  const hiddenDuck = await a<{ error: string }>(`${duckGame}/action`, 'POST', { action: { ...flat(4), duck: { x: 3, y: 3 } } }, 400);
+  assert.equal(hiddenDuck.error, hiddenStack.error);
 });
 
 test('simultak free fog probing does not lock in a failed blind probe', async t => {

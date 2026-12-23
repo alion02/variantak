@@ -365,6 +365,21 @@ test('free fog probing makes hidden placement failures free instead of spending 
   const blind = applyAction(state, s, place(2, 2));
   assert.deepEqual(blind.board['2,2'], [piece('W')]);
   assert.equal(blind.turn, 'B');
+  // A hidden duck and a hidden stack refuse with the same message in every strict mode.
+  const duckS = normalizeSettings({ ...open, sides: { W: { fog: 'free', duck: true } } });
+  const duckState = { ...active(duckS, { '0,0': [piece('W')], '4,4': [piece('B', 'S')] }), duck: p(2, 2) };
+  assert.equal(duckKnown(duckState, duckS, 'W'), false);
+  assert.equal(visibleSquares(duckState, duckS, 'W').has('4,4'), false);
+  const message = (fn: () => unknown) => { try { fn(); } catch (error) { return (error as Error).message; } return ''; };
+  assert.equal(message(() => applyAction(duckState, duckS, place(2, 2))), 'Square is occupied');
+  assert.equal(message(() => applyAction(duckState, duckS, place(4, 4))), 'Square is occupied');
+  assert.equal(message(() => applyAction(duckState, duckS, place(2, 2), 'W', { strictFog: true })), 'Square is occupied');
+  assert.equal(message(() => applyAction(duckState, duckS, place(4, 4), 'W', { strictFog: true })), 'Square is occupied');
+  // Public placement errors also match, so neither kind of hidden failure leaks through an earlier check.
+  const noWalls = normalizeSettings({ ...open, sides: { W: { fog: 'free', duck: true, walls: false } } });
+  const wallState = { ...active(noWalls, { '0,0': [piece('W')], '4,4': [piece('B', 'S')] }), duck: p(2, 2) };
+  assert.equal(message(() => applyAction(wallState, noWalls, place(2, 2, 'S'))), 'Walls are disabled');
+  assert.equal(message(() => applyAction(wallState, noWalls, place(4, 4, 'S'))), 'Walls are disabled');
 });
 
 test('fog visibility follows reachable drops and failed hidden placements are forfeits', () => {
@@ -400,7 +415,12 @@ test('fog hides the duck unless its square is seen or the player moved it there'
   assert.equal(probe.turn, 'B');
   assert.deepEqual(probe.board, state.board);
   assert.deepEqual(probe.duck, p(2, 2));
-  assert.throws(() => applyAction(state, s, place(2, 2), 'W', { strictFog: true }), /Cannot place/);
+  // A hidden duck must refuse exactly like a hidden stack so probing cannot tell them apart.
+  assert.throws(() => applyAction(state, s, place(2, 2), 'W', { strictFog: true }), /Square is occupied/);
+  const hiddenDuck = applyAction(state, s, { ...place(2, 2), duck: p(3, 3) });
+  assert.equal(hiddenDuck.turn, 'B'); // Non-strict blind probes still spend the turn.
+  assert.deepEqual(hiddenDuck.board, state.board);
+  assert.deepEqual(hiddenDuck.duck, state.duck);
   const moved = applyAction(state, s, { ...place(0, 4), duck: p(2, 3) });
   assert.equal(moved.duckBy, 'W');
   assert.equal(duckKnown(moved, s, 'W'), true);

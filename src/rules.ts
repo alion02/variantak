@@ -510,8 +510,8 @@ export function placementPieces(state: State, settings: Settings, actor: Color, 
     : whiteOpening && settings.opening === 'double' ? [piece, piece] : [piece];
 }
 
-function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kind: Kind): Piece[] {
-  if (!playable(p, settings) || duckAt(state, p)) throw new Error('Cannot place on this square');
+function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kind: Kind, hiddenDuck = false): Piece[] {
+  if (!playable(p, settings) || !hiddenDuck && duckAt(state, p)) throw new Error('Cannot place on this square');
   if (kind !== 'F' && kind !== 'S' && kind !== 'C') throw new Error('Invalid piece kind');
   if (forcedPlacement(state, settings, actor) && kind !== 'F') throw new Error('The opening requires a flat');
   if (kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
@@ -674,12 +674,14 @@ export function applyAction(
     const p = at(action.at, settings, actor);
     const k = key(p);
     const fog = settings.sides[actor].fog;
-    if (duckAt(state, p) && fog !== 'off' && !duckKnown(state, settings, actor)) {
-      // In free probing a blind failure costs nothing, so it refuses instead of spending the turn.
-      if (options.strictFog || fog === 'free') throw new Error('Cannot place on this square');
+    const hiddenDuck = duckAt(state, p) && fog !== 'off' && !duckKnown(state, settings, actor);
+    // Public placement rules fail the same way for a hidden duck and a hidden stack; only once
+    // they pass does the blind square reveal that it is occupied.
+    const pieces = placePieces(state, settings, actor, p, action.kind, hiddenDuck);
+    if (hiddenDuck) {
+      if (fog === 'free' || options.strictFog) throw new Error('Square is occupied');
       return next; // A blind probe into the hidden duck, like one into a hidden stack.
     }
-    const pieces = placePieces(state, settings, actor, p, action.kind);
     const stack = state.board[k] ?? [];
     const target = top(stack);
     if (target && !canPlaceOnStack(target, action.kind, actor, settings)) {

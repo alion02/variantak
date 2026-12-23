@@ -7,7 +7,7 @@ import { applyAction, formatTPS, settleFlights, type Action, type Color, type Ki
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
-import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
+import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
 type Prefs = BoardPrefs & { networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
@@ -37,6 +37,7 @@ let preview: Board | undefined;
 let timeline: Timeline;
 let sandbox = new Timeline(openingDemo());
 const gameTimelines = new Map<string, Timeline>();
+const gameTimelineFog = new Map<string, Color | undefined>();
 let seed: { source?: GameSource; settings?: Settings } | undefined;
 let pending: 'move' | 'undo' | undefined;
 let sending: Promise<void> = Promise.resolve();
@@ -503,15 +504,17 @@ function renderTable() {
       ? { startAt: 0, ...kungFuReplay.at(entries, timeline.cursor, settings), flights: entry.flights ?? [], at: scrubAt }
       : undefined;
   renderBoardNetwork();
-  const mask = viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined;
-  // A spectator can watch a live fog game through either colour's fog; the server sends that
-  // colour's masked view, and the board renders it as if it belonged to that side.
-  const boardActor = who ?? (viewLive ? game?.fog : undefined);
+  // A chosen fog view (spectator or review) masks the server's positions and history. The board
+  // keeps `actor` for whose turn it is, while `viewer` controls fog-dependent counts and marks.
+  const viewer = game?.fog;
+  const mask = viewer ? (live ? game!.visible : (entry.visible ?? game!.visible)) : undefined;
+  const boardActor = who ?? (viewer && viewLive ? viewer : undefined);
   board.update({
     state, settings, actor: boardActor, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
     visible: mask,
-    ownReserves: mask && boardActor ? ownReserves(settings, entries, timeline.cursor, boardActor) : undefined,
+    viewer,
+    ownReserves: mask && viewer ? ownReserves(settings, entries, timeline.cursor, viewer) : undefined,
     runtime,
     banned: live ? game?.banned : undefined,
     now: serverNow,
@@ -606,11 +609,12 @@ function renderMeta() {
   const player = ['W', 'B', 'local'].includes(g.role);
   const freeOrder = ['simultak', 'kung-fu'].includes(g.settings.order);
   const switchRole = g.status === 'finished' && freeOrder ? actor() : g.status === 'live' && g.role === 'local' && g.settings.order === 'kung-fu' ? localKungColor : undefined;
-  const watchFog = g.status === 'live' && g.role === 'spectator' && (g.settings.sides.W.fog !== 'off' || g.settings.sides.B.fog !== 'off');
-  const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} fog`;
+  const watchFog = (g.status === 'finished' || g.status === 'live' && g.role === 'spectator')
+    && (g.settings.sides.W.fog !== 'off' || g.settings.sides.B.fog !== 'off');
+  const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} view`;
   const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
     ${g.status === 'open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
-    ${watchFog ? `<button type="button" id="spectator-fog" title="Cycle spectator fog view">Fog: ${fogLabel}</button>` : ''}
+    ${watchFog ? `<button type="button" id="spectator-fog" title="Cycle fog view">${fogLabel}</button>` : ''}
     ${g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && interactive() && actor() === 'B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole === 'W' ? 'Black' : 'White'}</button>` : ''}
     ${g.status === 'finished' ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
@@ -639,9 +643,10 @@ function renderMeta() {
     board?.cancel(); renderTable();
   });
   box.querySelector('#spectator-fog')?.addEventListener('click', () => {
-    spectatorFog = spectatorFog === 'off' ? 'W' : spectatorFog === 'W' ? 'B' : 'off';
-    gameTimelines.delete(g.id);
-    board?.destroy(); board = undefined; game = undefined;
+    // Cycle only through the fogged sides, then back to the clear board.
+    const choices: (Color | 'off')[] = ['off', ...(['W', 'B'] as const).filter(c => g.settings.sides[c].fog !== 'off')];
+    spectatorFog = choices[(choices.indexOf(spectatorFog) + 1) % choices.length];
+    renderMeta();
     void fetchGame(true);
   });
   box.querySelector('#swap')?.addEventListener('click', () => void submit({ type: 'pie' }));
@@ -672,6 +677,11 @@ function renderMeta() {
     bindForm($<HTMLFormElement>('#resign-form'), async () => { await api(`games/${encodeURIComponent(g.id)}/resign`, 'POST', { actor: actor() }); dialog.close(); await fetchGame(true); void fetchBootstrap(); });
   });
 }
+function moveError(action: Action, err: unknown) {
+  // A refused placement belongs to the square that was clicked, floating above it.
+  if (action.type === 'place' && board) board.flashMessage(action.at, errorText(err));
+  else anError(err);
+}
 async function submit(action: Action) {
   if (!interactive()) return;
   const c = actor()!;
@@ -682,7 +692,7 @@ async function submit(action: Action) {
       const base = settleFlights(current.state, settings, current.flights);
       const state = applyAction(base, settings, action, c, { ignoreTurn: true, strictFog: true });
       timeline.append({ state, action, actor: c }, notation(action, settings, c), page === 'sandbox', settings); statusText = ''; renderTable();
-    } catch (err) { anError(err); }
+    } catch (err) { moveError(action, err); }
     return;
   }
   const id = game!.id, version = routeVersion;
@@ -694,14 +704,14 @@ async function submit(action: Action) {
     // Real time play does not wait for the server: later input stays live and is sent in order.
     sending = sending.then(async () => {
       try { await send(); if (page === 'game' && gameId === id) void fetchGame(true); }
-      catch (err) { anError(err); }
+      catch (err) { moveError(action, err); }
     });
     return;
   }
   pending = 'move';
   syncPieces();
   try { await send(); if (version === routeVersion) await fetchGame(true); }
-  catch (err) { anError(err); }
+  catch (err) { if (version === routeVersion) moveError(action, err); }
   finally { if (version === routeVersion) { pending = undefined; renderTable(); } }
 }
 /** Withdraw a queued kung-fu move; sent in order with the moves themselves. */
@@ -823,17 +833,19 @@ function roomRefresher(id: string, version: number) {
   return (report = false) => { reportNext ||= report; return refresh(); };
 }
 async function loadGame(id: string, version: number, report: boolean) {
+  const fog = spectatorFog;
   try {
     const previous = game;
     let timing: ApiTiming | undefined;
     const onTiming = prefs.networkStats === true && !previous?.local ? (sample: ApiTiming) => { timing = sample; } : undefined;
     const next = await readRoom(async query => {
       const sent = Date.now();
-      const view = await api<GameView>(`games/${encodeURIComponent(id)}${spectatorFog === 'off' ? query : `${query ? `${query}&` : '?'}fog=${spectatorFog}`}`, 'GET', undefined, onTiming);
+      const view = await api<GameView>(`games/${encodeURIComponent(id)}${fog === 'off' ? query : `${query ? `${query}&` : '?'}fog=${fog}`}`, 'GET', undefined, onTiming);
       if (version === routeVersion) sampleClock(view.now, sent, Date.now());
       return view;
     }, previous);
-    if (version !== routeVersion) return;
+    // A room read for an older fog selection must not overwrite a newer one.
+    if (version !== routeVersion || fog !== spectatorFog) return;
     roomTiming = timing;
     game = next;
     if (next.status === 'live' && next.runtime && next.now !== undefined) {
@@ -845,24 +857,42 @@ async function loadGame(id: string, version: number, report: boolean) {
     }
     const history = next.history.length ? next.history : [{ state: next.state, visible: next.visible, clocks: next.clocks }];
     if (!previous || !board) {
-      const saved = gameTimelines.get(id);
+      const saved = gameTimelineFog.get(id) === next.fog ? gameTimelines.get(id) : undefined;
       if (saved) { timeline = saved; timeline.syncMain(history, next.status === 'finished'); }
       else {
-        if (gameTimelines.size >= 32) gameTimelines.delete(gameTimelines.keys().next().value!);
+        if (gameTimelines.size >= 32) {
+          const oldest = gameTimelines.keys().next().value!;
+          gameTimelines.delete(oldest); gameTimelineFog.delete(oldest);
+        }
         timeline = new Timeline(history);
         gameTimelines.set(id, timeline);
+        gameTimelineFog.set(id, next.fog);
       }
       shell();
     } else {
       if (previous.role === 'spectator' && next.role !== previous.role) {
         timeline.selected = 0; timeline.index = -1; timeline.time = undefined;
       }
-      timeline.syncMain(history, previous.status !== 'finished' && next.status === 'finished');
+      if (previous.fog !== next.fog) {
+        // Different fog views send different history pages (hidden moves and flight frames differ),
+        // so rebuild the main line without tearing down the board, keeping the reviewed position.
+        const wasLive = timeline.atLive, cursor = timeline.cursor, time = timeline.time;
+        const fresh = new Timeline(history);
+        if (!wasLive) {
+          if (time !== undefined && fresh.isTimed) fresh.seekTime(time);
+          else fresh.move(Math.min(cursor, fresh.entries.length - 1));
+        }
+        timeline = fresh;
+        gameTimelines.set(id, fresh);
+        gameTimelineFog.set(id, next.fog);
+      } else {
+        timeline.syncMain(history, previous.status !== 'finished' && next.status === 'finished');
+      }
       renderTable();
     }
     updateHeader(); void adjustWake();
   } catch (err) {
-    if (version !== routeVersion) return;
+    if (version !== routeVersion || fog !== spectatorFog) return;
     if (game && err instanceof ApiError && err.status === 404) {
       // The room was removed while it was shown.
       board?.destroy(); board = undefined; renderMoves = undefined; game = undefined;

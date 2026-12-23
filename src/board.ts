@@ -29,8 +29,10 @@ export interface BoardOptions {
   interactive: boolean;
   prefs?: BoardPrefs;
   names?: Partial<Record<Color, string>>;
-  /** Squares a fogged seat can see. Only a player's view is ever fogged, so this comes with an `actor`. */
+  /** Squares a fogged view can see, sent with the viewer's masked state and history. */
   visible?: string[];
+  /** The side whose fog view is shown when it differs from `actor` (spectator or review views). */
+  viewer?: Color;
   runtime?: {
     startAt: number;
     placements: Partial<Record<Color, number>>;
@@ -122,6 +124,7 @@ export class Board {
   private flightLayer?: HTMLElement;
   private premoveLayer?: HTMLElement;
   private hoverLayer?: HTMLElement;
+  private feedbackLayer?: HTMLElement;
   /** Premoves canceled here that the server has not dropped yet. */
   private withdrawn = new Set<string>();
   private frame = 0;
@@ -175,7 +178,7 @@ export class Board {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.banned, options.interactive, actor, options.ownReserves]);
+    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.viewer, options.banned, options.interactive, actor, options.ownReserves]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
@@ -234,6 +237,8 @@ export class Board {
   }
 
   private get actor(): Color { return this.options!.actor ?? this.options!.state.turn; }
+  /** Display perspective for fog-dependent counts, duck knowledge and flat bars. */
+  private get viewer(): Color { return this.options!.viewer ?? this.actor; }
   private get settings(): Settings { return this.options!.settings; }
   private get prefs(): BoardPrefs { return this.options!.prefs ?? {}; }
 
@@ -284,7 +289,7 @@ export class Board {
   /** The duck as this player knows it: fog hides it unless its square is seen or they put it there. */
   private get duck(): Pos | undefined {
     const { duck, duckBy } = this.options!.state;
-    return duck && (!this.isFog(duck) || duckBy === this.actor) ? duck : undefined;
+    return duck && (!this.isFog(duck) || duckBy === this.viewer) ? duck : undefined;
   }
 
   /**
@@ -294,7 +299,7 @@ export class Board {
   private reserveOf(color: Color): { stones: number; caps: number; known: boolean } {
     const state = this.settledState;
     if (!this.allowedVisibility && state.reserves) return { ...state.reserves[color], known: true };
-    const own = color === this.actor ? this.options!.ownReserves : undefined;
+    const own = color === this.viewer ? this.options!.ownReserves : undefined;
     if (own) return { ...own, known: true };
     const count = { stones: this.settings.sides[color].stones, caps: this.settings.sides[color].caps };
     for (const stack of Object.values(state.board)) for (const piece of stack) {
@@ -1143,6 +1148,18 @@ export class Board {
     return held;
   }
 
+  /** A short-lived message floating up above a square, e.g. a refused probe. */
+  flashMessage(at: Pos, text: string): void {
+    const layer = this.feedbackLayer;
+    if (!layer || !this.options || !text) return;
+    const where = this.point(at);
+    const node = element('span', 'tak-message', text);
+    node.style.left = `${(where.x + 0.5) * 100 / this.settings.size}%`;
+    node.style.top = `${where.y * 100 / this.settings.size}%`;
+    node.addEventListener('animationend', () => node.remove());
+    layer.append(node);
+  }
+
   /** Ghosts preview what a click on the hovered square does. */
   private renderHover() {
     const layer = this.hoverLayer;
@@ -1282,12 +1299,13 @@ export class Board {
       this.premoveLayer = element('div', 'tak-premoves');
       this.hoverLayer = element('div', 'tak-hover');
       this.flightLayer = element('div', 'tak-flights');
+      this.feedbackLayer = element('div', 'tak-feedback');
       // Both preview layers are new, so whatever the old ones hid is gone with them.
       this.hidden.clear();
-      for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer]) layer.setAttribute('aria-hidden', 'true');
+      for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer, this.feedbackLayer]) layer.setAttribute('aria-hidden', 'true');
       this.countdown = element('div', 'tak-countdown');
       this.countdown.hidden = true;
-      grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown);
+      grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown, this.feedbackLayer);
 
       const parts: HTMLElement[] = [];
       if (prefs.turn !== false) parts.push(this.renderTurn());
@@ -1325,7 +1343,7 @@ export class Board {
     const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
     const section = element('section', 'tak-turn');
     // Under fog only the viewer's own flats are all accounted for; the other side's total is a guess.
-    const unknown = (color: Color) => this.allowedVisibility && color !== this.actor ? '?' : '';
+    const unknown = (color: Color) => this.allowedVisibility && color !== this.viewer ? '?' : '';
     section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`);
     const bars = element('div', 'tak-turn-names');
     for (const color of ['W', 'B'] as const) {

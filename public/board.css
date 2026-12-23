@@ -135,6 +135,12 @@
 .tak-road .w { top: 33.33%; bottom: 33.33%; left: 0; right: 66.67%; }
 
 /* Fog and kung-fu cooldown */
+.tak-feedback { position: absolute; inset: 0; z-index: 55; pointer-events: none; overflow: visible; }
+.tak-message { position: absolute; padding: 0.2em 0.55em; border: 1px solid var(--q-color-primary); background: #111; color: #eaeaea; font-size: max(11px, calc(var(--tak-sq) * 0.16)); font-weight: 600; letter-spacing: 0.04em; line-height: 1.2; text-transform: uppercase; white-space: nowrap; animation: tak-message-float 1.25s ease-out forwards; }
+@keyframes tak-message-float {
+  0% { opacity: 1; transform: translate(-50%, -100%) translateY(0.35em); }
+  100% { opacity: 0; transform: translate(-50%, -100%) translateY(-1.4em); }
+}
 .tak-fog { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: repeating-linear-gradient(45deg, rgba(12, 14, 18, 0.88) 0 calc(var(--tak-sq) * 0.08), rgba(26, 30, 38, 0.88) calc(var(--tak-sq) * 0.08) calc(var(--tak-sq) * 0.16)); }
 .tak-cd { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; height: 0; background: rgba(0, 0, 0, 0.45); border-top: 1px solid var(--q-color-primary); pointer-events: none; }
 .is-cooling > .tak-cd { display: block; }
