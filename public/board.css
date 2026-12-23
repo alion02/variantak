@@ -27,8 +27,7 @@
 .tak-turn { grid-column: 2; grid-row: 1; position: relative; }
 /* Match the row height reserved by Board.fit(). */
 .tak-clocks { display: flex; justify-content: space-between; height: max(18px, 1.15em); }
-.tak-clock { display: flex; align-items: center; min-width: 7ch; padding-inline: 0.55em; font-size: max(11px, 0.72em); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tak-clock.p2 { justify-content: flex-end; }
+.tak-clock { display: flex; align-items: center; padding-inline: 0.55em; font-size: max(11px, 0.72em); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tak-clock small { font-size: 0.72em; }
 .tak-clock.is-blinking .tak-clock-digits { opacity: 0; }
 .tak-turn-order { display: grid; grid-template-columns: repeat(20, 1fr); gap: 0; height: calc(var(--tak-board) / 20); }
