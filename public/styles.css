@@ -165,7 +165,9 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .board-network div { display: flex; justify-content: space-between; gap: 3px; }
 .board-network dt { color: var(--ui-muted); }
 .sidebar { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-left: 1px solid var(--ui-border); background: var(--ui-surface); }
-.table-head { display: flex; flex: none; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border-bottom: 1px solid var(--ui-border); }
+/* Every block of the sidebar is divided from the one above it; hidden ones take their divider with them. */
+.sidebar > * + * { border-top: 1px solid var(--ui-border); }
+.sidebar-section { flex: none; min-width: 0; padding: 8px 10px; }
 .table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .table-toolbar h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
 .table-tools, .table-actions { display: flex; gap: 4px; }
@@ -187,13 +189,13 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .move-table td button:hover:not([aria-current]) { border-color: var(--ui-border-strong); background: var(--ui-hover); }
 .move-table td button[aria-current] { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--ui-accent-fg); font-weight: 700; }
 .move-table td.empty { height: 40px; padding: 0 10px; text-align: left; }
-.replay { display: flex; flex: none; flex-direction: column; gap: 5px; padding: 8px 10px; border-top: 1px solid var(--ui-border); }
+.replay { display: flex; flex-direction: column; gap: 5px; }
 .scrub-label { display: flex; justify-content: space-between; color: var(--ui-muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
 .replay-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .replay-actions button { padding: 4px 0; }
 .branch-manager { display: flex; gap: 4px; }
 .branch-manager select { flex: 1; min-width: 0; }
-.piece-panel { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--ui-border); }
+.piece-panel { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .piece-switch { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .piece-switch button { padding-inline: 3px; }
 .board-note { position: absolute; z-index: 26; inset: auto 0 4px; width: max-content; max-width: calc(100% - 20px); margin-inline: auto; color: var(--ui-text); font-size: 12px; text-align: center; pointer-events: none; }
