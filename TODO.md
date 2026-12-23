@@ -12,3 +12,7 @@
 - sidebar top area (with text, tags, undo, etc.) has a single background color on most aspect ratios/resolutions, but on some renders two different colors (one for an upper part, and a darker for the lower)
 - rule explanations
 - tournament (details tbd)
+- fix embed it's bad (thing that pops up on discord when linked: the text is robotic, focuses on the wrong things, has no image...)
+- when spectating fog game: check if there's a button to cycle between no fog, white fog, black fog; if there is not implement
+- capstone can just disappear from the game when trying to place into the fog (failed probe), verified in kungfu + fog but also check non-kungfu
+- alternative fog mode where probing into the fog is free (doesn't eat your move, doesn't record it, doesn't give you time, etc.)
