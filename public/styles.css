@@ -41,9 +41,8 @@ svg { flex-shrink: 0; vertical-align: middle; }
 :where(button, .button).danger { border-color: var(--ui-danger); color: var(--ui-danger); }
 :where(button, .button).danger:hover:not(:disabled) { background: var(--ui-danger); color: #111; }
 :where(button, .button).sm { padding: 2px 6px; }
-:where(button[aria-pressed=true]) { border-color: var(--ui-accent); background: var(--ui-bg); color: var(--ui-accent); }
-:where(button[aria-pressed=true]:hover:not(:disabled)) { border-color: var(--ui-accent); background: var(--ui-hover); }
-:where(button[aria-pressed=true]:active:not(:disabled)) { background: var(--ui-accent); color: var(--ui-accent-fg); }
+:where(button[aria-pressed=true]) { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--ui-accent-fg); }
+:where(button[aria-pressed=true]:hover:not(:disabled, :active)) { border-color: var(--ui-text); background: var(--ui-accent); }
 :where(button, .button, a, input, select, textarea, summary):focus-visible { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
 :where(input, select, textarea) { appearance: none; -webkit-appearance: none; padding: 4px 7px; background: var(--ui-bg); }
 :where(input, select, textarea):focus { border-color: var(--ui-accent); }
