@@ -7,6 +7,5 @@
 - figure out what to do with simultak duck
 - add sounds
 - review the logic for code paths that cannot possibly be reached, and simplify
-- rule explanations
 - tournament (details tbd)
 - fix embed it's bad (thing that pops up on discord when linked: the text is robotic, focuses on the wrong things, has no image...)
