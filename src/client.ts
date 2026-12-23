@@ -1,9 +1,9 @@
 import { Board, type BoardOptions, type BoardPrefs } from './board.js';
 import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from './clock.js';
 import { enumsSide, mountCreate, type GameSource, type Preset } from './create.js';
-import { clockDescription, holeNames, komiDescription, matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, sideRuleNames } from './rule-help.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
+import { clockDescription, holeNames, komiDescription, matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, sideRuleNames } from './rule-help.js';
 import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
@@ -23,7 +23,7 @@ const orderLabels: Record<Settings['order'], string> = { alternating: 'Alternati
 const openingLabels: Record<Settings['opening'], string> = { swap: 'Swap opening', none: 'No swap', double: 'Double black stack', danish: 'Danish sandwich', noedge: 'No edge', pie: 'Pie rule' };
 const openingTags: Record<Settings['opening'], string> = { swap: 'swap', none: 'no-swap', double: 'double', danish: 'danish', noedge: 'no-edge', pie: 'pie' };
 const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, timerHeartbeat: true, networkStats: false };
-const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['timerHeartbeat', 'Timer heartbeat'], ['networkStats', 'Extended network statistics']];
+const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['timerHeartbeat', 'Clock pulse on low time'], ['networkStats', 'Extended network statistics']];
 const tool = (id: string, name: string, svg: string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
 const empty = (text: string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
@@ -137,7 +137,7 @@ function tagEntries(s: Settings): { label: string; title: string }[] {
     const mode = free ? 'free' : 'on';
     const title = W.fog === B.fog ? sideEnumHelp.fog.options[mode]
       : W.fog === 'off' || B.fog === 'off' ? sideNote(sideEnumHelp.fog.options[mode], W.fog !== 'off', B.fog !== 'off')
-      : `White: ${W.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}. Black: ${B.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}.`;
+        : `White: ${W.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}. Black: ${B.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}.`;
     list.push({ label: `fog${free ? ':free' : ''}`, title });
   }
   if (s.tps) list.push({ label: 'tps', title: 'Starts from a custom TPS position.' });
