@@ -286,15 +286,14 @@ function shell() {
       </dl>
     </section>
     <aside class="sidebar" aria-label="Table information">
-      <header class="sidebar-section table-toolbar">
-        <h2>${isSandbox ? 'Sandbox' : game?.local ? 'Local game' : 'Game'}</h2>
+      <section class="sidebar-section room-meta" aria-label="Game settings">
         <div class="table-tools">
           <button type="button" id="room-rules">Rules</button>
           ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
           <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
         </div>
-      </header>
-      <section class="sidebar-section" id="room-meta" aria-label="Game settings"></section>
+        <div id="room-tags"></div>
+      </section>
       <section class="sidebar-section room-actions" id="room-actions" aria-label="Game actions" hidden>
         <div class="table-context" id="table-context" hidden>
           <button type="button" class="primary" id="join-room" hidden>Join game</button>
@@ -605,7 +604,7 @@ function switchColor(g: GameView): Color | undefined {
   return undefined;
 }
 function renderRoomControls() {
-  const meta = $('#room-meta');
+  const meta = $('#room-tags');
   const summary = tags(boardSettings());
   if (meta.dataset.content !== summary) { meta.innerHTML = summary; meta.dataset.content = summary; }
   renderUndo();
