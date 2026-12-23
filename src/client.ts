@@ -291,8 +291,8 @@ function shell() {
     <aside class="sidebar" aria-label="Table information">
       <section class="sidebar-section room-meta" aria-label="Game settings">
         <div class="table-tools">
+        ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
           <button type="button" id="room-rules">Rules</button>
-          ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
           <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
         </div>
         <div id="room-tags"></div>
