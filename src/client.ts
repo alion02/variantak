@@ -12,7 +12,7 @@ import { $, anError, api, ApiError, bindForm, dialog, esc, icon, notify, showDia
 type Prefs = BoardPrefs & { networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
 type UndoView = { token: string; request?: { by: Color; id: string } };
-type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; runtime?: BoardOptions['runtime']; visibility: GameVisibility; now?: number };
+type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; fog?: Color; runtime?: BoardOptions['runtime']; visibility: GameVisibility; now?: number };
 type Account = { name: string; prefs?: Prefs; presets?: Preset[]; setup?: Setup; transfer?: { code: string; claimed: boolean } };
 type Bootstrap = { account: Account; open: GameSummary[]; active: GameSummary[] };
 type ArchivePage = { games: GameSummary[]; total: number; hasMore: boolean };
@@ -45,6 +45,7 @@ let pingStats = summarizePings([]);
 let roomTiming: ApiTiming | undefined;
 let moveTiming: number | undefined;
 let localKungColor: Color = 'W';
+let spectatorFog: Color | 'off' = 'off';
 let analysisColor: Color | undefined;
 let statusText = '';
 let renderMoves: ReturnType<typeof mountMoves> | undefined;
@@ -503,11 +504,14 @@ function renderTable() {
       : undefined;
   renderBoardNetwork();
   const mask = viewLive ? (live ? game?.visible : (entry.visible ?? game?.visible)) : undefined;
+  // A spectator can watch a live fog game through either colour's fog; the server sends that
+  // colour's masked view, and the board renders it as if it belonged to that side.
+  const boardActor = who ?? (viewLive ? game?.fog : undefined);
   board.update({
-    state, settings, actor: who, interactive: interactive(), prefs,
+    state, settings, actor: boardActor, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
     visible: mask,
-    ownReserves: mask && who ? ownReserves(settings, entries, timeline.cursor, who) : undefined,
+    ownReserves: mask && boardActor ? ownReserves(settings, entries, timeline.cursor, boardActor) : undefined,
     runtime,
     banned: live ? game?.banned : undefined,
     now: serverNow,
@@ -602,8 +606,11 @@ function renderMeta() {
   const player = ['W', 'B', 'local'].includes(g.role);
   const freeOrder = ['simultak', 'kung-fu'].includes(g.settings.order);
   const switchRole = g.status === 'finished' && freeOrder ? actor() : g.status === 'live' && g.role === 'local' && g.settings.order === 'kung-fu' ? localKungColor : undefined;
+  const watchFog = g.status === 'live' && g.role === 'spectator' && (g.settings.sides.W.fog || g.settings.sides.B.fog);
+  const fogLabel = spectatorFog === 'off' ? 'No fog' : `${roles[spectatorFog]} fog`;
   const controls = `${joinable ? '<button type="button" class="primary" id="join-room">Join game</button>' : ''}
     ${g.status === 'open' && player ? '<button type="button" id="share-room">Copy invitation</button><button type="button" class="danger" id="remove-room">Remove room</button>' : ''}
+    ${watchFog ? `<button type="button" id="spectator-fog" title="Cycle spectator fog view">Fog: ${fogLabel}</button>` : ''}
     ${g.status === 'live' && g.settings.opening === 'pie' && g.state.ply === 1 && interactive() && actor() === 'B' ? '<button type="button" id="swap">Swap colors</button>' : ''}
     ${switchRole ? `<button type="button" id="switch-local">Play as ${switchRole === 'W' ? 'Black' : 'White'}</button>` : ''}
     ${g.status === 'finished' ? '<button type="button" id="reuse-position">New game from here</button>' : ''}
@@ -630,6 +637,12 @@ function renderMeta() {
     const next = switchRole === 'W' ? 'B' : 'W';
     if (g.status === 'finished') analysisColor = next; else localKungColor = next;
     board?.cancel(); renderTable();
+  });
+  box.querySelector('#spectator-fog')?.addEventListener('click', () => {
+    spectatorFog = spectatorFog === 'off' ? 'W' : spectatorFog === 'W' ? 'B' : 'off';
+    gameTimelines.delete(g.id);
+    board?.destroy(); board = undefined; game = undefined;
+    void fetchGame(true);
   });
   box.querySelector('#swap')?.addEventListener('click', () => void submit({ type: 'pie' }));
   box.querySelector('#reuse-position')?.addEventListener('click', () => {
@@ -817,7 +830,7 @@ async function loadGame(id: string, version: number, report: boolean) {
     const onTiming = prefs.networkStats === true && !previous?.local ? (sample: ApiTiming) => { timing = sample; } : undefined;
     const next = await readRoom(async query => {
       const sent = Date.now();
-      const view = await api<GameView>(`games/${encodeURIComponent(id)}${query}`, 'GET', undefined, onTiming);
+      const view = await api<GameView>(`games/${encodeURIComponent(id)}${spectatorFog === 'off' ? query : `${query ? `${query}&` : '?'}fog=${spectatorFog}`}`, 'GET', undefined, onTiming);
       if (version === routeVersion) sampleClock(view.now, sent, Date.now());
       return view;
     }, previous);
@@ -887,7 +900,7 @@ function route() {
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
   renderMoves = undefined;
   refreshHistory = undefined;
-  game = undefined; gameId = ''; pending = undefined; localKungColor = 'W'; analysisColor = undefined; ++routeVersion; clearTimeout(clockJob);
+  game = undefined; gameId = ''; pending = undefined; localKungColor = 'W'; spectatorFog = 'off'; analysisColor = undefined; ++routeVersion; clearTimeout(clockJob);
   roomTiming = moveTiming = undefined;
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const match = path.match(/^\/(?:game|games)\/([a-z\d_-]+)$/i);

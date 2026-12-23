@@ -559,23 +559,32 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   // Keep only raw indices (not copies of positions) to seek into a masked live replay.
   const historyEpoch = id();
   type FogIndex = { scanned: number; visible: number[]; spreads: Map<number, SpreadView> };
-  const fogIndices = new WeakMap<Game, Partial<Record<Access, FogIndex>>>();
+  const fogIndices = new WeakMap<Game, Map<string, FogIndex>>();
   function view(game: Game, account: Account, query: URLSearchParams) {
     const role = gameRole(game, account);
     const actor = role === 'local' ? localActor(game) : isColor(role) ? role : undefined;
-    // Fog only covers the view of a fogged seat while the game is live; spectators watch the whole board.
-    const fogged = game.status !== 'finished' && actor && game.settings.sides[actor].fog ? actor : undefined;
+    // Fog covers a fogged seat while the game is live. A spectator normally sees the
+    // whole board, but can ask to watch through either colour's fog (?fog=W or ?fog=B).
+    const requestedFog = role === 'spectator' ? query.get('fog') : null;
+    const spectatorFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog ? requestedFog : undefined;
+    const seatFog = actor && game.settings.sides[actor].fog ? actor : undefined;
+    const fogged = game.status !== 'finished' ? seatFog ?? spectatorFog : undefined;
     const visible = fogged && publicSquares(game.state, game.settings, fogged);
-    const runtime = game.runtime && kungFuView(game.runtime, visible, actor, role === 'local' ? colors : isColor(role) ? [role] : []);
+    const runtime = game.runtime && kungFuView(game.runtime, visible, fogged ?? actor, role === 'local' ? colors : isColor(role) ? [role] : []);
     const state = visible ? maskState(game.state, visible) : game.state;
     // Kung-fu history is append-only within a role and status. Finishing a fog game
     // must replace the masked prefix with the revealed archive, not just append to it.
-    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}` : undefined;
+    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}${role === 'spectator' && fogged ? `.fog.${fogged}` : ''}` : undefined;
     if (game.status === 'finished') fogIndices.delete(game);
     let fogIndex: FogIndex | undefined;
     if (historyKey && fogged) {
-      const indices = fogIndices.get(game) ?? {};
-      fogIndex = indices[role] ??= { scanned: 0, visible: [], spreads: new Map() };
+      const indices = fogIndices.get(game) ?? new Map<string, FogIndex>();
+      const indexKey = role === 'spectator' ? `${role}.${fogged}` : role;
+      fogIndex = indices.get(indexKey);
+      if (!fogIndex) {
+        fogIndex = { scanned: 0, visible: [], spreads: new Map() };
+        indices.set(indexKey, fogIndex);
+      }
       fogIndices.set(game, indices);
     }
     let historyFrom: number | undefined;
@@ -592,7 +601,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
     const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights, clocks }, offset) => {
       const index = rawFrom + offset;
-      const seat = game.pieAt !== undefined && index < game.pieAt ? opposite(fogged) : fogged;
+      // A player's seat can change with the pie rule; a spectator's chosen fog colour does not.
+      const pieAt = role !== 'spectator' ? game.pieAt : undefined;
+      const seat = pieAt !== undefined && index < pieAt ? opposite(fogged) : fogged;
       const seen = publicSquares(state, game.settings, seat);
       const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
       const paired = game.settings.order === 'simultak' && moved === 'W' && !label && game.history[index + 1]?.actor === 'B'
@@ -602,7 +613,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       // Legs entering or leaving sight come and go with the vision itself: an entry is
       // worth sending when the airborne hands this viewer can see differ from the last ones.
       const prev = index > 0 ? game.history[index - 1] : undefined;
-      const prevSeat = game.pieAt !== undefined && index - 1 < game.pieAt ? opposite(fogged) : fogged;
+      const prevSeat = pieAt !== undefined && index - 1 < pieAt ? opposite(fogged) : fogged;
       const shownBefore = prev?.flights
         ? filterFlights(prev.flights, prevSeat === seat ? before : publicSquares(prev.state, game.settings, prevSeat), prevSeat) : undefined;
       if (index > 0 && !action && !label && moved !== seat && sameFlights(shownFlights, shownBefore) &&
@@ -641,7 +652,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     return {
       ...summary(game, account), state, role, history, historyKey, historyFrom, clocks: game.clocks, clockAt: game.clockAt,
       running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
-      submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible],
+      submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible], fog: fogged,
       runtime, visibility: game.visibility, undo: target ? { token: target.token, request: game.undoRequest } : undefined,
       // Real time animations run on the server clock; the browser estimates its offset from this.
       now: Date.now()

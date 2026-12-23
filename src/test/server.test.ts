@@ -54,7 +54,7 @@ type Account = { name: string; prefs: Record<string, unknown>; presets: { name: 
 type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
 type View = { role: string; visibility: GameVisibility; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
   clocks?: Record<Color, number>; clockAt?: number; undo?: { token: string; request?: { by: Color; id: string } };
-  running: Color[]; banned?: Action[]; visible?: string[]; runtime?: { startAt: number; flights: FlightView[] };
+  running: Color[]; banned?: Action[]; visible?: string[]; fog?: Color; runtime?: { startAt: number; flights: FlightView[] };
   history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[]; clocks?: Record<Color, number> }[] };
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
@@ -569,6 +569,42 @@ test('fog strips the start TPS, hidden stack and history move from players, but 
   await a(`${game}/resign`, 'POST', {});
   assert.equal((await observer<View>(game)).settings.tps, s.tps);
   assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
+});
+
+test('a spectator can watch a live fog game through either side\'s fog', async t => {
+  const f = await fixture(t);
+  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const s = settings({ tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
+  s.sides.W.fog = s.sides.B.fog = true;
+  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
+  const game = `/api/games/${id}`;
+  await b(`${game}/join`, 'POST', {});
+  const clear = await observer<View>(game);
+  assert.equal(clear.role, 'spectator');
+  assert.equal(clear.fog, undefined);
+  assert.equal(clear.visible, undefined);
+  assert.deepEqual(Object.keys(clear.state.board).sort(), ['0,0', '4,4']);
+  assert.ok(clear.state.reserves);
+  const whiteFog = await observer<View>(`${game}?fog=W`);
+  assert.equal(whiteFog.role, 'spectator');
+  assert.equal(whiteFog.actor, undefined);
+  assert.equal(whiteFog.fog, 'W');
+  assert.deepEqual(Object.keys(whiteFog.state.board), ['0,0']);
+  assert.equal(whiteFog.state.reserves, undefined);
+  assert.equal(whiteFog.visible!.includes('0,0'), true);
+  assert.equal(whiteFog.visible!.includes('4,4'), false);
+  assert.deepEqual(Object.keys(whiteFog.history[0].state.board), ['0,0']);
+  assert.equal(whiteFog.history[0].visible!.includes('4,4'), false);
+  const blackFog = await observer<View>(`${game}?fog=B`);
+  assert.equal(blackFog.fog, 'B');
+  assert.deepEqual(Object.keys(blackFog.state.board), ['4,4']);
+  assert.deepEqual(Object.keys(blackFog.history[0].state.board), ['4,4']);
+  // Players cannot change their own view with the query parameter.
+  assert.deepEqual(Object.keys((await a<View>(`${game}?fog=B`)).state.board), ['0,0']);
+  await a(`${game}/resign`, 'POST', {});
+  const done = await observer<View>(`${game}?fog=W`);
+  assert.equal(done.fog, undefined);
+  assert.deepEqual(Object.keys(done.state.board).sort(), ['0,0', '4,4']);
 });
 
 test('fog withholds reserve counts and wastes the turn an empty reserve cannot pay for', async t => {
