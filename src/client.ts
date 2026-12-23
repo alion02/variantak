@@ -296,6 +296,7 @@ function shell() {
         <div><dt>Server<span class="visually-hidden"> processing</span></dt><dd data-stat="server">—</dd></div>
         <div><dt>Move<span class="visually-hidden"> acknowledgement</span></dt><dd data-stat="move">—</dd></div>
       </dl>
+      <div class="board-note" id="board-note" role="status"></div>
     </section>
     <aside class="sidebar" aria-label="Table information">
       <header class="table-head">
@@ -312,28 +313,29 @@ function shell() {
           </div>`).join('')}
         </div>
         <div id="room-meta"></div>
-        <div class="table-context" id="table-context" hidden>
-          <button type="button" class="primary" id="join-room" hidden>Join game</button>
-          <button type="button" id="swap" hidden>Swap colors</button>
-          <button type="button" id="spectator-fog" title="Cycle fog view" hidden>No fog</button>
-          <button type="button" id="switch-local" hidden></button>
-          <button type="button" id="reuse-position" hidden>New game from here</button>
-        </div>
-        <div class="table-actions" id="table-actions" hidden>
-          <div class="undo-controls" id="undo-controls" role="group" aria-label="Undo" hidden>
-            <button type="button" id="undo-main" data-undo="undo">Undo</button>
-            <button type="button" data-undo="accept" hidden>Accept undo</button>
-            <button type="button" data-undo="decline" title="Keep playing from this position" hidden>Decline</button>
+        <div class="room-actions" id="room-actions" hidden>
+          <div class="table-context" id="table-context" hidden>
+            <button type="button" class="primary" id="join-room" hidden>Join game</button>
+            <button type="button" id="swap" hidden>Swap colors</button>
+            <button type="button" id="spectator-fog" title="Cycle fog view" hidden>No fog</button>
+            <button type="button" id="switch-local" hidden></button>
+            <button type="button" id="reuse-position" hidden>New game from here</button>
           </div>
-          <button type="button" class="danger" id="remove-room" hidden>Remove room</button>
-          <button type="button" class="danger" id="resign" hidden>Resign</button>
-          <button type="button" id="reset-board"${isSandbox ? '' : ' hidden'}>Reset sandbox</button>
+          <div class="table-actions" id="table-actions" hidden>
+            <div class="undo-controls" id="undo-controls" role="group" aria-label="Undo" hidden>
+              <button type="button" id="undo-main" data-undo="undo">Undo</button>
+              <button type="button" data-undo="accept" hidden>Accept undo</button>
+              <button type="button" data-undo="decline" title="Keep playing from this position" hidden>Decline</button>
+            </div>
+            <button type="button" class="danger" id="remove-room" hidden>Remove room</button>
+            <button type="button" class="danger" id="resign" hidden>Resign</button>
+            <button type="button" id="reset-board"${isSandbox ? '' : ' hidden'}>Reset sandbox</button>
+          </div>
         </div>
-        <div class="piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
-        <div class="board-note" id="board-feedback"><span id="board-note" role="status"></span></div>
       </header>
-      <section class="replay" aria-label="Timeline"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first', 'First position', 'first')}${tool('prev', 'Previous position', 'prev')}${tool('next', 'Next position', 'next')}${tool('last', 'Latest position', 'last')}</div><div class="branch-manager" id="branch-manager" hidden><select id="branch-list" aria-label="Analysis branch"></select><button type="button" class="danger" id="delete-branch">Delete branch</button></div></section>
       <div class="move-table" id="move-table"></div>
+      <section class="replay" aria-label="Timeline"><label class="scrub-label" for="scrubber"><span>Timeline</span><span id="scrub-count"></span></label><input class="scrubber" id="scrubber" type="range" min="0" max="0" value="0" aria-label="Review position"><div class="replay-actions">${tool('first', 'First position', 'first')}${tool('prev', 'Previous position', 'prev')}${tool('next', 'Next position', 'next')}${tool('last', 'Latest position', 'last')}</div><div class="branch-manager" id="branch-manager" hidden><select id="branch-list" aria-label="Analysis branch"></select><button type="button" class="danger" id="delete-branch">Delete branch</button></div></section>
+      <div class="piece-panel" id="piece-panel"><span class="label">Next piece</span><div class="piece-switch" role="group" aria-label="Next piece">${[['F', 'Flat', 'flat'], ['S', 'Wall', 'wall'], ['C', 'Cap', 'cap']].map(([k, l, i]) => `<button type="button" data-kind="${k}" aria-pressed="false">${icon(i)}${l}</button>`).join('')}</div></div>
     </aside>
   </div>`;
   board = new Board($('#board-host'), action => void submit(action), setStatus, action => cancelQueued(action));
@@ -375,7 +377,6 @@ function syncPieces() {
   const panel = main.querySelector<HTMLElement>('#piece-panel'); if (!panel || !timeline || !board) return;
   const display = page === 'sandbox' || game?.status === 'finished' || (game?.status === 'live' && game.role !== 'spectator');
   panel.hidden = !display;
-  $('#board-feedback').hidden = !display;
   const table = board;
   const can = interactive();
   panel.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach(b => {
@@ -669,6 +670,7 @@ function renderRoomControls() {
   const context = $('#table-context'), actions = $('#table-actions');
   context.hidden = !context.querySelector(':scope > :not([hidden])');
   actions.hidden = !actions.querySelector(':scope > :not([hidden])');
+  $('#room-actions').hidden = context.hidden && actions.hidden;
 }
 function bindRoomControls() {
   $<HTMLButtonElement>('#join-room').onclick = async event => {

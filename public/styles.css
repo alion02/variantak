@@ -184,6 +184,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .player-you { margin-left: auto; color: var(--ui-accent); font-size: 10px; text-transform: uppercase; }
 .clock-time { margin-top: 2px; color: var(--ui-muted); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .clock-time.running { color: var(--ui-accent); }
+.room-actions { display: flex; flex-direction: column; gap: 4px; }
 .table-actions > button { margin-left: auto; }
 .undo-controls { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .undo-controls button { padding-inline: 4px; }
@@ -200,16 +201,17 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .move-table td button:hover:not([aria-current]) { border-color: var(--ui-border-strong); background: var(--ui-hover); }
 .move-table td button[aria-current] { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--ui-accent-fg); font-weight: 700; }
 .move-table td.empty { height: 40px; padding: 0 10px; text-align: left; }
-.replay { display: flex; flex: none; flex-direction: column; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--ui-border); }
+.replay { display: flex; flex: none; flex-direction: column; gap: 5px; padding: 8px 10px; border-top: 1px solid var(--ui-border); }
 .scrub-label { display: flex; justify-content: space-between; color: var(--ui-muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
 .replay-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .replay-actions button { padding: 4px 0; }
 .branch-manager { display: flex; gap: 4px; }
 .branch-manager select { flex: 1; min-width: 0; }
-.piece-panel { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.piece-panel { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--ui-border); }
 .piece-switch { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .piece-switch button { padding-inline: 3px; }
-.board-note { flex: none; height: 2.7em; margin-top: -4px; overflow: auto; color: var(--ui-muted); font-size: 12px; }
+.board-note { position: absolute; z-index: 26; inset: auto 0 4px; width: max-content; max-width: calc(100% - 20px); margin-inline: auto; color: var(--ui-text); font-size: 12px; text-align: center; pointer-events: none; }
+.board-note:not(:empty) { padding: 4px 8px; border: 1px solid var(--ui-border); background: var(--ui-surface); }
 
 /* Dialog and toast */
 dialog { width: min(520px, 94vw); max-width: none; max-height: 88vh; padding: 0; overflow: auto; border: 1px solid var(--ui-border-strong); background: var(--ui-surface); color: var(--ui-text); }
