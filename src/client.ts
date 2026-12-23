@@ -39,7 +39,8 @@ let sandbox = new Timeline(openingDemo());
 const gameTimelines = new Map<string, Timeline>();
 const gameTimelineFog = new Map<string, Color | undefined>();
 let seed: { source?: GameSource; settings?: Settings } | undefined;
-let pending: 'move' | 'undo' | undefined;
+/** A move or undo on its way to the server, and the history length it was sent at. */
+let pending: { at: number } | undefined;
 let sending: Promise<void> = Promise.resolve();
 let online = false;
 let pingStats = summarizePings([]);
@@ -87,8 +88,10 @@ function actor(): Color | undefined {
   if (game.role === 'W' || game.role === 'B') return game.role;
   return undefined;
 }
+/** Input waits for the position it leads to. The controls keep their look meanwhile, or they would blink on every move. */
+const waiting = () => !!pending && pending.at === game?.history.length;
 function interactive(): boolean {
-  if (pending || currentState().result) return false;
+  if (currentState().result) return false;
   if (page === 'sandbox' || game?.status === 'finished') return true;
   if (!game || !timeline.atLive || game.status !== 'live' || !actor() || game.submitted || game.ready === false) return false;
   return ['simultak', 'kung-fu'].includes(game.settings.order) || actor() === game.state.turn;
@@ -560,7 +563,7 @@ function renderUndo() {
   const group = $('#undo-controls');
   group.hidden = !analysis && (game?.status !== 'live' || game.role === 'spectator' || game.settings.order === 'kung-fu');
   if (group.hidden) return;
-  const available = analysis ? timeline.canUndo(isSandbox) : !!game?.undo && timeline.atLive && pending !== 'undo';
+  const available = analysis ? timeline.canUndo(isSandbox) : !!game?.undo && timeline.atLive;
   const unit = !analysis && game?.settings.order === 'simultak' ? 'round' : 'move';
   const request = !analysis ? game?.undo?.request : undefined;
   const incoming = !!request && request.by !== game?.role;
@@ -578,7 +581,7 @@ function renderUndo() {
   mainButton.disabled = accept.disabled = decline.disabled = !available;
 }
 async function takeBack(operation: string) {
-  if (pending) return;
+  if (waiting()) return;
   if (page === 'sandbox' || game?.status === 'finished') {
     if (operation !== 'undo' || !timeline.canUndo(page === 'sandbox')) return;
     board?.cancel();
@@ -588,14 +591,13 @@ async function takeBack(operation: string) {
   }
   if (!game?.undo || !timeline.atLive) return;
   const { id, undo } = game, version = routeVersion;
-  pending = 'undo';
-  renderTable();
+  const sent = pending = { at: game.history.length };
   try {
     await api(`games/${encodeURIComponent(id)}/undo`, 'POST', { operation, token: undo.token, requestId: undo.request?.id });
   } catch (err) { if (routeVersion === version) anError(err); }
   finally {
     if (routeVersion === version) await fetchGame(true);
-    if (routeVersion === version) { pending = undefined; renderTable(); }
+    if (pending === sent) pending = undefined;
   }
 }
 function switchColor(g: GameView): Color | undefined {
@@ -695,7 +697,7 @@ function moveError(action: Action, err: unknown) {
   else anError(err);
 }
 async function submit(action: Action) {
-  if (!interactive()) return;
+  if (waiting() || !interactive()) return;
   const c = actor()!;
   const settings = boardSettings();
   if (page === 'sandbox' || game?.status === 'finished') {
@@ -720,11 +722,10 @@ async function submit(action: Action) {
     });
     return;
   }
-  pending = 'move';
-  syncPieces();
+  const sent = pending = { at: game!.history.length };
   try { await send(); if (version === routeVersion) await fetchGame(true); }
   catch (err) { if (version === routeVersion) moveError(action, err); }
-  finally { if (version === routeVersion) { pending = undefined; renderTable(); } }
+  finally { if (pending === sent) pending = undefined; }
 }
 /** Withdraw a queued kung-fu move; sent in order with the moves themselves. */
 function cancelQueued(action: Action) {
