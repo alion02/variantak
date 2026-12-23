@@ -54,7 +54,7 @@ export const sideEnumHelp: {
     label: 'Adjust how road wins are handled.',
     options: {
       on: 'A road of your color wins you the game.',
-      crossroads: "You must finishing either player's road to win the game.",
+      crossroads: "Finish either player's road to win the game.",
       off: "Roads don't win. Try a different win condition.",
     },
   },
