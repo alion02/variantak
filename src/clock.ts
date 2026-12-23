@@ -14,20 +14,25 @@ export function recordClockSample(
   return { samples: next, offset: best.offset };
 }
 
-/**
- * Displayed whole seconds and ms until the next display change for one clock.
- * Ceil maps (k-1, k] seconds to k, so 0:01 lasts (0, 1000] ms and hits 0:00 right at expiry.
- */
-export function clockDisplay(remainingAtAnchor: number, clockAt: number | undefined, now: number, counting: boolean): { secs: number; nextIn: number } {
+export type ClockDisplay = { secs: number; tenth?: number; blink: boolean; nextIn: number };
+
+/** The displayed time and the next boundary that can change its digits or visibility. */
+export function clockDisplay(remainingAtAnchor: number, clockAt: number | undefined, now: number, counting: boolean, blinking = true): ClockDisplay {
   const anchor = Math.max(0, remainingAtAnchor);
-  if (!counting || clockAt === undefined) {
-    return { secs: Math.ceil(anchor / 1000), nextIn: Infinity };
+  const running = counting && clockAt !== undefined;
+  const raw = running ? clockAt + anchor - now : anchor;
+  const remaining = Math.min(anchor, Math.max(0, raw));
+  // These boundaries change the view strictly below the edge, not on it.
+  const below = (edge: number) => Math.floor(raw - edge) + 1;
+  if (remaining >= 60_000) {
+    const secs = Math.ceil(remaining / 1000);
+    return { secs, blink: false, nextIn: running ? Math.min(raw - (secs - 1) * 1000, below(60_000)) : Infinity };
   }
-  const rawRemaining = clockAt + anchor - now;
-  const remaining = Math.min(anchor, Math.max(0, rawRemaining));
-  const secs = Math.ceil(remaining / 1000);
-  if (secs <= 0) return { secs: 0, nextIn: Infinity };
-  return { secs, nextIn: rawRemaining - (secs - 1) * 1000 };
+  // Truncate to a tenth (59.999 -> 59.9), but don't show zero before expiry.
+  const ticks = remaining > 0 ? Math.max(1, Math.floor(remaining / 100)) : 0;
+  const blink = running && blinking && remaining < 10_000 && remaining % 1000 >= 500;
+  const nextIn = running && remaining > 0 ? (ticks > 1 ? below(ticks * 100) : raw) : Infinity;
+  return { secs: Math.floor(ticks / 10), tenth: ticks % 10, blink, nextIn };
 }
 
 // A missed notification or a sleeping tab shouldn't put the animation seconds behind play.

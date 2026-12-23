@@ -150,8 +150,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 
 /* Settings */
 .toggle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.network-setting { display: grid; gap: 4px; justify-items: start; }
-.network-setting p { font-size: 12px; }
 .transfer-code { padding: 1px 4px 1px 10px; border: 1px solid var(--ui-accent); background: var(--ui-bg); color: var(--ui-accent); font-size: 18px; font-weight: 700; letter-spacing: 0.35em; }
 .code-input { width: 120px; letter-spacing: 0.2em; text-transform: uppercase; }
 .code-input::placeholder { letter-spacing: 0; text-transform: none; }
@@ -182,8 +180,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .player-card[data-color=B] .player-stone { background: var(--ui-bg); }
 .player-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-you { margin-left: auto; color: var(--ui-accent); font-size: 10px; text-transform: uppercase; }
-.clock-time { margin-top: 2px; color: var(--ui-muted); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.clock-time.running { color: var(--ui-accent); }
 .room-actions { display: flex; flex-direction: column; gap: 4px; }
 .table-actions > button { margin-left: auto; }
 .undo-controls { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }

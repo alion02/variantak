@@ -5,6 +5,7 @@ import {
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
 import type { BoardStyle, BoardTheme } from './themes.js';
+import type { ClockDisplay } from './clock.js';
 
 export interface BoardPrefs {
   theme?: string;
@@ -29,6 +30,8 @@ export interface BoardOptions {
   interactive: boolean;
   prefs?: BoardPrefs;
   names?: Partial<Record<Color, string>>;
+  /** Timed games reserve a row above the flat-count bar, even with the turn indicator off. */
+  hasClocks?: boolean;
   /** Squares a fogged view can see, sent with the viewer's masked state and history. */
   visible?: string[];
   /** The side whose fog view is shown when it differs from `actor` (spectator or review views). */
@@ -136,6 +139,8 @@ export class Board {
   private lastStatus = '';
   private restoreFocus = false;
   private countdown?: HTMLElement;
+  private clockStrip?: HTMLElement;
+  private clockNodes = new Map<Color, { box: HTMLElement; whole: HTMLElement; tenth: HTMLElement }>();
   private reserveCards = new Map<Color, HTMLElement>();
   /** The top piece of every stack in the pieces layer, by square. */
   private stackTops = new Map<string, HTMLElement>();
@@ -174,11 +179,23 @@ export class Board {
     this.status(`${KINDS[kind]} selected.`, true);
   }
 
+  /** Update the clock without redrawing the board or rebuilding its bars. */
+  setClock(color: Color, display: ClockDisplay | undefined): void {
+    const clock = this.clockNodes.get(color);
+    if (!clock) return;
+    const whole = !display ? '—' : display.tenth !== undefined ? `${display.secs}.`
+      : `${Math.floor(display.secs / 60)}:${String(display.secs % 60).padStart(2, '0')}`;
+    const tenth = display?.tenth === undefined ? '' : String(display.tenth);
+    if (clock.whole.textContent !== whole) clock.whole.textContent = whole;
+    if (clock.tenth.textContent !== tenth) clock.tenth.textContent = tenth;
+    clock.box.classList.toggle('is-blinking', !!display?.blink);
+  }
+
   update(options: BoardOptions): void {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    const layoutKey = signature([options.settings, options.prefs, options.names, options.visible, options.viewer, options.banned, options.interactive, actor, options.ownReserves]);
+    const layoutKey = signature([options.settings, options.prefs, options.names, options.hasClocks, options.visible, options.viewer, options.banned, options.interactive, actor, options.ownReserves]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
@@ -838,12 +855,13 @@ export class Board {
     const reserves = prefs.reserves !== false, coords = prefs.coords !== false;
     const vertical = reserves && width < height * 0.85;
     const chrome = (board: number) => {
-      const square = board / size, label = 1.4 * Math.min(26, board * 0.04375);
+      const square = board / size, font = Math.min(26, board * 0.04375), label = 1.4 * font;
+      const clockHeight = this.options!.hasClocks ? Math.max(18, 1.15 * font) : 0;
       return {
         square,
         left: coords ? label : 0,
         right: reserves && !vertical ? 1.75 * square : 0,
-        top: prefs.turn !== false ? label * 2.2 / 1.4 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0,
+        top: clockHeight + (prefs.turn !== false ? font * 2.2 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0),
         bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
       };
     };
@@ -1308,7 +1326,7 @@ export class Board {
       grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown, this.feedbackLayer);
 
       const parts: HTMLElement[] = [];
-      if (prefs.turn !== false) parts.push(this.renderTurn());
+      if (prefs.turn !== false || this.options!.hasClocks) parts.push(this.renderTurn());
       if (prefs.moveNumber !== false && showReserves && !this.vertical) parts.push(element('div', 'tak-move-number', moveNumber));
       if (rows && cols) parts.push(rows, cols);
       parts.push(grid);
@@ -1329,9 +1347,32 @@ export class Board {
     this.startTimers();
   }
 
+  private renderClocks(): HTMLElement {
+    if (this.clockStrip) return this.clockStrip;
+    const strip = this.clockStrip = element('div', 'tak-clocks');
+    for (const color of ['W', 'B'] as const) {
+      const box = element('div', `tak-clock p${PLAYER[color]}`);
+      box.setAttribute('role', 'timer');
+      box.setAttribute('aria-label', `${COLORS[color]} clock`);
+      const digits = element('span', 'tak-clock-digits');
+      const whole = element('span', '', '—'), tenth = element('small');
+      digits.append(whole, tenth);
+      box.append(digits);
+      strip.append(box);
+      this.clockNodes.set(color, { box, whole, tenth });
+    }
+    return strip;
+  }
+
   /** Player names over a bar that is split by the flat count, with the side to move underlined. */
   private renderTurn(): HTMLElement {
-    const { settings, state, names } = this.options!;
+    const { settings, state, names, hasClocks } = this.options!;
+    const section = element('section', 'tak-turn');
+    if (hasClocks) section.append(this.renderClocks());
+    if (this.prefs.turn === false) {
+      section.setAttribute('aria-label', 'Game clocks');
+      return section;
+    }
     const board = this.allowedVisibility ? Object.fromEntries(Object.entries(state.board).filter(([id]) => this.allowedVisibility!.has(id))) : state.board;
     const score = flatCount({ ...state, board }, settings);
     const { komi } = settings;
@@ -1341,7 +1382,6 @@ export class Board {
     const sum = score.W + bonus.W + flats.B + bonus.B;
     const least = 100 / settings.size;
     const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
-    const section = element('section', 'tak-turn');
     // Under fog only the viewer's own flats are all accounted for; the other side's total is a guess.
     const unknown = (color: Color) => this.allowedVisibility && color !== this.viewer ? '?' : '';
     section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`);

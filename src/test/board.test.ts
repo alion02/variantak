@@ -207,6 +207,41 @@ function previewPieces(layer: FakeElement) {
   });
 }
 
+test('timed boards keep clock nodes and digits across moves and with the turn indicator off', () => {
+  withFakeDom(({ root }) => {
+    const settings = defaultSettings();
+    const state = initialState(settings);
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    const opts = { state, settings, interactive: false };
+    board.update(opts);
+    assert.equal(root.querySelector('.tak-clocks'), null);
+    board.update({ ...opts, hasClocks: true });
+    const strip = root.querySelector('.tak-clocks')!;
+    assert.equal(strip.parentElement?.children[1].className, 'tak-turn-names');
+    const [white, black] = strip.children;
+    assert.equal(white.attrs.get('aria-label'), 'White clock');
+    assert.equal(black.attrs.get('aria-label'), 'Black clock');
+    const square = root.querySelector('.tak-square');
+    board.setClock('W', { secs: 9, tenth: 8, blink: true, nextIn: 100 });
+    board.setClock('B', { secs: 62, blink: false, nextIn: Infinity });
+    assert.equal(root.querySelector('.tak-square'), square);
+    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['9.', '8']);
+    assert.equal(white.children[0].children[1].tagName, 'small');
+    assert.equal(white.classList.contains('is-blinking'), true);
+    assert.deepEqual(black.children[0].children.map(n => n.textContent), ['1:02', '']);
+    const moved = applyAction(state, settings, { type: 'place', kind: 'F', at: { x: 0, y: 0 } });
+    board.update({ ...opts, hasClocks: true, state: moved });
+    assert.equal(root.querySelector('.tak-clocks'), strip);
+    board.update({ ...opts, hasClocks: true, prefs: { turn: false } });
+    assert.equal(root.querySelector('.tak-turn-names'), null);
+    assert.equal(root.querySelector('.tak-clocks'), strip);
+    board.setClock('W', undefined);
+    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['—', '']);
+    assert.equal(white.classList.contains('is-blinking'), false);
+    board.destroy();
+  });
+});
+
 test('Thue-Morse turn strip shows 20 turns starting with the viewed turn, including an inverted TPS schedule', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings();

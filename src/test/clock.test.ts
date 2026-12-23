@@ -2,59 +2,49 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSample } from '../clock.js';
 
-test('clockDisplay hits every second boundary exactly so the final second lasts a full 1000ms', () => {
-  const clockAt = 10_000;
-  const start = 3432;
-  const expiry = clockAt + start;
-  const transitions: { at: number; secs: number }[] = [];
-  let now = clockAt;
-  while (true) {
-    const { secs, nextIn } = clockDisplay(start, clockAt, now, true);
-    if (!transitions.length || transitions.at(-1)!.secs !== secs) transitions.push({ at: now, secs });
-    if (!Number.isFinite(nextIn)) break;
-    now += clockDelay(nextIn);
-  }
-  assert.deepEqual(transitions, [
-    { at: 10_000, secs: 4 },
-    { at: 10_432, secs: 3 },
-    { at: 11_432, secs: 2 },
-    { at: 12_432, secs: 1 },
-    { at: 13_432, secs: 0 },
-  ]);
-  const last = transitions.find(t => t.secs === 1)!;
-  assert.equal(expiry - last.at, 1000);
+test('clockDisplay uses whole seconds down to 1:00, then switches to tenths below one minute', () => {
+  const anchor = 63_432, clockAt = 10_000;
+  const displayAt = (elapsed: number) => clockDisplay(anchor, clockAt, clockAt + elapsed, true);
+  assert.deepEqual(displayAt(0), { secs: 64, blink: false, nextIn: 432 });
+  assert.deepEqual(displayAt(432), { secs: 63, blink: false, nextIn: 1000 });
+  assert.deepEqual(displayAt(3432), { secs: 60, blink: false, nextIn: 1 });
+  assert.deepEqual(displayAt(3433), { secs: 59, tenth: 9, blink: false, nextIn: 100 });
+  assert.deepEqual(displayAt(3533), { secs: 59, tenth: 8, blink: false, nextIn: 100 });
 });
 
-test('a mid-second refresh right before 1s still schedules the 0:01 transition on time', () => {
-  const clockAt = 10_000;
-  const remainingAtAnchor = 5000;
-  // Refresh lands with 1010ms left: still 0:02, next update is in 10ms (not 250ms).
-  const before = clockDisplay(remainingAtAnchor, clockAt, 13_990, true);
-  assert.deepEqual(before, { secs: 2, nextIn: 10 });
-  const atBoundary = clockDisplay(remainingAtAnchor, clockAt, 13_990 + clockDelay(before.nextIn), true);
-  assert.deepEqual(atBoundary, { secs: 1, nextIn: 1000 });
-  const atExpiry = clockDisplay(remainingAtAnchor, clockAt, 14_000 + clockDelay(atBoundary.nextIn), true);
-  assert.deepEqual(atExpiry, { secs: 0, nextIn: Infinity });
+test('the running clock blinks only in the upper half of seconds below ten', () => {
+  const clockAt = 10_000, display = (ms: number, counting = true, blinking = true) => clockDisplay(ms, clockAt, clockAt, counting, blinking);
+  assert.equal(display(10_000).blink, false);
+  assert.deepEqual(display(9999), { secs: 9, tenth: 9, blink: true, nextIn: 100 });
+  assert.deepEqual(display(9500), { secs: 9, tenth: 5, blink: true, nextIn: 1 });
+  assert.deepEqual(display(9499), { secs: 9, tenth: 4, blink: false, nextIn: 100 });
+  assert.deepEqual(display(9000), { secs: 9, tenth: 0, blink: false, nextIn: 1 });
+  assert.equal(display(8999).blink, true);
+  assert.equal(display(9500, false).blink, false);
+  assert.equal(display(9500, true, false).blink, false);
+});
+
+test('the final tenth stays positive until expiry', () => {
+  const anchor = 5000, clockAt = 10_000;
+  const before = clockDisplay(anchor, clockAt, 14_990, true);
+  assert.deepEqual(before, { secs: 0, tenth: 1, blink: false, nextIn: 10 });
+  assert.deepEqual(clockDisplay(anchor, clockAt, 14_990 + clockDelay(before.nextIn), true), { secs: 0, tenth: 0, blink: false, nextIn: Infinity });
 });
 
 test('handles half-millisecond offsets, early wakeups, and slight clock underestimate', () => {
-  // Half-ms offset from (sent + received) / 2 right before a boundary.
-  const half = clockDisplay(5000, 10_000, 13_999.5, true);
-  assert.deepEqual(half, { secs: 2, nextIn: 0.5 });
-  assert.equal(clockDelay(half.nextIn), 1);
-  const afterHalf = clockDisplay(5000, 10_000, 14_000.5, true);
-  assert.equal(afterHalf.secs, 1);
-  assert.equal(clockDelay(afterHalf.nextIn), 1000);
+  const half = clockDisplay(5000, 10_000, 11_799.5, true);
+  assert.deepEqual(half, { secs: 3, tenth: 2, blink: false, nextIn: 1 });
+  assert.deepEqual(clockDisplay(5000, 10_000, 11_799.5 + clockDelay(half.nextIn), true), { secs: 3, tenth: 1, blink: false, nextIn: 100 });
 
-  // Slight clock underestimate (now < clockAt) does not inflate display or wake early.
+  // Slight clock underestimate (now < clockAt) does not inflate the display or wake early.
   const early = clockDisplay(3432, 10_000, 9_990, true);
-  assert.deepEqual(early, { secs: 4, nextIn: 442 });
-  assert.deepEqual(clockDisplay(3432, 10_000, 9_990 + clockDelay(early.nextIn), true), { secs: 3, nextIn: 1000 });
+  assert.deepEqual(early, { secs: 3, tenth: 4, blink: false, nextIn: 43 });
+  assert.deepEqual(clockDisplay(3432, 10_000, 9_990 + clockDelay(early.nextIn), true), { secs: 3, tenth: 3, blink: false, nextIn: 100 });
 
   // Stopped, missing anchor, or already zero clocks do not reschedule.
-  assert.deepEqual(clockDisplay(3432, 10_000, 12_000, false), { secs: 4, nextIn: Infinity });
-  assert.deepEqual(clockDisplay(3432, undefined, 12_000, true), { secs: 4, nextIn: Infinity });
-  assert.deepEqual(clockDisplay(0, 10_000, 9_990, true), { secs: 0, nextIn: Infinity });
+  assert.deepEqual(clockDisplay(3432, 10_000, 12_000, false), { secs: 3, tenth: 4, blink: false, nextIn: Infinity });
+  assert.deepEqual(clockDisplay(3432, undefined, 12_000, true), { secs: 3, tenth: 4, blink: false, nextIn: Infinity });
+  assert.deepEqual(clockDisplay(0, 10_000, 9_990, true), { secs: 0, tenth: 0, blink: false, nextIn: Infinity });
 });
 
 test('live legs meet at receipt time with steady delivery lag, without a minimum buffer', () => {

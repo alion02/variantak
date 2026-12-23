@@ -9,7 +9,7 @@ import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
 import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
-type Prefs = BoardPrefs & { networkStats: boolean };
+type Prefs = BoardPrefs & { blinkingTimer: boolean; networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
 type UndoView = { token: string; request?: { by: Color; id: string } };
 type GameView = GameSummary & HistoryPage<Entry> & { undo?: UndoView; state: State; role: Color | 'spectator' | 'local'; actor?: Color; clocks?: Record<Color, number>; clockAt?: number; running?: Color[]; ready?: boolean; submitted?: boolean; banned?: Action[]; visible?: string[]; fog?: Color; runtime?: BoardOptions['runtime']; visibility: GameVisibility; now?: number };
@@ -21,8 +21,8 @@ const roles: Record<Color, string> = { W: 'White', B: 'Black' };
 const orderLabels: Record<Settings['order'], string> = { alternating: 'Alternating', doubled: 'Doubled', 'thue-morse': 'Thue-Morse', simultak: 'Simultak', 'kung-fu': 'Kung-fu' };
 const openingLabels: Record<Settings['opening'], string> = { swap: 'Swap opening', none: 'No swap', double: 'Double black stack', danish: 'Danish sandwich', noedge: 'No edge', pie: 'Pie rule' };
 const openingTags: Record<Settings['opening'], string> = { swap: 'swap', none: 'no-swap', double: 'double', danish: 'danish', noedge: 'no-edge', pie: 'pie' };
-const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, networkStats: false };
-const toggles: [keyof BoardPrefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board']];
+const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, blinkingTimer: true, networkStats: false };
+const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['blinkingTimer', 'Blinking timer'], ['networkStats', 'Extended network statistics']];
 const tool = (id: string, name: string, svg: string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
 const empty = (text: string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
@@ -244,7 +244,6 @@ function renderSettings() {
       <div class="field-inline"><label for="theme-select">Theme</label><select id="theme-select">${THEMES.map(t => `<option value="${t.id}"${t.id === theme ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
       <div class="field-inline"><label for="style-select">Board style</label><select id="style-select"><option value="">Theme default</option>${BOARD_STYLES.map(s => `<option value="${s}"${s === prefs.style ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
       <div class="toggle-grid divided">${toggles.map(([key, label]) => `<label class="check"><input type="checkbox" data-pref="${key}"${prefs[key] ? ' checked' : ''}>${label}</label>`).join('')}</div>
-      <div class="network-setting divided"><label class="check"><input type="checkbox" data-pref="networkStats" aria-describedby="network-help"${prefs.networkStats === true ? ' checked' : ''}>Extended network statistics</label><p id="network-help" class="muted">Show average ping, jitter, failed probes, and room, server, and move timings above the board in live online games.</p></div>
     </div></section>
   </div></div>`;
   showTransfer();
@@ -309,7 +308,6 @@ function shell() {
         <div class="table-players" id="table-players" role="group" aria-label="Players">
           ${(['W', 'B'] as const).map(c => `<div class="player-card" data-color="${c}">
             <div class="player-identity"><span class="player-stone" role="img" aria-label="${roles[c]}" title="${roles[c]}"></span><span class="player-name"></span><span class="player-you" hidden>You</span></div>
-            <div class="clock-time" hidden></div>
           </div>`).join('')}
         </div>
         <div id="room-meta"></div>
@@ -481,7 +479,8 @@ function renderTable() {
   const currentResult = state.result ?? (!reviewing ? game?.result : undefined);
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
   const turn = turnless && who && (game?.status === 'finished' || timeline.selected || live && game?.local && settings.order === 'simultak') ? who : state.turn;
-  const prestart = game?.runtime && game.runtime.startAt > serverNow() && !reviewing && game.status === 'live';
+  const now = serverNow();
+  const prestart = game?.runtime && game.runtime.startAt > now && !reviewing && game.status === 'live';
   const steps = timeline.stepIndices;
   const stepPos = timeline.stepPosition(steps);
   const turnHtml = currentResult ? resultText(currentResult)
@@ -538,6 +537,7 @@ function renderTable() {
   board.update({
     state, settings, actor: boardActor, interactive: interactive(), prefs,
     names: game && !game.local ? game.players : undefined,
+    hasClocks: !!game?.clocks,
     visible: mask,
     viewer,
     ownReserves: mask && viewer ? ownReserves(settings, entries, timeline.cursor, viewer) : undefined,
@@ -549,7 +549,7 @@ function renderTable() {
   renderBoardNote();
   syncPieces();
   renderRoomControls();
-  updateClocks();
+  updateClocks(now);
 }
 function pickBranch(id: number) { board?.cancel(); timeline.choose(id); statusText = ''; renderTable(); }
 function deleteBranch(id: number) { if (!id) return; board?.cancel(); timeline.remove(id); statusText = ''; renderTable(); }
@@ -563,33 +563,30 @@ function renderPlayers(turn: Color | undefined) {
     $('.player-you', card).hidden = game?.role !== c;
   }
 }
-function updateClocks() {
+function updateClocks(now = serverNow()) {
   clearTimeout(clockJob);
-  const element = main.querySelector<HTMLElement>('#table-players');
-  if (!element) return;
   const g = game;
-  const now = serverNow();
-  const starting = g?.status === 'live' && !!g.runtime && g.runtime.startAt > now;
-  // The countdown ends between server updates, so the turn line has to follow the clock.
-  if (element.dataset.starting === 'true' && !starting) { element.dataset.starting = 'false'; renderTable(); return; }
-  element.dataset.starting = String(starting);
-  let nextIn = starting ? g!.runtime!.startAt - now : Infinity;
+  if (!g || !board) return;
   const reviewing = !timeline.atLive;
-  const live = g?.status === 'live' && !reviewing;
-  const clocks = g?.clocks && (live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd()));
-  const active = live && !starting && g ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
-  for (const c of ['W', 'B'] as const) {
-    const clock = $(`.player-card[data-color="${c}"] .clock-time`, element);
-    const balance = g?.settings.sides[c].base ? clocks?.[c] : undefined;
-    const counting = balance !== undefined && active.includes(c);
-    const { secs, nextIn: wait } = balance !== undefined ? clockDisplay(balance, g?.clockAt, now, counting) : { secs: 0, nextIn: Infinity };
-    nextIn = Math.min(nextIn, wait);
-    const text = balance !== undefined ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '—';
-    clock.hidden = !g?.clocks;
-    clock.classList.toggle('running', counting);
-    if (clock.textContent !== text) clock.textContent = text;
+  const live = g.status === 'live' && !reviewing;
+  const startAt = live ? g.runtime?.startAt : undefined;
+  const starting = startAt !== undefined && startAt > now;
+  let nextIn = starting ? startAt - now : Infinity;
+  if (g.clocks) {
+    const clocks = live ? g.clocks : timeline.clocks(g.settings, reviewing ? undefined : g.clocks, kungFuEnd());
+    const active = live && !starting ? (g.running ?? (['simultak', 'kung-fu'].includes(g.settings.order) ? ['W', 'B'] : [g.state.turn])) : [];
+    for (const c of ['W', 'B'] as const) {
+      const balance = g.settings.sides[c].base ? clocks?.[c] : undefined;
+      const display = balance === undefined ? undefined : clockDisplay(balance, g.clockAt, now, active.includes(c), prefs.blinkingTimer);
+      if (display) nextIn = Math.min(nextIn, display.nextIn);
+      board.setClock(c, display);
+    }
   }
-  if (g?.status === 'live' && Number.isFinite(nextIn)) clockJob = setTimeout(updateClocks, clockDelay(nextIn));
+  if (Number.isFinite(nextIn)) clockJob = setTimeout(() => {
+    // Refresh the turn line as soon as the countdown ends, without rebuilding the board on every tick.
+    if (starting && serverNow() >= startAt) renderTable();
+    else updateClocks();
+  }, clockDelay(nextIn - (serverNow() - now)));
 }
 function renderUndo() {
   const isSandbox = page === 'sandbox';
@@ -818,8 +815,7 @@ function updateHeader() {
 function setPrefs(next: Prefs, sync = true) {
   const changed = JSON.stringify(prefs) !== JSON.stringify(next);
   prefs = { ...next };
-  const networkToggle = main.querySelector<HTMLInputElement>('[data-pref="networkStats"]');
-  if (networkToggle) networkToggle.checked = prefs.networkStats === true;
+  main.querySelectorAll<HTMLInputElement>('[data-pref]').forEach(input => { input.checked = prefs[input.dataset.pref as keyof Prefs] === true; });
   if (changed) { renderTable(); showPreview(); }
   if (sync) {
     if (bootstrap) bootstrap.account.prefs = prefs;
@@ -1011,7 +1007,7 @@ document.addEventListener('click', event => {
   event.preventDefault(); navigate(target.pathname, target.pathname === '/new');
 });
 window.addEventListener('popstate', route);
-document.addEventListener('visibilitychange', () => { void adjustWake(); if (!document.hidden) { updateClocks(); refresh(); } });
+document.addEventListener('visibilitychange', () => { void adjustWake(); if (!document.hidden) { renderTable(); refresh(); } });
 document.addEventListener('keydown', event => {
   if (!board || dialog.open || event.defaultPrevented || event.altKey || (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]'))) return;
   if (event.ctrlKey || event.metaKey) {
