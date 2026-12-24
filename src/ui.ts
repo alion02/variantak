@@ -43,6 +43,7 @@ let openTimer: ReturnType<typeof setTimeout> | undefined;
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTouchAt = -Infinity;
 let outsideTouch: { id: number; x: number; y: number } | null = null;
+let pressedTrigger: HTMLElement | null = null;
 let repositionFrame: number | undefined;
 
 function ensurePopover(): HTMLDivElement {
@@ -202,6 +203,7 @@ function openHelp(trigger: HTMLElement, pin: boolean) {
 export function hideHelp() {
   clearTimers();
   outsideTouch = null;
+  pressedTrigger = null;
   if (repositionFrame !== undefined) { cancelAnimationFrame(repositionFrame); repositionFrame = undefined; }
   if (activeTrigger) {
     activeTrigger.setAttribute('aria-expanded', 'false');
@@ -249,17 +251,23 @@ document.addEventListener('pointerdown', event => {
   const isTouch = Boolean(event.pointerType && event.pointerType !== 'mouse');
   if (isTouch) lastTouchAt = performance.now();
   outsideTouch = null;
+  pressedTrigger = null;
   if (!activeTrigger) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (triggerFor(target) === activeTrigger) return;
+  const trigger = triggerFor(target);
+  if (trigger === activeTrigger) {
+    pressedTrigger = trigger;
+    return;
+  }
   // Close hover previews immediately on press. For pinned popovers, remember short
   // outside taps so blank areas dismiss on iOS Safari too, while touch scrolling stays open.
   if (!pinned) hideHelp();
-  else if (isTouch && !triggerFor(target)) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  else if (isTouch && !trigger) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
 }, true);
-document.addEventListener('pointercancel', () => { outsideTouch = null; }, true);
+document.addEventListener('pointercancel', () => { outsideTouch = null; pressedTrigger = null; }, true);
 document.addEventListener('pointerup', event => {
   if (event.pointerType && event.pointerType !== 'mouse') lastTouchAt = performance.now();
+  pressedTrigger = null;
   if (outsideTouch && event.pointerId === outsideTouch.id) {
     const moved = Math.hypot(event.clientX - outsideTouch.x, event.clientY - outsideTouch.y);
     outsideTouch = null;
@@ -307,10 +315,10 @@ document.addEventListener('focusin', event => {
     if (activeTrigger === trigger) return;
     if (target === trigger && trigger.matches(':focus-visible')) { openHelp(trigger, false); return; }
   }
-  if (activeTrigger) hideHelp();
+  if (activeTrigger && pressedTrigger !== activeTrigger) hideHelp();
 });
 document.addEventListener('focusout', event => {
-  if (!activeTrigger || pinned) return;
+  if (!activeTrigger || pinned || event.target !== activeTrigger) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
   if (related && triggerFor(related) === activeTrigger) return;
   hideHelp();
