@@ -1168,6 +1168,10 @@ test('the built page references only current hashed assets and keeps the templat
     '/styles.css', '/manifest.json', '/embed-font.json', '/server.js', '/assets/..%2fserver.js']) {
     assert.equal((await request(path)).status, 404, path);
   }
+  const api = await request('/api');
+  assert.equal(api.status, 404);
+  assert.match(api.headers.get('content-type') ?? '', /^application\/json\b/);
+  assert.deepEqual(await api.json(), { error: 'Not found' });
 });
 
 test('resolves clocks without a client move', async t => {

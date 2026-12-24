@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -17,7 +17,7 @@ const { values: args } = parseArgs({ options: { ref: { type: 'string' }, runs: {
 if (args.help) {
   console.log(`Usage: node scripts/bench-kungfu.mjs [--ref HEAD] [--runs 3] [--fog] [--limited] [--against before.json]
 
-Without --ref, copy/build current src and public, including uncommitted changes.
+Without --ref, copy/build the current app and build files, including uncommitted changes.
 With --ref, archive/build exactly that git revision. Requires Node 22.13+, git, tar,
 installed project dev dependencies, and local Chrome/Chromium/Edge (BENCH_CHROME
 can point to the executable). Binds only to 127.0.0.1. Uses the reserved
@@ -50,20 +50,33 @@ if (against) assert.equal(against.scenario, scenario, 'Cannot compare different 
 const binary = chromiumPath();
 function git(...argv) { return execFileSync('git', argv, { cwd: root, maxBuffer: 32 << 20 }); }
 async function stage(dir) {
-  const files = ['src', 'public', 'tsconfig.json', 'package.json']; // Never copy data, .git, dist or an entire checkout.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${args.ref ?? 'HEAD'}^{commit}`).toString().trim();
-  if (args.ref !== undefined) {
-    const archive = git('archive', '--format=tar', sha, '--', ...files);
-    execFileSync('tar', ['-xf', '-'], { cwd: dir, input: archive });
-  } else for (const file of files) cpSync(join(root, file), join(dir, file), { recursive: true });
+  const stageFiles = files => {
+    if (args.ref !== undefined) {
+      const archive = git('archive', '--format=tar', sha, '--', ...files);
+      execFileSync('tar', ['-xf', '-'], { cwd: dir, input: archive });
+    } else for (const file of files) {
+      const target = join(dir, file);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(join(root, file), target, { recursive: true });
+    }
+  };
+  // Never copy data, .git, dist or an entire checkout.
+  stageFiles(['src', 'public', 'tsconfig.json', 'package.json']);
   // Older benchmark refs predate the web build and serve public/ directly.
-  if (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).devDependencies?.vite) {
+  const webBuild = !!JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).devDependencies?.vite;
+  if (webBuild) {
+    stageFiles(['vite.config.mjs', 'scripts/embed-font.mjs']);
+    // Let the staged config and font script resolve the already-installed build dependencies.
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const { build } = await import('vite');
-    await build({ configFile: join(root, 'vite.config.mjs'), root: join(dir, 'public'), logLevel: 'warn' });
+    await build({ configFile: join(dir, 'vite.config.mjs'), root: join(dir, 'public'), logLevel: 'warn' });
   }
-  // Use project compiler options on the application; the independent test suite is not part of this workload.
+  // Vite refs need only the server graph; older refs also serve the compiled browser modules.
   const project = join(dir, 'bench-tsconfig.json');
-  writeFileSync(project, JSON.stringify({ extends: './tsconfig.json', exclude: ['src/test'] }), { flag: 'wx' });
+  writeFileSync(project, JSON.stringify(webBuild
+    ? { extends: './tsconfig.json', files: ['src/server.ts'], include: [] }
+    : { extends: './tsconfig.json', exclude: ['src/test'] }), { flag: 'wx' });
   execFileSync(process.execPath, [require.resolve('typescript/lib/tsc.js'), '-p', project,
     '--typeRoots', join(root, 'node_modules', '@types')], { cwd: dir, stdio: ['ignore', 2, 2] });
   if (args.ref !== undefined) return sha;

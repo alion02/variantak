@@ -425,7 +425,7 @@ for (const { file, css = [], assets: files = [] } of Object.values(manifest)) {
 
 function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string, head: () => string): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new RequestError('Not found', 404);
-  // Older entry pages and the deployment smoke check still use this URL.
+  // Older module URLs and the deployment smoke check still use this URL.
   if (pathname === '/dist/client.js') {
     res.writeHead(302, { Location: '/' + manifest['index.html'].file, 'Cache-Control': 'no-store' });
     res.end();
@@ -445,7 +445,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string,
 
 // A position may be unchanged across releases even when its artwork or font changed.
 const artwork = createHash('sha256');
-for (const file of ['board-image.js', 'font.js', 'embed-font.json', 'themes.js']) {
+for (const file of ['board-image.js', 'font.js', 'embed-font.json', 'themes.js', 'rules.js']) {
   artwork.update(readFileSync(new URL(file, import.meta.url)));
 }
 const sceneKey = (scene: Scene) => artwork.copy().update(JSON.stringify(scene)).digest('base64url').slice(0, 12);
@@ -852,6 +852,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         res.end(method === 'HEAD' ? undefined : image);
         return;
       }
+      if (path === '/api') throw new RequestError('Not found', 404);
       if (!path.startsWith('/api/')) { staticFile(req, res, path, () => pageHead(req, path)); return; }
       // Keep latency probes independent of sessions, database reads and game ticks.
       if (method === 'GET' && path === '/api/ping') {

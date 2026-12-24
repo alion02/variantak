@@ -5,10 +5,10 @@
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "build": "vite build && tsc",
+    "build": "vite build && tsc -p tsconfig.server.json",
     "dev": "pnpm build && node dist/server.js",
     "start": "node dist/server.js",
-    "test": "pnpm build && node --test dist/test/*.test.js",
+    "test": "pnpm build && tsc && node --test dist/test/*.test.js",
     "check": "tsc --noEmit",
     "bench:kungfu": "node scripts/bench-kungfu.mjs"
   },
