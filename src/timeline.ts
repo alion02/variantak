@@ -74,12 +74,8 @@ export function entryLabel(entry: Entry, settings: Settings): string {
   const move = entry.action ? notation(entry.action, settings, entry.actor)
     : entry.spread ? formatSpread(entry.spread.from, entry.spread.drops, settings, entry.actor, entry.spread.to, entry.spread.carry)
     : undefined;
-  // Older replays annotated interrupted flights; show just the executed drops.
-  const label = entry.label === 'Spread stopped' ? undefined : entry.label;
-  if (move && label) return `${move} (${label.toLowerCase()})`;
-  if (label) return label;
-  if (move) return move;
-  return 'Hidden move';
+  if (!move) return entry.label ?? 'Hidden move';
+  return entry.label === 'Conflict' ? `${move}#` : move;
 }
 
 /**

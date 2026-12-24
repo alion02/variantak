@@ -344,7 +344,7 @@ test('notation and entryLabel show snak paths without repeating unchanged direct
   }, settings, 'W'), '3a1>1<1>1');
   const dummy = initialState(settings);
   assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');
-  assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3 (conflict)');
+  assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3#');
   assert.equal(entryLabel({ state: dummy, label: 'Conflict' }, settings), 'Conflict');
   assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1>');
   assert.equal(entryLabel({ state: dummy }, settings), 'Hidden move');
