@@ -865,10 +865,10 @@ function showRules(s: Settings) {
       : esc(label);
     return `<tr${hasHelp ? ' data-help-row' : ''}><th scope="row">${labelHtml}</th>${cells}</tr>`;
   };
-  const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined) => {
+  const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined, highlight = true) => {
     const white = value(s.sides.W), black = value(s.sides.B);
     return row(label, white, black, help, cellHelp?.(s.sides.W), cellHelp?.(s.sides.B),
-      white !== value(standard.sides.W), black !== value(standard.sides.B));
+      highlight && white !== value(standard.sides.W), highlight && black !== value(standard.sides.B));
   };
   const rows = [
     row('Board size', `${s.size}x${s.size}`, undefined, matchHelp.size),
@@ -880,7 +880,7 @@ function showRules(s: Settings) {
     perSide('Stones', v => v.stones, sideFieldHelp.stones),
     perSide('Capstones', v => v.caps, sideFieldHelp.caps),
     perSide('Carry', v => v.carry, sideFieldHelp.carry),
-    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', clockHelp, v => clockDescription(v.base, v.increment)),
+    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', clockHelp, v => clockDescription(v.base, v.increment), false),
     ...(s.order === 'kung-fu' ? [
       perSide('Placement cooldown', v => `${v.placementMs} ms`, sideFieldHelp.placementMs),
       perSide('Stack cooldown', v => `${v.movementMs} ms`, sideFieldHelp.movementMs),
