@@ -481,20 +481,22 @@ function mountMoves(table: HTMLElement) {
   };
   let previous: Entry[] | undefined, tip: Entry | undefined;
   let rows: string[] = [];
-  let current: HTMLButtonElement | null = null;
+  let current: HTMLButtonElement[] = [];
   let cursorKey = '';
-  return (entries: Entry[], activeStep: number) => {
+  return (entries: Entry[], active: readonly number[]) => {
     // Scrubbing and no-change room updates only move the highlight. Sandbox and
     // analysis can append/pop on the same array, so check its tip as well.
     if (entries !== previous || entries.at(-1) !== tip) {
       const settings = boardSettings();
-      const cell = (i?: number, span = false) => i === undefined ? '<td>-</td>'
-        : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${i}">${esc(entryLabel(entries[i], settings))}</button></td>`;
+      const cell = (i?: number, step = i, span = false) => i === undefined ? '<td>-</td>'
+        : `<td${span ? ' colspan="2"' : ''}><button type="button" data-step="${step}" data-entry="${i}">${esc(entryLabel(entries[i], settings))}</button></td>`;
       let prevNum = 0;
       const next = moveRows(entries, settings.order).map(r => {
         const label = r.moveNum !== prevNum ? `${r.moveNum}.` : '';
         prevNum = r.moveNum;
-        return `<tr><td>${label}</td>${r.span !== undefined ? cell(r.span, true) : cell(r.W) + cell(r.B)}</tr>`;
+        const paired = settings.order === 'simultak' && r.W !== undefined && r.B !== undefined;
+        const step = paired ? Math.max(r.W!, r.B!) : undefined;
+        return `<tr${paired ? ' class="paired"' : ''}><td>${label}</td>${r.span !== undefined ? cell(r.span, r.span, true) : cell(r.W, step ?? r.W) + cell(r.B, step ?? r.B)}</tr>`;
       });
       if (!next.length) next.push('<tr><td colspan="3" class="empty muted">No moves yet.</td></tr>');
       const focus = table.contains(document.activeElement) && document.activeElement?.matches(':focus-visible')
@@ -506,20 +508,27 @@ function mountMoves(table: HTMLElement) {
       }
       while (body.rows.length > next.length) body.deleteRow(-1);
       if (next.length > rows.length) body.insertAdjacentHTML('beforeend', next.slice(rows.length).join(''));
-      if (focus?.dataset.step && !focus.isConnected) table.querySelector<HTMLButtonElement>(`[data-step="${focus.dataset.step}"]`)?.focus({ preventScroll: true });
+      if (focus && !focus.isConnected) {
+        const selector = focus.dataset.entry ? `[data-entry="${focus.dataset.entry}"]`
+          : focus.dataset.step ? `[data-step="${focus.dataset.step}"]` : '';
+        if (selector) table.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
+      }
       previous = entries; tip = entries.at(-1); rows = next;
     }
-    const key = `${timeline.selected}:${activeStep}:${entries.length}`;
-    if (cursorKey === key && (!current || current.isConnected)) return;
+    const key = `${timeline.selected}:${active.join(',')}:${entries.length}`;
+    if (cursorKey === key && current.length === active.length && current.every(b => b.isConnected)) return;
     cursorKey = key;
-    current?.removeAttribute('aria-current');
-    current = activeStep ? table.querySelector<HTMLButtonElement>(`[data-step="${activeStep}"]`) : null;
-    if (current) {
-      current.setAttribute('aria-current', 'step');
-      const diff = current.getBoundingClientRect().top - table.getBoundingClientRect().top;
+    for (const b of current) b.removeAttribute('aria-current');
+    current = active
+      .map(i => table.querySelector<HTMLButtonElement>(`[data-entry="${i}"]`))
+      .filter((b): b is HTMLButtonElement => !!b);
+    if (current.length) {
+      for (const b of current) b.setAttribute('aria-current', 'step');
+      const first = current[0];
+      const diff = first.getBoundingClientRect().top - table.getBoundingClientRect().top;
       if (diff < 26) table.scrollTop += diff - 26;
-      else if (diff + current.offsetHeight > table.clientHeight) table.scrollTop += diff + current.offsetHeight - table.clientHeight;
-    } else if (activeStep === 0) table.scrollTop = 0;
+      else if (diff + first.offsetHeight > table.clientHeight) table.scrollTop += diff + first.offsetHeight - table.clientHeight;
+    } else if (!active.length) table.scrollTop = 0;
   };
 }
 function renderTable() {
@@ -536,7 +545,7 @@ function renderTable() {
   const now = serverNow();
   const steps = timeline.stepIndices;
   const stepPos = timeline.stepPosition(steps);
-  renderMoves?.(entries, steps[stepPos] ?? 0);
+  renderMoves?.(entries, timeline.activeEntries);
   const range = $<HTMLInputElement>('#scrubber');
   const tr = timeline.timeRange(kungFuEnd());
   if (tr) {
@@ -961,7 +970,7 @@ async function loadGame(id: string, version: number, report: boolean) {
           const oldest = gameTimelines.keys().next().value!;
           gameTimelines.delete(oldest); gameTimelineFog.delete(oldest);
         }
-        timeline = new Timeline(history);
+        timeline = new Timeline(history, next.settings.order);
         gameTimelines.set(id, timeline);
         gameTimelineFog.set(id, next.fog);
       }
@@ -974,7 +983,7 @@ async function loadGame(id: string, version: number, report: boolean) {
         // Different fog views send different history pages (hidden moves and flight frames differ),
         // so rebuild the main line without tearing down the board, keeping the reviewed position.
         const wasLive = timeline.atLive, cursor = timeline.cursor, time = timeline.time;
-        const fresh = new Timeline(history);
+        const fresh = new Timeline(history, next.settings.order);
         if (!wasLive) {
           if (time !== undefined && fresh.isTimed) fresh.seekTime(time);
           else fresh.move(Math.min(cursor, fresh.entries.length - 1));

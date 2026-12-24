@@ -265,13 +265,17 @@ export function openingDemo(): Entry[] {
 export class Timeline {
   private lines: Branch[] = [];
   private serial = 0;
-  private stepCache?: { entries: Entry[]; tip?: Entry; indices: number[] };
+  private stepCache?: { entries: Entry[]; tip?: Entry; indices: number[]; pairs?: Map<number, readonly [number, number]> };
   selected = 0;
   index = -1;
   time?: number;
   main: Entry[];
+  readonly order: Settings['order'];
 
-  constructor(main: Entry[]) { this.main = main; }
+  constructor(main: Entry[], order: Settings['order'] = 'alternating') {
+    this.main = main;
+    this.order = order;
+  }
 
   get entries(): Entry[] { return this.lines.find(v => v.id === this.selected)?.entries ?? this.main; }
   get cursor(): number { return this.index < 0 ? this.entries.length - 1 : Math.min(this.index, this.entries.length - 1); }
@@ -291,6 +295,23 @@ export class Timeline {
     const entries = this.entries, tip = entries.at(-1);
     // Online snapshots replace the array; local moves and takebacks change its tip.
     if (this.stepCache?.entries === entries && this.stepCache.tip === tip) return this.stepCache.indices;
+    if (this.order === 'simultak') {
+      const indices = entries.length ? [0] : [];
+      const pairs = new Map<number, readonly [number, number]>();
+      for (const row of moveRows(entries, 'simultak')) {
+        if (row.span !== undefined) {
+          indices.push(row.span);
+        } else if (row.W !== undefined && row.B !== undefined) {
+          const step = Math.max(row.W, row.B);
+          indices.push(step);
+          pairs.set(step, row.W < row.B ? [row.W, row.B] : [row.B, row.W]);
+        } else {
+          indices.push((row.W ?? row.B)!);
+        }
+      }
+      this.stepCache = { entries, tip, indices, pairs };
+      return indices;
+    }
     const out: number[] = [];
     const seen = new Set<number>();
     // Only the latest frame of each spread is a step. A reverse pass avoids
@@ -318,6 +339,15 @@ export class Timeline {
   get activeStep(): number {
     const steps = this.stepIndices;
     return steps[this.stepPosition(steps)] ?? 0;
+  }
+
+  get activeEntries(): readonly number[] {
+    const active = this.activeStep;
+    if (this.order === 'simultak' && this.cursor > active && isStepEntry(this.entries, this.cursor)) {
+      return [this.cursor];
+    }
+    if (!active) return [];
+    return this.stepCache?.pairs?.get(active) ?? [active];
   }
 
   timeRange(liveEnd?: number): { start: number; end: number; current: number } | undefined {

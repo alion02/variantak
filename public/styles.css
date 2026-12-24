@@ -221,6 +221,7 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .move-table th:first-child, .move-table td:first-child { width: 40px; padding-right: 8px; text-align: right; }
 .move-table td button { max-width: 100%; padding: 1px 5px; overflow: hidden; border-color: transparent; background: none; font-size: 12px; font-weight: 400; letter-spacing: 0; text-overflow: ellipsis; text-transform: none; display: inline-block; vertical-align: middle; }
 .move-table td button:hover:not([aria-current]) { border-color: var(--ui-border-strong); background: var(--ui-hover); }
+.move-table tr.paired:has(button:hover:not([aria-current])) button:not([aria-current]) { border-color: var(--ui-border-strong); background: var(--ui-hover); }
 .move-table td button[aria-current] { border-color: var(--ui-accent); background: var(--ui-accent); color: var(--ui-accent-fg); font-weight: 700; }
 .move-table td.empty { height: 40px; padding: 0 10px; text-align: left; }
 .replay { display: flex; flex-direction: column; gap: 5px; }

@@ -674,3 +674,108 @@ test('a masked replay charges nothing, and untimed entries charge nothing either
   assert.deepEqual(new KungFuReplay().at(untimed, 2, s), { placements: {}, squares: {} });
   assert.deepEqual(new KungFuReplay().at([], 0, s), { placements: {}, squares: {} });
 });
+
+test('simultak steps and highlights paired rounds, conflicts, adjudications, and analysis branches', () => {
+  const s = { ...defaultSettings(5), order: 'simultak' as const };
+  const s0 = initialState(s);
+  const w1 = applyAction(s0, s, place(0, 0), 'W', { ignoreTurn: true, deferTurn: true });
+  const r1 = applyAction(w1, s, place(1, 0), 'B', { ignoreTurn: true, deferTurn: true });
+  const w2 = applyAction(r1, s, place(2, 2), 'W', { ignoreTurn: true, deferTurn: true });
+  const r2 = applyAction(w2, s, place(3, 3), 'B', { ignoreTurn: true, deferTurn: true });
+  const resigned: State = { ...r2, result: { winner: 'B', reason: 'resign' } };
+  const entries: Entry[] = [
+    { state: s0, label: 'Start' },
+    { state: w1, actor: 'W', action: place(0, 0) },
+    { state: r1, actor: 'B', action: place(1, 0) },
+    { state: r1, actor: 'W', action: place(2, 2), label: 'Conflict' },
+    { state: r1, actor: 'B', action: place(2, 2), label: 'Conflict' },
+    { state: w2, actor: 'W', action: place(2, 2) },
+    { state: r2, actor: 'B', action: place(3, 3) },
+    { state: resigned, actor: 'W', label: 'Resignation' },
+  ];
+
+  const tl = new Timeline(entries, 'simultak');
+  assert.deepEqual(tl.stepIndices, [0, 2, 4, 6, 7]);
+  assert.equal(tl.cursor, 7);
+  assert.deepEqual(tl.activeEntries, [7]);
+
+  // Stepping back skips intermediate White-only states and lands on paired rounds.
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 6);
+  assert.deepEqual(tl.activeEntries, [5, 6]);
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 4);
+  assert.deepEqual(tl.activeEntries, [3, 4]);
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 2);
+  assert.deepEqual(tl.activeEntries, [1, 2]);
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 0);
+  assert.deepEqual(tl.activeEntries, []);
+
+  // Stepping forward also advances by pairs.
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 2);
+  assert.deepEqual(tl.activeEntries, [1, 2]);
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 4);
+  assert.deepEqual(tl.activeEntries, [3, 4]);
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 6);
+  assert.deepEqual(tl.activeEntries, [5, 6]);
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 7);
+  assert.equal(tl.atLive, true);
+
+  // Spanning adjudication (e.g. No legal actions) is its own unpaired step.
+  const noLegal = new Timeline([...entries.slice(0, 3), { state: r1, label: 'No legal actions' }], 'simultak');
+  assert.deepEqual(noLegal.stepIndices, [0, 2, 3]);
+  assert.deepEqual(noLegal.activeEntries, [3]);
+  noLegal.stepBy(-1);
+  assert.equal(noLegal.cursor, 2);
+  assert.deepEqual(noLegal.activeEntries, [1, 2]);
+
+  // Replaying White's recorded move from Round 2 lands on the intermediate entry, highlights only it,
+  // and Prev/Next snap cleanly back to Round 2 or forward to Round 3.
+  tl.move(4);
+  tl.append({ state: w2, actor: 'W', action: place(2, 2) }, 'c3', false, s);
+  assert.equal(tl.selected, 0);
+  assert.equal(tl.cursor, 5);
+  assert.deepEqual(tl.activeEntries, [5]);
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 4);
+  assert.deepEqual(tl.activeEntries, [3, 4]);
+  tl.move(5);
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 6);
+  assert.deepEqual(tl.activeEntries, [5, 6]);
+
+  // Analysis branch: single move highlights alone, completing the pair (even Black-first) pairs both,
+  // and undoing reverts back to the single move.
+  tl.move(2);
+  const altB = applyAction(r1, s, place(4, 4), 'B', { ignoreTurn: true, deferTurn: true });
+  tl.append({ state: altB, actor: 'B', action: place(4, 4) }, 'e5', false, s);
+  assert.deepEqual(tl.stepIndices, [0, 2, 3]);
+  assert.deepEqual(tl.activeEntries, [3]);
+  const altW = applyAction(altB, s, place(4, 3), 'W', { ignoreTurn: true, deferTurn: true });
+  tl.append({ state: altW, actor: 'W', action: place(4, 3) }, 'e4', false, s);
+  assert.deepEqual(tl.stepIndices, [0, 2, 4]);
+  assert.deepEqual(tl.activeEntries, [3, 4]);
+  tl.stepBy(-1);
+  assert.equal(tl.cursor, 2);
+  assert.deepEqual(tl.activeEntries, [1, 2]);
+  tl.stepBy(1);
+  assert.equal(tl.cursor, 4);
+  assert.deepEqual(tl.activeEntries, [3, 4]);
+  tl.undo(false);
+  assert.deepEqual(tl.stepIndices, [0, 2, 3]);
+  assert.deepEqual(tl.activeEntries, [3]);
+
+  // Non-simultak timelines keep single-move steps and single-move highlights.
+  const alt = new Timeline(entries.slice(0, 3), 'alternating');
+  assert.deepEqual(alt.stepIndices, [0, 1, 2]);
+  assert.deepEqual(alt.activeEntries, [2]);
+  alt.stepBy(-1);
+  assert.equal(alt.cursor, 1);
+  assert.deepEqual(alt.activeEntries, [1]);
+});
