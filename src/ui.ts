@@ -251,7 +251,7 @@ document.addEventListener('pointerdown', event => {
   outsideTouch = null;
   if (!activeTrigger) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (popover?.contains(target) || triggerFor(target) === activeTrigger) return;
+  if (triggerFor(target) === activeTrigger) return;
   // Close hover previews immediately on press. For pinned popovers, remember short
   // outside taps so blank areas dismiss on iOS Safari too, while touch scrolling stays open.
   if (!pinned) hideHelp();
@@ -270,7 +270,6 @@ document.addEventListener('pointerover', event => {
   if (event.pointerType !== 'mouse' || performance.now() - lastTouchAt < 600 || pinned) return;
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
-  if (popover?.contains(target)) { clearTimeout(closeTimer); closeTimer = undefined; return; }
   const trigger = triggerFor(target);
   if (!trigger) return;
   clearTimeout(closeTimer); closeTimer = undefined;
@@ -282,12 +281,9 @@ document.addEventListener('pointerover', event => {
 document.addEventListener('pointerout', event => {
   if (event.pointerType !== 'mouse' || pinned) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (!target) return;
-  const fromPopover = !!popover?.contains(target);
-  const fromTrigger = triggerFor(target);
-  if (!fromPopover && !fromTrigger) return;
+  if (!target || !triggerFor(target)) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-  if (related && (popover?.contains(related) || (activeTrigger && triggerFor(related) === activeTrigger))) return;
+  if (related && activeTrigger && triggerFor(related) === activeTrigger) return;
   clearTimeout(openTimer); openTimer = undefined;
   if (!activeTrigger) return;
   clearTimeout(closeTimer);
@@ -301,12 +297,11 @@ document.addEventListener('click', event => {
     else openHelp(trigger, true);
     return;
   }
-  if (activeTrigger && !popover?.contains(target)) hideHelp();
+  if (activeTrigger) hideHelp();
 });
 document.addEventListener('focusin', event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
-  if (popover?.contains(target)) return;
   const trigger = triggerFor(target);
   if (trigger) {
     if (activeTrigger === trigger) return;
@@ -317,7 +312,7 @@ document.addEventListener('focusin', event => {
 document.addEventListener('focusout', event => {
   if (!activeTrigger || pinned) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-  if (related && (popover?.contains(related) || triggerFor(related) === activeTrigger)) return;
+  if (related && triggerFor(related) === activeTrigger) return;
   hideHelp();
 });
 document.addEventListener('keydown', event => {
@@ -330,9 +325,8 @@ document.addEventListener('keydown', event => {
     if (restore) prev.focus({ preventScroll: true });
   }
 }, true);
-document.addEventListener('scroll', event => {
+document.addEventListener('scroll', () => {
   if (!activeTrigger) return;
-  if (event.target instanceof Node && popover?.contains(event.target)) return;
   if (pinned) scheduleReposition();
   else hideHelp();
 }, true);
