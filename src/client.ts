@@ -3,12 +3,12 @@ import { clockDelay, clockDisplay, FlightClock, recordClockSample, type ClockSam
 import { enumsSide, mountCreate, type GameSource, type Preset } from './create.js';
 import { monitorPing, summarizePings } from './network.js';
 import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from './refresh.js';
-import { clockDescription, holeNames, komiDescription, matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, sideRuleNames } from './rule-help.js';
+import { clockDescription, clockHelp, holeNames, komiDescription, matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, sideRuleNames } from './rule-help.js';
 import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, type Color, type Kind, type Settings, type Side, type State } from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
-import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, hideHelp, icon, notify, showDialog, type ApiTiming, type HelpSpec } from './ui.js';
+import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, helpTrigger, hideHelp, icon, notify, showDialog, type ApiTiming, type HelpItem, type HelpSpec } from './ui.js';
 
 type Prefs = BoardPrefs & { timerHeartbeat: boolean; networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
@@ -101,56 +101,71 @@ function openCreate(source?: GameSource, settings?: Settings) {
   seed = { source, settings };
   navigate('/new', true);
 }
-function tagEntries(s: Settings): { label: string; title: string }[] {
+function buildRuleHelp(title: string, body: string | undefined, wLabel: string, bLabel: string, wHelp?: string, bHelp: string | undefined = wHelp, code?: string): HelpSpec {
+  const spec: HelpSpec = { title, body, code };
+  if (wHelp || bHelp) {
+    let items: HelpItem[];
+    if (wLabel === bLabel && wHelp === bHelp) {
+      items = wHelp ? [{ label: wLabel, text: wHelp, active: true }] : [];
+    } else {
+      items = [
+        ...(wHelp ? [{ label: `White (${wLabel})`, text: wHelp, active: true }] : []),
+        ...(bHelp ? [{ label: `Black (${bLabel})`, text: bHelp, active: true }] : []),
+      ];
+    }
+    if (items.length) spec.items = items;
+  }
+  return spec;
+}
+function tagEntries(s: Settings): { label: string; help: HelpSpec }[] {
   const { W, B } = s.sides;
   const active = (side: Side) => s.order === 'kung-fu' ? side : { ...side, placementMs: 0, movementMs: 0, travelMs: 0 };
   const wActive = active(W), bActive = active(B);
   const diffs = (Object.keys(wActive) as (keyof Side)[]).filter(k => wActive[k] !== bActive[k]).map(k => sideRuleNames[k]);
-  const sideNote = (text: string, wHas: boolean, bHas: boolean) => wHas && bHas ? text : `${text} ${wHas ? 'White' : 'Black'} only.`;
   const either = <K extends 'snak' | 'void' | 'placeOnOwnStacks'>(k: K) => W[k] !== 'off' ? W[k] : B[k];
+  const choiceLabel = (id: keyof typeof sideEnumHelp, value: string) =>
+    enumsSide.find(([k]) => k === id)?.[2].find(([v]) => v === value)?.[1] ?? value;
+  const enumTag = <K extends 'placeOnOwnStacks' | 'snak' | 'void' | 'fog'>(id: K, title: string, label: string) => {
+    const opts = sideEnumHelp[id].options as Record<string, string>;
+    return { label, help: buildRuleHelp(title, sideEnumHelp[id].label, choiceLabel(id, W[id]), choiceLabel(id, B[id]), opts[W[id]], opts[B[id]]) };
+  };
+  const boolTag = (label: string, title: string, field: 'torus' | 'duck') => ({
+    label,
+    help: buildRuleHelp(title, sideFieldHelp[field], W[field] ? 'On' : 'Off', B[field] ? 'On' : 'Off', W[field] === B[field] ? undefined : (W[field] ? 'Enabled' : 'Disabled'), W[field] === B[field] ? undefined : (B[field] ? 'Enabled' : 'Disabled')),
+  });
   const clock = (base: number, inc: number) => base ? `${base % 60 ? `${base}s` : base / 60}+${inc}` : 'untimed';
-  const list: { label: string; title: string }[] = [{ label: `${s.size}x${s.size}`, title: `${s.size}x${s.size} board.` }];
-  if (s.holes.length) list.push({ label: `holes:${s.holes.length}`, title: `Cut-out ${s.holes.length === 1 ? 'square' : 'squares'}: ${holeNames(s.holes).join(', ')}.` });
-  if (s.komi) list.push({ label: `komi:${s.komi > 0 ? '+' : ''}${s.komi}`, title: komiDescription(s.komi) });
-  if (s.order !== 'alternating') list.push({ label: s.order, title: orderHelp.options[s.order] });
-  if (s.opening !== 'swap') list.push({ label: openingTags[s.opening], title: openingHelp.options[s.opening] });
-  if (W.torus || B.torus) list.push({ label: 'torus', title: sideNote(sideFieldHelp.torus, W.torus, B.torus) });
-  if (diffs.length) list.push({ label: 'asym', title: `White and Black have different rules (${diffs.join(', ')}).` });
+  const clockLabel = (base: number, inc: number) => base ? `${base}s + ${inc}s` : 'Untimed';
+  const list: { label: string; help: HelpSpec }[] = [
+    { label: `${s.size}x${s.size}`, help: { title: 'Board size', body: `${s.size}x${s.size} board.` } },
+  ];
+  if (s.holes.length) list.push({ label: `holes:${s.holes.length}`, help: { title: 'Holes', body: matchHelp.holes, code: holeNames(s.holes).join(', ') } });
+  if (s.komi) list.push({ label: `komi:${s.komi > 0 ? '+' : ''}${s.komi}`, help: { title: 'Komi', body: matchHelp.komi, items: [{ label: `${s.komi > 0 ? '+' : ''}${s.komi}`, text: komiDescription(s.komi), active: true }] } });
+  if (s.order !== 'alternating') list.push({ label: s.order, help: buildRuleHelp('Turn order', orderHelp.label, orderLabels[s.order], orderLabels[s.order], orderHelp.options[s.order]) });
+  if (s.opening !== 'swap') list.push({ label: openingTags[s.opening], help: buildRuleHelp('Opening', openingHelp.label, openingLabels[s.opening], openingLabels[s.opening], openingHelp.options[s.opening]) });
+  if (W.torus || B.torus) list.push(boolTag('torus', 'Torus', 'torus'));
+  if (diffs.length) list.push({ label: 'asym', help: { title: 'Asymmetric rules', body: `White and Black have different rules (${diffs.join(', ')}).` } });
   const stackPlace = either('placeOnOwnStacks');
-  if (stackPlace !== 'off') {
-    const opts = sideEnumHelp.placeOnOwnStacks.options as Record<string, string>;
-    list.push({ label: `stackplace:${stackPlace}`, title: sideNote(opts[stackPlace], W.placeOnOwnStacks === stackPlace, B.placeOnOwnStacks === stackPlace) });
-  }
+  if (stackPlace !== 'off') list.push(enumTag('placeOnOwnStacks', 'Place on own stacks', `stackplace:${stackPlace}`));
   const snak = either('snak');
-  if (snak !== 'off') {
-    const opts = sideEnumHelp.snak.options as Record<string, string>;
-    list.push({ label: `snak:${snak}`, title: sideNote(opts[snak], W.snak === snak, B.snak === snak) });
-  }
-  if (W.duck || B.duck) list.push({ label: 'duck', title: sideNote(sideFieldHelp.duck, W.duck, B.duck) });
+  if (snak !== 'off') list.push(enumTag('snak', 'Snak spreads', `snak:${snak}`));
+  if (W.duck || B.duck) list.push(boolTag('duck', 'Duck', 'duck'));
   const voidMode = either('void');
-  if (voidMode !== 'off') {
-    const opts = sideEnumHelp.void.options as Record<string, string>;
-    list.push({ label: `void:${voidMode}`, title: sideNote(opts[voidMode], W.void === voidMode, B.void === voidMode) });
-  }
+  if (voidMode !== 'off') list.push(enumTag('void', 'Void spreads', `void:${voidMode}`));
   if (W.fog !== 'off' || B.fog !== 'off') {
     const free = W.fog === 'free' || B.fog === 'free';
-    const mode = free ? 'free' : 'on';
-    const title = W.fog === B.fog ? sideEnumHelp.fog.options[mode]
-      : W.fog === 'off' || B.fog === 'off' ? sideNote(sideEnumHelp.fog.options[mode], W.fog !== 'off', B.fog !== 'off')
-        : `White: ${W.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}. Black: ${B.fog === 'free' ? 'free probing' : 'blind probes cost a turn'}.`;
-    list.push({ label: `fog${free ? ':free' : ''}`, title });
+    list.push(enumTag('fog', 'Fog of war', `fog${free ? ':free' : ''}`));
   }
-  if (s.tps) list.push({ label: 'tps', title: 'Starts from a custom TPS position.' });
+  if (s.tps) list.push({ label: 'tps', help: { title: 'Start TPS', body: 'Starts from a custom TPS position.' } });
   const sameClock = W.base === B.base && W.increment === B.increment;
   list.push({
     label: sameClock ? clock(W.base, W.increment) : `${clock(W.base, W.increment)} / ${clock(B.base, B.increment)}`,
-    title: sameClock ? clockDescription(W.base, W.increment) : `White: ${clockDescription(W.base, W.increment)} Black: ${clockDescription(B.base, B.increment)}`,
+    help: buildRuleHelp('Clock', clockHelp, clockLabel(W.base, W.increment), clockLabel(B.base, B.increment), clockDescription(W.base, W.increment), clockDescription(B.base, B.increment)),
   });
   return list;
 }
-const tagButton = (label: string, help: string, variant = '') =>
-  `<button type="button" class="tag${variant ? ` ${variant}` : ''}" aria-expanded="false" data-help-title="${esc(label)}" data-help="${esc(help)}">${esc(label)}</button>`;
-const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => tagButton(t.label, t.title)).join('')}</div>`;
+const tagButton = (label: string, help: string | HelpSpec, title?: string, variant = '') =>
+  helpTrigger(label, typeof help === 'string' ? { title: title ?? label, body: help } : help, { className: variant ? `tag ${variant}` : 'tag' });
+const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => tagButton(t.label, t.help)).join('')}</div>`;
 function gameTitle(g: GameSummary) {
   if (g.local) return 'Local game';
   if (g.players.W && g.players.B) return `${g.players.W} vs ${g.players.B}`;
@@ -164,7 +179,7 @@ function renderLobby(force = false) {
   lastListKey = nextKey;
   if (page === 'lobby') hideHelp();
   const waiting = bootstrap ? '' : 'Loading…';
-  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ` ${tagButton('you', 'Your open game.', 'accent')}` : g.invited ? ` ${tagButton('invite', 'Direct invite for you.', 'warn')}` : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ` ${tagButton('you', 'Your open game.', 'Your game', 'accent')}` : g.invited ? ` ${tagButton('invite', 'Direct invite for you.', 'Invite', 'warn')}` : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g => `<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g, g.mine ? 'Open' : 'Watch', !!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
     <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
@@ -845,21 +860,9 @@ function showRules(s: Settings) {
       ? cell(white, whiteNonStd, true)
       : `${cell(white, whiteNonStd)}${cell(black, blackNonStd)}`;
     const hasHelp = Boolean(help || wHelp || bHelp || code);
-    let labelHtml = esc(label);
-    if (hasHelp) {
-      const spec: HelpSpec = { title: label, body: help, code };
-      if (wHelp || bHelp) {
-        if (white === black && wHelp === bHelp) {
-          spec.items = wHelp ? [{ label: display(white), text: wHelp, active: true }] : undefined;
-        } else {
-          spec.items = [
-            ...(wHelp ? [{ label: `White (${display(white)})`, text: wHelp, active: true }] : []),
-            ...(bHelp ? [{ label: `Black (${display(black)})`, text: bHelp, active: true }] : []),
-          ];
-        }
-      }
-      labelHtml = `<button type="button" class="rule-row-trigger" aria-expanded="false" data-help-spec="${esc(JSON.stringify(spec))}">${esc(label)}</button>`;
-    }
+    const labelHtml = hasHelp
+      ? helpTrigger(label, buildRuleHelp(label, help, display(white), display(black), wHelp, bHelp, code), { className: 'rule-row-trigger', anchor: 'tr' })
+      : esc(label);
     return `<tr${hasHelp ? ' data-help-row' : ''}><th scope="row">${labelHtml}</th>${cells}</tr>`;
   };
   const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined) => {
@@ -877,7 +880,7 @@ function showRules(s: Settings) {
     perSide('Stones', v => v.stones, sideFieldHelp.stones),
     perSide('Capstones', v => v.caps, sideFieldHelp.caps),
     perSide('Carry', v => v.carry, sideFieldHelp.carry),
-    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', 'Starting time and the increment added after each move.', v => clockDescription(v.base, v.increment)),
+    perSide('Clock', v => v.base ? `${v.base}s + ${v.increment}s` : 'Untimed', clockHelp, v => clockDescription(v.base, v.increment)),
     ...(s.order === 'kung-fu' ? [
       perSide('Placement cooldown', v => `${v.placementMs} ms`, sideFieldHelp.placementMs),
       perSide('Stack cooldown', v => `${v.movementMs} ms`, sideFieldHelp.movementMs),

@@ -151,6 +151,8 @@ export function holeNames(holes: readonly string[]): string[] {
   }).sort((a, b) => a.localeCompare(b));
 }
 
+export const clockHelp = "Starting time and the increment added after each move.";
+
 export function clockDescription(base: number, increment: number): string {
   if (!base) return "No game clock.";
   const start = base % 60 ? `${base}s` : `${base / 60} min`;

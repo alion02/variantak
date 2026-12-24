@@ -1,7 +1,7 @@
 import { coord, defaultSettings, normalizeSettings, type Color, type Settings, type Side } from './rules.js';
 import { matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, visibilityHelp, type OptionHelp } from './rule-help.js';
 import type { GameVisibility, Setup } from './store.js';
-import { $, anError, api, bindForm, errorText, esc, helpButton, helpButtonSpec, notify, refreshHelp, syncHelp, type HelpSpec } from './ui.js';
+import { $, anError, api, bindForm, errorText, esc, helpTrigger, notify, refreshHelp, syncHelp, type HelpSpec } from './ui.js';
 
 export type Preset = { name: string; settings: Settings };
 export type GameSource = { id: string; index: number };
@@ -19,26 +19,29 @@ export type CreateOptions = {
 const sizes = [3, 4, 5, 6, 7, 8, 9];
 const turnless = (order: string) => order === 'simultak' || order === 'kung-fu';
 const options = (choices: [string | number, string][], current?: string | number) => choices.map(([id, label]) => `<option value="${esc(id)}" ${String(id) === String(current) ? 'selected' : ''}>${esc(label)}</option>`).join('');
-const field = (label: string, inner: string, attr = '', help?: string) => {
-  const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g, '-')}`;
-  const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
+const field = (label: string, inner: string, attr = '', help?: string | HelpSpec, forSelect?: string) => {
+  const name = inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g, '-');
+  const id = `field-${name}`;
+  const labelId = `label-${name}`;
+  const control = help
+    ? inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}" aria-labelledby="${labelId}"`)
+    : inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
   const labelHtml = help
-    ? `<span class="field-label"><label for="${id}">${label}</label>${helpButton(label, help)}</span>`
+    ? helpTrigger(label, help, { id: labelId, className: 'field-label', forSelect })
     : `<label for="${id}">${label}</label>`;
   return `<div class="field-inline"${attr}>${labelHtml}${control}</div>`;
 };
 const selectField = <T extends string>(label: string, name: string, choices: [T, string][], current: T, help: OptionHelp<T>, attr = '') => {
-  const id = `field-${name}`;
   const spec: HelpSpec = {
     title: label,
     body: help.label,
     items: choices.map(([value, text]) => ({ value, label: text, text: help.options[value] })),
   };
-  return `<div class="field-inline"${attr}><span class="field-label"><label for="${id}">${label}</label>${helpButtonSpec(label, spec, id)}</span><select id="${id}" name="${name}">${options(choices, current)}</select></div>`;
+  return field(label, `<select name="${name}">${options(choices, current)}</select>`, attr, spec, `field-${name}`);
 };
 /** A number input with its own stepper buttons. The native spinners are hidden by the shared stylesheet. */
-const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number, attr = '', help?: string) =>
-  field(label, `<span class="number-stepper"><input name="${name}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ''} value="${value}"><button type="button" class="step" data-step="-1" aria-label="Decrease ${esc(label)}" tabindex="-1">&minus;</button><button type="button" class="step" data-step="1" aria-label="Increase ${esc(label)}" tabindex="-1">+</button></span>`, attr, help);
+const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number, attr = '', help?: string, unit?: string) =>
+  field(label, `<span class="number-stepper"><input name="${name}" type="number" min="${min}" max="${max}"${step ? ` step="${step}"` : ''} value="${value}">${unit ? `<span class="number-unit" aria-hidden="true">${esc(unit)}</span>` : ''}<button type="button" class="step" data-step="-1" aria-label="Decrease ${esc(label)}" tabindex="-1">&minus;</button><button type="button" class="step" data-step="1" aria-label="Increase ${esc(label)}" tabindex="-1">+</button></span>`, attr, help);
 function bindSteppers(form: HTMLFormElement) {
   const sync = (input: HTMLInputElement) => {
     const value = input.valueAsNumber;
@@ -64,8 +67,8 @@ function bindSteppers(form: HTMLFormElement) {
   });
 }
 const check = (name: string, label: string, checked: boolean, help?: string) => field(label, `<input type="checkbox" name="${name}"${checked ? ' checked' : ''}>`, '', help);
-const numSide: [keyof Side, string, number, number][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time (sec, 0 = off)', 0, 86400], ['increment', 'Increment (sec)', 0, 3600]];
-const kungSide: [keyof Side, string, number, number][] = [['placementMs', 'Placement cooldown (ms)', 0, 60000], ['movementMs', 'Stack cooldown (ms)', 0, 60000], ['travelMs', 'Travel per square (ms)', 20, 10000]];
+const numSide: [keyof Side, string, number, number, string?][] = [['stones', 'Stones', 0, 300], ['caps', 'Capstones', 0, 30], ['carry', 'Carry limit', 1, 9], ['base', 'Base time', 0, 86400, 's'], ['increment', 'Increment', 0, 3600, 's']];
+const kungSide: [keyof Side, string, number, number, string?][] = [['placementMs', 'Placement cooldown', 0, 60000, 'ms'], ['movementMs', 'Stack cooldown', 0, 60000, 'ms'], ['travelMs', 'Travel per square', 20, 10000, 'ms']];
 const boolSide: [keyof Side, string][] = [['walls', 'Walls'], ['fill', 'Board fill'], ['flatOut', 'Flat out'], ['torus', 'Torus (wraparound)'], ['duck', 'Duck'], ['voidCaps', 'Void capstones']];
 export const enumsSide: [keyof typeof sideEnumHelp, string, [string, string][]][] = [
   ['placeOnOwnStacks', 'Place on own stacks', [['off', 'Off'], ['any', 'Any piece'], ['flat-or-cap', 'Flat or cap'], ['flat', 'Flat']]],
@@ -76,7 +79,7 @@ export const enumsSide: [keyof typeof sideEnumHelp, string, [string, string][]][
 ];
 const fieldHelp = (id: keyof Side): string => id in sideEnumHelp ? sideEnumHelp[id as keyof typeof sideEnumHelp].label : sideFieldHelp[id as keyof typeof sideFieldHelp];
 function sideFields(s: Side, c: Color, title: string) {
-  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max, undefined, '', fieldHelp(id))).join('')}${kungSide.map(([id, label, min, max]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max, undefined, ' data-kung', fieldHelp(id))).join('')}${enumsSide.map(([id, label, choices]) => selectField(label, `${c}-${id}`, choices, String(s[id]), sideEnumHelp[id] as OptionHelp<string>)).join('')}${boolSide.map(([id, label]) => check(`${c}-${id}`, label, Boolean(s[id]), fieldHelp(id))).join('')}</section>`;
+  return `<section class="side-rules" data-side="${c}"><div class="side-title">${title}</div>${numSide.map(([id, label, min, max, unit]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max, undefined, '', fieldHelp(id), unit)).join('')}${kungSide.map(([id, label, min, max, unit]) => numberField(label, `${c}-${id}`, Number(s[id]), min, max, undefined, ' data-kung', fieldHelp(id), unit)).join('')}${enumsSide.map(([id, label, choices]) => selectField(label, `${c}-${id}`, choices, String(s[id]), sideEnumHelp[id] as OptionHelp<string>)).join('')}${boolSide.map(([id, label]) => check(`${c}-${id}`, label, Boolean(s[id]), fieldHelp(id))).join('')}</section>`;
 }
 
 export function mountCreate(host: HTMLElement, opts: CreateOptions) {
@@ -126,13 +129,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         </div></div>
         <div class="panel"><div class="panel-head">Board &amp; start position</div><div class="panel-body">
           ${field('Board size', `<select name="size">${options(sizes.map(s => [s, `${s}x${s}`]), n)}</select>`, '', matchHelp.size)}
-          <div class="hole-row"><div class="hole-side"><span class="field-label"><span id="hole-count">Holes (${settings.holes.length})</span>${helpButton('Holes', matchHelp.holes)}</span><button type="button" class="sm" id="clear-holes" aria-label="Clear holes">Clear</button></div>
+          <div class="hole-row"><div class="hole-side">${helpTrigger(`Holes (${settings.holes.length})`, { title: 'Holes', body: matchHelp.holes }, { id: 'hole-count', className: 'field-label' })}<button type="button" class="sm" id="clear-holes" aria-label="Clear holes">Clear</button></div>
             <div class="hole-grid" role="group" aria-labelledby="hole-count" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
           ${source ? check('source', 'Start from the selected game position', usingSource, matchHelp.source) : ''}
-          <div class="field"><span class="field-label"><label for="field-tps">Start TPS (blank = empty, D = duck)</label>${helpButton('Start TPS', matchHelp.tps)}</span><input id="field-tps" name="tps" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
+          <div class="field">${helpTrigger('Start TPS', matchHelp.tps, { id: 'label-tps', className: 'field-label' })}<input id="field-tps" name="tps" aria-labelledby="label-tps" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
         </div></div>
       </div>
-      <div class="panel"><div class="panel-head"><span>Player rules</span><span class="head-check-wrap"><label class="head-check"><input type="checkbox" name="separate"${separate ? ' checked' : ''}>Configure per color</label>${helpButton('Configure per color', matchHelp.separate)}</span></div>
+      <div class="panel"><div class="panel-head"><span>Player rules</span><span class="head-check-wrap"><input id="field-separate" type="checkbox" name="separate" aria-labelledby="label-separate"${separate ? ' checked' : ''}>${helpTrigger('Configure per color', matchHelp.separate, { id: 'label-separate', className: 'head-check' })}</span></div>
         <div class="panel-body ${separate ? 'grid-2' : ''}">${sideFields(settings.sides.W, 'W', separate ? 'White' : 'White &amp; Black')}${separate ? sideFields(settings.sides.B, 'B', 'Black') : ''}</div></div>
       <div class="row-between form-bottom"><div class="form-error" role="alert">${esc(error)}</div><div class="row"><button type="button" id="reset-setup">Reset defaults</button><button type="submit" class="primary" id="create-verb">Create game</button></div></div>
     </form>`;

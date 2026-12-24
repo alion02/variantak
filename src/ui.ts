@@ -11,10 +11,28 @@ export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: Parent
 export type HelpItem = { label: string; text: string; active?: boolean; value?: string };
 export type HelpSpec = { title?: string; body?: string; code?: string; items?: HelpItem[] };
 
-export const helpButton = (label: string, text: string) =>
-  `<button type="button" class="help-btn" aria-label="About ${esc(label)}" aria-expanded="false" data-help-title="${esc(label)}" data-help="${esc(text)}">?</button>`;
-export const helpButtonSpec = (label: string, spec: HelpSpec, forId?: string) =>
-  `<button type="button" class="help-btn" aria-label="About ${esc(label)}" aria-expanded="false"${forId ? ` data-help-for="${esc(forId)}"` : ''} data-help-spec="${esc(JSON.stringify(spec))}">?</button>`;
+export type HelpTriggerOptions = {
+  id?: string;
+  className?: string;
+  /** ID of a `<select>` whose current value highlights the matching item in `spec.items`. */
+  forSelect?: string;
+  /** Closest ancestor selector used as the popover anchor instead of the trigger itself. */
+  anchor?: string;
+};
+
+export function helpTrigger(label: string, help: string | HelpSpec, opts: HelpTriggerOptions = {}): string {
+  const spec: HelpSpec = typeof help === 'string' ? { title: label, body: help } : help;
+  const attrs = [
+    'type="button"',
+    opts.id ? `id="${esc(opts.id)}"` : '',
+    `class="${esc(opts.className ? `${opts.className} help-trigger` : 'help-trigger')}"`,
+    'aria-expanded="false"',
+    opts.forSelect ? `data-help-for="${esc(opts.forSelect)}"` : '',
+    opts.anchor ? `data-help-anchor="${esc(opts.anchor)}"` : '',
+    `data-help-spec="${esc(JSON.stringify(spec))}"`,
+  ].filter(Boolean).join(' ');
+  return `<button ${attrs}>${esc(label)}</button>`;
+}
 
 const popoverId = 'help-popover';
 let popover: HTMLDivElement | undefined;
@@ -53,23 +71,19 @@ function clearTimers() {
 }
 function resolveHelp(trigger: HTMLElement): HelpSpec | undefined {
   const raw = trigger.dataset.helpSpec;
-  if (raw) {
-    try {
-      const spec = JSON.parse(raw) as HelpSpec;
-      const forId = trigger.dataset.helpFor;
-      if (forId && spec.items) {
-        const control = document.getElementById(forId) as HTMLSelectElement | null;
-        if (control) {
-          const current = control.value;
-          return { ...spec, items: spec.items.map(item => ({ ...item, active: item.value !== undefined && item.value === current })) };
-        }
+  if (!raw) return undefined;
+  try {
+    const spec = JSON.parse(raw) as HelpSpec;
+    const forId = trigger.dataset.helpFor;
+    if (forId && spec.items) {
+      const control = document.getElementById(forId) as HTMLSelectElement | null;
+      if (control) {
+        const current = control.value;
+        return { ...spec, items: spec.items.map(item => ({ ...item, active: item.value !== undefined && item.value === current })) };
       }
-      return spec;
-    } catch { return undefined; }
-  }
-  const body = trigger.dataset.help;
-  if (!body) return undefined;
-  return { title: trigger.dataset.helpTitle, body };
+    }
+    return spec;
+  } catch { return undefined; }
 }
 function renderPopoverContent(el: HTMLDivElement, spec: HelpSpec) {
   const frag = document.createDocumentFragment();
@@ -108,8 +122,10 @@ function renderPopoverContent(el: HTMLDivElement, spec: HelpSpec) {
   }
   el.replaceChildren(frag);
 }
-const anchorElementFor = (trigger: HTMLElement) =>
-  trigger.classList.contains('rule-row-trigger') ? (trigger.closest('tr') ?? trigger) : trigger;
+function anchorElementFor(trigger: HTMLElement): HTMLElement {
+  const selector = trigger.dataset.helpAnchor;
+  return (selector && trigger.closest<HTMLElement>(selector)) || trigger;
+}
 function isAnchorVisible(anchor: HTMLElement, vw: number, vh: number, vx: number, vy: number): boolean {
   if (!anchor.isConnected) return false;
   if (anchor.closest('[hidden]')) return false;
@@ -148,9 +164,8 @@ function positionPopover(trigger: HTMLElement) {
   const pr2 = popover.getBoundingClientRect();
   const height = Math.min(pr2.height, availH);
   const width = pr2.width;
-  const isRow = anchor !== trigger;
-  const fieldRow = !isRow && vw <= 560 ? trigger.closest<HTMLElement>('.field-inline, .field, .hole-side') : null;
-  let left = isRow ? rect.left + 8 : fieldRow ? fieldRow.getBoundingClientRect().left : rect.left;
+  const isContainerAnchor = anchor !== trigger;
+  let left = isContainerAnchor ? rect.left + 8 : rect.left;
   left = Math.max(vx + margin, Math.min(left, vx + vw - width - margin));
   let top = placeBelow ? rect.bottom + gap : rect.top - gap - height;
   top = Math.max(vy + margin, Math.min(top, vy + vh - height - margin));
@@ -215,30 +230,12 @@ export function refreshHelp() {
   renderPopoverContent(popover, spec);
   positionPopover(activeTrigger);
 }
-function clickTriggerFor(target: Element | null): HTMLElement | null {
+function triggerFor(target: Element | null): HTMLElement | null {
   if (!target) return null;
-  const direct = target.closest<HTMLElement>('.help-btn, .tag[data-help], .rule-row-trigger');
+  const direct = target.closest<HTMLElement>('.help-trigger');
   if (direct) return direct;
-  const row = target.closest<HTMLElement>('.rules-table tbody tr[data-help-row]');
-  return row?.querySelector<HTMLElement>('.rule-row-trigger') ?? null;
-}
-function hoverTriggerFor(target: Element | null): HTMLElement | null {
-  if (!target) return null;
-  const direct = clickTriggerFor(target);
-  if (direct) return direct;
-  const fieldLabel = target.closest('.field-label');
-  if (fieldLabel) return fieldLabel.querySelector<HTMLElement>('.help-btn');
-  const headWrap = target.closest('.head-check-wrap');
-  if (headWrap) return headWrap.querySelector<HTMLElement>('.help-btn');
-  const select = target.closest<HTMLSelectElement>('select');
-  if (select) {
-    if (select.id && /^field-[\w-]+$/.test(select.id)) {
-      const match = document.querySelector<HTMLElement>(`.help-btn[data-help-for="${select.id}"]`);
-      if (match) return match;
-    }
-    return select.closest('.field-inline')?.querySelector<HTMLElement>('.field-label .help-btn') ?? null;
-  }
-  return null;
+  const row = target.closest<HTMLElement>('[data-help-row]');
+  return row?.querySelector<HTMLElement>('.help-trigger') ?? null;
 }
 function scheduleReposition() {
   if (!activeTrigger || repositionFrame !== undefined) return;
@@ -254,12 +251,11 @@ document.addEventListener('pointerdown', event => {
   outsideTouch = null;
   if (!activeTrigger) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (popover?.contains(target) || clickTriggerFor(target) === activeTrigger) return;
-  // Close hover previews immediately on press so native select menus never sit under them.
-  // For pinned popovers, remember short outside taps so blank areas dismiss on iOS Safari too,
-  // while touch scrolling over empty space keeps the popover open.
+  if (popover?.contains(target) || triggerFor(target) === activeTrigger) return;
+  // Close hover previews immediately on press. For pinned popovers, remember short
+  // outside taps so blank areas dismiss on iOS Safari too, while touch scrolling stays open.
   if (!pinned) hideHelp();
-  else if (isTouch && !clickTriggerFor(target)) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  else if (isTouch && !triggerFor(target)) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
 }, true);
 document.addEventListener('pointercancel', () => { outsideTouch = null; }, true);
 document.addEventListener('pointerup', event => {
@@ -275,7 +271,7 @@ document.addEventListener('pointerover', event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
   if (popover?.contains(target)) { clearTimeout(closeTimer); closeTimer = undefined; return; }
-  const trigger = hoverTriggerFor(target);
+  const trigger = triggerFor(target);
   if (!trigger) return;
   clearTimeout(closeTimer); closeTimer = undefined;
   if (activeTrigger === trigger && isPopoverOpen()) return;
@@ -288,10 +284,10 @@ document.addEventListener('pointerout', event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
   const fromPopover = !!popover?.contains(target);
-  const fromTrigger = hoverTriggerFor(target);
+  const fromTrigger = triggerFor(target);
   if (!fromPopover && !fromTrigger) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-  if (related && (popover?.contains(related) || (activeTrigger && hoverTriggerFor(related) === activeTrigger))) return;
+  if (related && (popover?.contains(related) || (activeTrigger && triggerFor(related) === activeTrigger))) return;
   clearTimeout(openTimer); openTimer = undefined;
   if (!activeTrigger) return;
   clearTimeout(closeTimer);
@@ -299,7 +295,7 @@ document.addEventListener('pointerout', event => {
 });
 document.addEventListener('click', event => {
   const target = event.target instanceof Element ? event.target : null;
-  const trigger = clickTriggerFor(target);
+  const trigger = triggerFor(target);
   if (trigger) {
     if (activeTrigger === trigger && pinned) hideHelp();
     else openHelp(trigger, true);
@@ -311,7 +307,7 @@ document.addEventListener('focusin', event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
   if (popover?.contains(target)) return;
-  const trigger = clickTriggerFor(target);
+  const trigger = triggerFor(target);
   if (trigger) {
     if (activeTrigger === trigger) return;
     if (target === trigger && trigger.matches(':focus-visible')) { openHelp(trigger, false); return; }
@@ -321,7 +317,7 @@ document.addEventListener('focusin', event => {
 document.addEventListener('focusout', event => {
   if (!activeTrigger || pinned) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
-  if (related && (popover?.contains(related) || clickTriggerFor(related) === activeTrigger)) return;
+  if (related && (popover?.contains(related) || triggerFor(related) === activeTrigger)) return;
   hideHelp();
 });
 document.addEventListener('keydown', event => {
