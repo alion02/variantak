@@ -272,11 +272,14 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
   const x = (width - (label + board + 1.75 * board / size) * SCALE) / 2, y = (height - (top + board + bottom) * SCALE) / 2;
   // The turn strip and the grid share the middle column, which starts after the rank labels.
   const column = x + L, gridTop = y + top * SCALE;
+  // The Thue-Morse order sits between the flat counts and the grid, so everything above makes way.
+  const order = settings.order === 'thue-morse' && !state.result ? B / 20 : 0;
+  const namesTop = gridTop - 2.2 * F - order, clocksTop = namesTop - clockHeight * SCALE;
   const axisPaint = paint(theme.secondaryDark ? colors.textLight : colors.textDark);
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
 
   if (clocks) {
-    const em = Math.max(11, 0.72 * font) * SCALE, clockTop = gridTop - (2.2 * F + clockHeight * SCALE);
+    const em = Math.max(11, 0.72 * font) * SCALE;
     for (const color of ['W', 'B'] as const) {
       const n = color === 'W' ? 1 : 2, display = clocks[color];
       const whole = !display ? '\u2014' : display.tenth !== undefined ? `${display.secs}.`
@@ -285,8 +288,8 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
       const textPaint = paint(theme[`player${n}Dark`] ? colors.textLight : colors.textDark);
       const boxWidth = 1.1 * em + textWidth(whole, em) + textWidth(tenth, 0.72 * em);
       const left = color === 'W' ? column : column + B - boxWidth;
-      const textY = clockTop + (clockHeight * SCALE - em) / 2 + baseline(em, em);
-      canvas.rect(left, clockTop, boxWidth, clockHeight * SCALE, paint(colors[`player${n}`]));
+      const textY = clocksTop + (clockHeight * SCALE - em) / 2 + baseline(em, em);
+      canvas.rect(left, clocksTop, boxWidth, clockHeight * SCALE, paint(colors[`player${n}`]));
       canvas.text(whole, left + 0.55 * em, textY, em, textPaint, 'left', 'bold');
       canvas.text(tenth, left + 0.55 * em + textWidth(whole, em), textY, 0.72 * em, textPaint, 'left', 'bold');
     }
@@ -298,7 +301,7 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
   const bonus = { W: Math.max(0, -settings.komi), B: Math.max(0, settings.komi) };
   const sum = score.W + bonus.W + flats.B + bonus.B;
   const share = sum > 0 ? Math.max(100 / size, Math.min(100 - 100 / size, 100 * (flats.W + bonus.W) / sum)) : 50;
-  const namesTop = gridTop - 2.2 * F, small = 0.85 * F, namesY = namesTop + baseline(1.75 * F, small);
+  const small = 0.85 * F, namesY = namesTop + baseline(1.75 * F, small);
   const labelY = (top: number) => top + baseline(small, small);
   for (const color of ['W', 'B'] as const) {
     const n = color === 'W' ? 1 : 2, white = color === 'W';
@@ -320,18 +323,43 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
   const lit = (color: Color) => state.result ? 0 : turnless ? 0.7 : state.turn === color ? 1 : 0;
   canvas.rect(column, namesTop + 1.75 * F, B * share / 100, 0.45 * F, paint(colors.primary, lit('W')));
   canvas.rect(column + B * share / 100, namesTop + 1.75 * F, B * (100 - share) / 100, 0.45 * F, paint(colors.primary, lit('B')));
-  if (settings.order === 'thue-morse' && !state.result) {
+  if (order) {
     for (let offset = 0; offset < 20; offset++) {
-      const color = scheduledTurn(state.ply, state.turn, settings.order, offset);
-      canvas.rect(column + offset * B / 20, namesTop + 2.2 * F, B / 20, B / 20, paint(colors[color === 'W' ? 'player1' : 'player2']));
+      const color = scheduledTurn(state.ply, state.turn, 'thue-morse', offset);
+      canvas.rect(column + offset * B / 20, namesTop + 2.2 * F, B / 20, order, paint(colors[color === 'W' ? 'player1' : 'player2']));
     }
   }
-  canvas.text(`${Math.floor(state.ply / 2) + 1}.`, column + B + 0.875 * S, (gridTop - y - 1.3 * F) / 2 + labelY(y), small, axisPaint, 'center', 'semibold');
+  canvas.text(`${Math.floor(state.ply / 2) + 1}.`, column + B + 0.875 * S, (gridTop - clocksTop - 1.3 * F) / 2 + labelY(clocksTop), small, axisPaint, 'center', 'semibold');
 
   // Coordinates: ranks down the left edge, files along the bottom.
   for (let i = 0; i < size; i++) {
     canvas.text(String(size - i), x + L / 2, labelY(gridTop + (i + 0.5) * S - small / 2), small, axisPaint, 'center');
     canvas.text(coord({ x: i, y: 0 })[0], column + (i + 0.5) * S, labelY(gridTop + B + L / 2 - small / 2), small, axisPaint, 'center');
+  }
+
+  // Reserves: one strip per colour next to the grid, capstones at the far end, flats in a pile,
+  // and the count of stones below. Slots follow the starting reserve, so pieces keep their place.
+  // Drawn before the grid, which lies over them: the torus outline reaches into this area.
+  const reservesLeft = column + B, cardWidth = 0.875 * S;
+  canvas.rect(reservesLeft, gridTop, 2 * cardWidth, B, paint(colors.board3));
+  for (const color of ['W', 'B'] as const) {
+    const n = color === 'W' ? 1 : 2, start = sides[color];
+    const reserve = state.reserves?.[color] ?? { stones: 0, caps: 0 };
+    const capSlots = Math.min(MAX_CAPS, Math.max(reserve.caps, start.caps));
+    const capStep = capSlots > 1 ? Math.min(0.32, 1 / (capSlots - 1)) : 0;
+    const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + RAISE + 0.09 : 0;
+    const flatSlots = Math.min(MAX_FLATS, Math.max(reserve.stones, start.stones));
+    const room = size - capZone - STONE - (0.12 + RAISE + 0.14);
+    const flatStep = flatSlots > 1 ? Math.min(0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
+    const cx = reservesLeft + (color === 'W' ? 0.5 : 1.5) * cardWidth;
+    const shownCap = Math.min(reserve.caps, MAX_CAPS), shownFlat = Math.min(reserve.stones, MAX_FLATS);
+    for (let i = 0; i < shownFlat; i++) drawPiece(canvas, { color, kind: 'F' }, cx, gridTop + B - (0.12 + i * flatStep + STONE / 2) * S, S);
+    for (let i = 0; i < shownCap; i++) drawPiece(canvas, { color, kind: 'C' }, cx, gridTop + (capZone - 0.1 - i * capStep - STONE / 2) * S, S);
+    if (reserve.caps > 3) {
+      const size = Math.min(0.16 * S, 15 * SCALE), cy = gridTop + (capZone - 0.1 - (shownCap - 1) * capStep - STONE / 2) * S;
+      canvas.text(String(reserve.caps), cx, cy - size / 2 + baseline(size, size), size, paint(theme[`player${n}SpecialDark`] ? colors.textLight : colors.textDark), 'center', 'bold');
+    }
+    canvas.text(String(reserve.stones), cx, labelY(gridTop + B + L / 2 - small / 2), small, axisPaint, 'center');
   }
 
   canvas.rect(column, gridTop, B, B, paint(colors.board1));
@@ -397,10 +425,10 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
   // Pieces: lower pieces first across the whole board, since a stack may reach over the square behind it.
   const placed: { piece: Piece | 'duck'; z: number; x: number; y: number; small: boolean }[] = [];
   const counts: { p: Pos; n: number; ink: string }[] = [];
-  for (const [id, stack] of Object.entries(state.board)) {
-    if (!stack.length) continue;
-    const [col, row] = id.split(',').map(Number);
-    const page = { x: col, y: row };
+  // Squares go in the browser's order, not the board's, as that settles which of two equal layers is on top.
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    const page = { x: col, y: row }, id = key(page), stack = state.board[id];
+    if (!stack?.length) continue;
     const left = column + col * S, top = gridTop + (size - 1 - row) * S;
     const carry = Math.max(1, sides[stack[stack.length - 1].color].carry), buried = Math.max(0, stack.length - carry);
     const overflow = Math.max(0, stack.length - 10 - carry);
@@ -430,28 +458,5 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
     canvas.text(String(n), left + S - inset - 0.3 * countSize, bottom - countSize + baseline(countSize, countSize), countSize, paint(ink), 'right', 'bold');
   }
 
-  // Reserves: one strip per colour next to the grid, capstones at the far end, flats in a pile,
-  // and the count of stones below. Slots follow the starting reserve, so pieces keep their place.
-  const reservesLeft = column + B, cardWidth = 0.875 * S;
-  canvas.rect(reservesLeft, gridTop, 2 * cardWidth, B, paint(colors.board3));
-  for (const color of ['W', 'B'] as const) {
-    const n = color === 'W' ? 1 : 2, start = sides[color];
-    const reserve = state.reserves?.[color] ?? { stones: 0, caps: 0 };
-    const capSlots = Math.min(MAX_CAPS, Math.max(reserve.caps, start.caps));
-    const capStep = capSlots > 1 ? Math.min(0.32, 1 / (capSlots - 1)) : 0;
-    const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + RAISE + 0.09 : 0;
-    const flatSlots = Math.min(MAX_FLATS, Math.max(reserve.stones, start.stones));
-    const room = size - capZone - STONE - (0.12 + RAISE + 0.14);
-    const flatStep = flatSlots > 1 ? Math.min(0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
-    const cx = reservesLeft + (color === 'W' ? 0.5 : 1.5) * cardWidth;
-    const shownCap = Math.min(reserve.caps, MAX_CAPS), shownFlat = Math.min(reserve.stones, MAX_FLATS);
-    for (let i = 0; i < shownFlat; i++) drawPiece(canvas, { color, kind: 'F' }, cx, gridTop + B - (0.12 + i * flatStep + STONE / 2) * S, S);
-    for (let i = 0; i < shownCap; i++) drawPiece(canvas, { color, kind: 'C' }, cx, gridTop + (capZone - 0.1 - i * capStep - STONE / 2) * S, S);
-    if (reserve.caps > 3) {
-      const size = Math.min(0.16 * S, 15 * SCALE), cy = gridTop + (capZone - 0.1 - (shownCap - 1) * capStep - STONE / 2) * S;
-      canvas.text(String(reserve.caps), cx, cy - size / 2 + baseline(size, size), size, paint(theme[`player${n}SpecialDark`] ? colors.textLight : colors.textDark), 'center', 'bold');
-    }
-    canvas.text(String(reserve.stones), cx, labelY(gridTop + B + L / 2 - small / 2), small, axisPaint, 'center');
-  }
   return canvas.png();
 }
