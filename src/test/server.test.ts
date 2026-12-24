@@ -1157,7 +1157,7 @@ test('serves all browser modules and resolves clocks without a client move', asy
   assert.equal(ended.status, 'finished');
 });
 
-test('link embeds describe public games and show their board without leaking private or fogged ones', async t => {
+test('link embeds describe public games and show their board without leaking private ones', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
   await a('/api/account', 'PATCH', { name: 'Ann "<b>" $&' });
@@ -1172,7 +1172,7 @@ test('link embeds describe public games and show their board without leaking pri
     const png = await fetch(`${f.origin()}${image.pathname}${image.search}`);
     assert.equal(png.headers.get('content-type'), 'image/png');
     const bytes = Buffer.from(await png.arrayBuffer());
-    assert.deepEqual([bytes.toString('latin1', 1, 4), bytes.readUInt32BE(16), bytes.readUInt32BE(20)], ['PNG', 1200, 630]);
+    assert.deepEqual([bytes.toString('latin1', 1, 4), bytes.readUInt32BE(16), bytes.readUInt32BE(20)], ['PNG', 1200, 1200]);
     return { title: tag('og:title'), description: tag('og:description'), image: image.pathname + image.search };
   }
   async function room(setup: Settings, options: object = {}) {
@@ -1200,12 +1200,15 @@ test('link embeds describe public games and show their board without leaking pri
   foggy.sides.W.fog = foggy.sides.B.fog = 'on';
   const fog = await room(foggy);
   await b(`${fog.game}/join`, 'POST', {});
+  // Fog is not hidden in the picture: a public fog game is shown whole, as a spectator sees it.
   const hidden = await embed(fog.page);
   assert.match(hidden.description, /fog of war/);
   await a(`${fog.game}/action`, 'POST', { action: flat(0) });
-  assert.deepEqual(await embed(fog.page), hidden);
+  const shown = await embed(fog.page);
+  assert.match(shown.description, /fog of war/);
+  assert.notEqual(shown.image, hidden.image);
   await a(`${fog.game}/resign`, 'POST', {});
-  assert.notEqual((await embed(fog.page)).image, hidden.image);
+  assert.notEqual((await embed(fog.page)).image, shown.image);
 
   const review = await room(settings(), { visibility: 'review' });
   await b(`${review.game}/join`, 'POST', {});
@@ -1214,6 +1217,27 @@ test('link embeds describe public games and show their board without leaking pri
   for (const { id, page } of [review, invite, local, { id: 'A'.repeat(24), page: `/game/${'A'.repeat(24)}` }]) {
     assert.deepEqual(await embed(page), site);
     assert.equal((await fetch(`${f.origin()}/embed/${id}.png`)).status, 404);
+  }
+});
+
+test('crawlers are not given accounts', async t => {
+  const f = await fixture(t);
+  const { id } = await f.browser()<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
+  const accounts = () => {
+    const db = new DatabaseSync(f.file, { readOnly: true });
+    try { return Number(db.prepare('SELECT count(*) AS n FROM accounts').get()?.n); }
+    finally { db.close(); }
+  };
+  // Accounts are made only for the API that the page's own script calls, never for what a crawler reads.
+  const before = accounts();
+  const visits = [['GET', '/'], ['HEAD', '/'], ['GET', '/new'], ['GET', `/game/${id}`], ['HEAD', `/game/${id}`], ['GET', '/nope'],
+    ['GET', '/robots.txt'], ['GET', '/favicon.ico'], ['GET', '/embed.png'], ['HEAD', '/embed.png'], ['GET', `/embed/${id}.png`],
+    ['GET', `/embed/${'A'.repeat(24)}.png`], ['GET', '/api/ping']] as const;
+  for (const [method, path] of visits) {
+    const res = await fetch(`${f.origin()}${path}`, { method, headers: { 'User-Agent': 'crawler' } });
+    await res.arrayBuffer();
+    assert.equal(res.headers.get('set-cookie'), null, path);
+    assert.equal(accounts(), before, path);
   }
 });
 

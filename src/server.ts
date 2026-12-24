@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { boardImage, type Scene } from './board-image.js';
+import { clockDisplay } from './clock.js';
 import { embedTags, gameEmbed, pageEmbed, showcase } from './embed.js';
 import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, sameFlights, settleKungFu, submitKungFu } from './kungfu.js';
 import type { Action, Color, Pos, Settings, SpreadView, State } from './rules.js';
@@ -118,12 +119,12 @@ function checkOrigin(req: IncomingMessage): void {
   }
 }
 
-function localActor(game: Game): Color | undefined {
+function localActor(game: Pick<Game, 'settings' | 'state' | 'status' | 'choices'>): Color | undefined {
   if (game.status !== 'live') return;
   if (game.settings.order === 'simultak') return colors.find(color => !game.choices?.[color]);
   if (game.settings.order !== 'kung-fu') return game.state.turn;
 }
-function running(game: Game): Color[] {
+function running(game: Pick<Game, 'settings' | 'state' | 'status' | 'local' | 'choices' | 'clocks'>): Color[] {
   if (!game.clocks || game.status !== 'live') return [];
   const active = game.settings.order === 'simultak' ? (game.local ? [localActor(game)] : colors.filter(c => !game.choices?.[c]))
     : game.settings.order === 'kung-fu' ? colors : [game.state.turn];
@@ -551,7 +552,7 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       mine: !!account && gameRole(row, account) !== 'spectator', invited: !!account && row.invite === account.id
     };
   }
-  function summary(game: Omit<Game, 'history'>, account?: Account) {
+  function playersOf(game: Pick<Game, 'seats'>): Partial<Record<Color, string>> {
     const players: Partial<Record<Color, string>> = {};
     for (const c of colors) {
       const seat = game.seats[c];
@@ -560,9 +561,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         if (name !== undefined) players[c] = name;
       }
     }
+    return players;
+  }
+  function summary(game: Omit<Game, 'history'>, account?: Account) {
     const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
     return {
-      id: game.id, players, settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
+      id: game.id, players: playersOf(game), settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
       mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id
     };
   }
@@ -687,20 +691,23 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (!meta || !canView(meta.game, account)) throw new RequestError('Game not found', 404);
     return meta;
   }
-  /** Link embeds are for whoever has the link: only games anyone may open, and nothing that fog hides from a player. */
+  /** Link embeds are for whoever has the link, so they show only games anyone may open. */
   function linkedGame(gameId: string): Omit<Game, 'history'> | undefined {
     const game = isGameId(gameId) ? liveGames.get(gameId) ?? store.getGameMeta(gameId)?.game : undefined;
     return game && isPublic(game) ? game : undefined;
   }
-  function embedScene({ settings, state, status, runtime }: Omit<Game, 'history'>): Scene {
-    if (status !== 'finished' && isFog(settings)) return { settings };
-    return { settings, state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state };
+  /** The whole position, as a spectator sees it, with the clocks as they stand right now. */
+  function embedScene(game: Omit<Game, 'history'>): Scene {
+    const { settings, state, runtime, clocks, clockAt } = game;
+    const now = Date.now(), busy = running(game);
+    return {
+      settings, names: playersOf(game), state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state,
+      ...(clocks ? { clocks: Object.fromEntries(colors.map(c => [c, clockDisplay(clocks[c], clockAt, now, busy.includes(c))])) } : {}),
+    };
   }
-  const sceneKey = ({ settings: { size, holes, order, sides }, state }: Scene) => createHash('sha256').update(JSON.stringify([
-    size, holes, order, colors.map(c => [sides[c].torus, sides[c].carry]),
-    state && [state.board, state.duck, state.reserves, state.last, state.turn, state.result],
-  ])).digest('base64url').slice(0, 12);
+  const sceneKey = (scene: Scene) => createHash('sha256').update(JSON.stringify(scene)).digest('base64url').slice(0, 12);
   const defaultScene = showcase();
+  const defaultImage = `/embed.png?v=${sceneKey(defaultScene)}`;
   const images = new Map<string, Promise<Buffer>>();
   /** Drawing is quick but runs beside live games, so links that many people see are drawn once. */
   function embedImage(scene: Scene): Promise<Buffer> {
@@ -714,9 +721,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function pageHead(req: IncomingMessage, path: string): string {
     const gameId = /^\/game\/([^/]+)\/*$/.exec(path)?.[1];
     const game = gameId ? linkedGame(gameId) : undefined;
+    const info = game && summary(game);
     // Sites keep the image they saw at an address, so each position gets its own.
-    const image = game ? `/embed/${game.id}.png?v=${sceneKey(embedScene(game))}` : `/embed.png?v=${sceneKey(defaultScene)}`;
-    return embedTags({ imageAlt: 'A Tak board', ...(game ? gameEmbed(summary(game)) : pageEmbed(path.replace(/\/+$/, ''))), image },
+    const image = info ? `/embed/${info.id}.png?v=${sceneKey(embedScene(game))}` : defaultImage;
+    return embedTags({ imageAlt: 'A Tak board', ...(info ? gameEmbed(info) : pageEmbed(path.replace(/\/+$/, ''))), image },
       `${isSecure(req) ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`, path);
   }
   function create(input: Input, account: Account, now: number): Game {
