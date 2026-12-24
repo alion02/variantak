@@ -30,6 +30,8 @@ svg { flex-shrink: 0; vertical-align: middle; }
 ::-webkit-scrollbar-track { background: var(--ui-bg); }
 ::-webkit-scrollbar-thumb { background: var(--ui-border-strong); }
 
+:where([data-tip]:not(a)) { cursor: help; }
+
 /* Form controls carry no browser styling. Kept at zero specificity so components can restyle them. */
 :where(button, .button, input, select, textarea) { margin: 0; padding: 4px 8px; border: 1px solid var(--ui-border); border-radius: 0; outline: none; background: var(--ui-surface); color: var(--ui-text); font-family: inherit; font-size: inherit; }
 :where(button, .button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 10px; background: var(--ui-surface-2); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; line-height: 1.35; text-transform: uppercase; white-space: nowrap; cursor: pointer; user-select: none; }
@@ -133,7 +135,6 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .data-table .actions > * + * { margin-left: 4px; }
 .tags { display: flex; flex-wrap: wrap; gap: 3px; }
 .tag { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-strong); background: var(--ui-bg); font-size: 10px; letter-spacing: 0.04em; line-height: 1.5; text-transform: uppercase; white-space: nowrap; }
-.tag[title] { cursor: help; }
 .tag.accent { border-color: var(--ui-accent); color: var(--ui-accent); }
 .tag.warn { border-color: var(--ui-warn); color: var(--ui-warn); }
 #history-filter { width: 220px; }
@@ -202,6 +203,23 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-s
 .piece-switch { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .piece-switch button { padding-inline: 3px; }
 
+/* Tips. A mouse cannot reach one it opened, so it never gets in the way of what is under it. */
+.tip { position: fixed; z-index: 190; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 5px 8px; overflow: auto; border: 1px solid var(--ui-border-strong); background: var(--ui-surface-2); color: var(--ui-text); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+.tip.pinned { pointer-events: auto; }
+.tip-option { margin-top: 5px; color: var(--ui-muted); }
+.tip-option strong { color: var(--ui-text); }
+.tip-option[aria-current] strong { color: var(--ui-accent); }
+:is(label, span).tip-open, .tip-open > label, .data-table .tip-open > th { color: var(--ui-text); }
+.tag.tip-open { border-color: var(--ui-text); }
+@media (any-pointer: coarse) {
+  /* Without a hover to find them by, names that can be tapped for a tip are marked. Tags already look the part. */
+  label[data-tip], .hole-side [data-tip], [data-tip] > :is(label, th) { text-decoration: underline dotted var(--ui-border-strong); text-underline-offset: 3px; }
+  /* Their labels no longer toggle them, so checkboxes get a target of their own that fits a finger. */
+  .tag[data-tip], [data-tip] input[type=checkbox] { position: relative; }
+  .tag[data-tip]::before, [data-tip] input[type=checkbox]::before { content: ""; position: absolute; inset: -5px -2px; }
+  [data-tip] input[type=checkbox]::before { inset: -8px -6px -8px -24px; }
+}
+
 /* Dialog and toast */
 dialog { width: min(520px, 94vw); max-width: none; max-height: 88vh; padding: 0; overflow: auto; border: 1px solid var(--ui-border-strong); background: var(--ui-surface); color: var(--ui-text); }
 dialog.wide { width: min(680px, 94vw); }
@@ -210,7 +228,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
 .dialog-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .rules-table thead th:not(:first-child) { width: 26%; text-align: center; }
 .rules-table td { text-align: center; }
-.rules-table tbody tr[title] { cursor: help; }
 .shortcut-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: baseline; font-size: 12px; }
 .shortcut-grid dt { white-space: nowrap; }
 .shortcut-grid dd { color: var(--ui-muted); }

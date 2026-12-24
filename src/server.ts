@@ -412,7 +412,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string)
   const fileRoot = resolve(root, built ? 'dist' : 'public');
   const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
   if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|clock|rules|rule-help|ui|create|refresh|timeline|themes|network)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
+  if (built && (!/^\/dist\/(client|board|clock|rules|rule-help|tip|ui|create|refresh|timeline|themes|network)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
   const ext = extname(path);
   let content: Buffer;
   let type = mime[ext];

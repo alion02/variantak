@@ -1,6 +1,7 @@
 import { coord, defaultSettings, normalizeSettings, type Color, type Settings, type Side } from './rules.js';
 import { matchHelp, openingHelp, orderHelp, sideEnumHelp, sideFieldHelp, visibilityHelp, type OptionHelp } from './rule-help.js';
 import type { GameVisibility, Setup } from './store.js';
+import { setTip, tip } from './tip.js';
 import { $, anError, api, bindForm, errorText, esc, notify } from './ui.js';
 
 export type Preset = { name: string; settings: Settings };
@@ -18,16 +19,16 @@ export type CreateOptions = {
 
 const sizes = [3, 4, 5, 6, 7, 8, 9];
 const turnless = (order: string) => order === 'simultak' || order === 'kung-fu';
+// The browser draws the open list of a dropdown, so an option can only carry a native title. Tips read it from there.
 const options = (choices: [string | number, string][], current?: string | number, help?: Record<string, string>) => choices.map(([id, label]) => `<option value="${esc(id)}"${help?.[String(id)] ? ` title="${esc(help[String(id)])}"` : ''} ${String(id) === String(current) ? 'selected' : ''}>${esc(label)}</option>`).join('');
-const titleAttr = (text?: string) => text ? ` title="${esc(text)}"` : '';
 const field = (label: string, inner: string, attr = '', help?: string) => {
   const id = `field-${inner.match(/\bname="([\w-]+)"/)?.[1] ?? label.toLowerCase().replace(/\W+/g, '-')}`;
-  const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"`);
-  return `<div class="field-inline"${attr}${titleAttr(help)}><label for="${id}">${label}</label>${control}</div>`;
+  const control = inner.replace(/<(input|select|textarea)\b/, `<$1 id="${id}"${help ? ` aria-description="${esc(help)}"` : ''}`);
+  return `<div class="field-inline"${attr}${tip(help)}><label for="${id}">${label}</label>${control}</div>`;
 };
 const selectField = <T extends string>(label: string, name: string, choices: [T, string][], current: T, help: OptionHelp<T>, attr = '') => {
   const id = `field-${name}`;
-  return `<div class="field-inline"${attr}><label for="${id}"${titleAttr(help.label)}>${label}</label><select id="${id}" name="${name}"${titleAttr(help.options[current])}>${options(choices, current, help.options)}</select></div>`;
+  return `<div class="field-inline"${attr}${tip(help.label)}><label for="${id}">${label}</label><select id="${id}" name="${name}"${tip(help.options[current])}>${options(choices, current, help.options)}</select></div>`;
 };
 /** A number input with its own stepper buttons. The native spinners are hidden by the shared stylesheet. */
 const numberField = (label: string, name: string, value: number, min: number, max: number, step?: number, attr = '', help?: string) =>
@@ -119,13 +120,13 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         </div></div>
         <div class="panel"><div class="panel-head">Board &amp; start position</div><div class="panel-body">
           ${field('Board size', `<select name="size">${options(sizes.map(s => [s, `${s}x${s}`]), n)}</select>`, '', matchHelp.size)}
-          <div class="hole-row"><div class="hole-side"><span id="hole-count"${titleAttr(matchHelp.holes)}>Holes (${settings.holes.length})</span><button type="button" class="sm" id="clear-holes" aria-label="Clear holes">Clear</button></div>
-            <div class="hole-grid" role="group" aria-labelledby="hole-count" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" title="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
+          <div class="hole-row"><div class="hole-side"><span id="hole-count"${tip(matchHelp.holes)}>Holes (${settings.holes.length})</span><button type="button" class="sm" id="clear-holes" aria-label="Clear holes">Clear</button></div>
+            <div class="hole-grid" role="group" aria-labelledby="hole-count" style="--n:${n}">${Array.from({ length: n ** 2 }, (_, i) => { const x = i % n, y = n - 1 - Math.floor(i / n), k = `${x},${y}`; return `<button type="button" class="hole-cell" data-tip="${coord({ x, y })}" aria-label="Hole ${coord({ x, y })}" aria-pressed="${settings.holes.includes(k)}" data-hole="${k}"></button>`; }).join('')}</div></div>
           ${source ? check('source', 'Start from the selected game position', usingSource, matchHelp.source) : ''}
-          <div class="field"${titleAttr(matchHelp.tps)}><label for="field-tps">Start TPS (blank = empty, D = duck)</label><input id="field-tps" name="tps" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
+          <div class="field"${tip(matchHelp.tps)}><label for="field-tps">Start TPS (blank = empty, D = duck)</label><input id="field-tps" name="tps" aria-description="${esc(matchHelp.tps)}" spellcheck="false" autocomplete="off" placeholder="x${n}${`/x${n}`.repeat(n - 1)} 1 1" value="${esc(settings.tps)}"></div>
         </div></div>
       </div>
-      <div class="panel"><div class="panel-head"><span>Player rules</span><label class="head-check"${titleAttr(matchHelp.separate)}><input type="checkbox" name="separate"${separate ? ' checked' : ''}>Configure per color</label></div>
+      <div class="panel"><div class="panel-head"><span>Player rules</span><label class="head-check"${tip(matchHelp.separate)}><input type="checkbox" name="separate"${separate ? ' checked' : ''}>Configure per color</label></div>
         <div class="panel-body ${separate ? 'grid-2' : ''}">${sideFields(settings.sides.W, 'W', separate ? 'White' : 'White &amp; Black')}${separate ? sideFields(settings.sides.B, 'B', 'Black') : ''}</div></div>
       <div class="row-between form-bottom"><div class="form-error" role="alert">${esc(error)}</div><div class="row"><button type="button" id="reset-setup">Reset defaults</button><button type="submit" class="primary" id="create-verb">Create game</button></div></div>
     </form>`;
@@ -146,12 +147,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
       holeCount.textContent = `Holes (${holes.size})`;
       clearHoles.disabled = locked || holes.size === 0;
     };
-    const syncSelectTitle = (select: HTMLSelectElement) => {
-      const tip = select.selectedOptions[0]?.title;
-      if (tip) select.title = tip; else select.removeAttribute('title');
-    };
-    const titledSelects = form.querySelectorAll<HTMLSelectElement>('select[title]');
-    const syncSelectTitles = () => titledSelects.forEach(syncSelectTitle);
+    const syncSelectTip = (select: HTMLSelectElement) => setTip(select, select.selectedOptions[0].title);
+    const tippedSelects = form.querySelectorAll<HTMLSelectElement>('select[data-tip]');
     const displayConditional = () => {
       const isLocal = elem('local').checked;
       elem('opponent').disabled = isLocal;
@@ -172,7 +169,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         elem('tps').disabled = elem('source').checked;
         elem('size').disabled = elem('source').checked;
       }
-      syncSelectTitles();
+      tippedSelects.forEach(syncSelectTip);
       syncHoles();
     };
     function capture() {
@@ -268,7 +265,7 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     });
     form.addEventListener('input', () => persist());
     form.addEventListener('change', event => {
-      if (event.target instanceof HTMLSelectElement && event.target.hasAttribute('title')) syncSelectTitle(event.target);
+      if (event.target instanceof HTMLSelectElement && event.target.dataset.tip) syncSelectTip(event.target);
       persist();
     });
     // The first render only records the starting point; it is not a change.

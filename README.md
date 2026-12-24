@@ -29,6 +29,7 @@ For deployment, use `pnpm build` followed by `pnpm start`. The service serves bo
 - In Doubled and Thue-Morse games, if duck is enabled, move it only on the action that hands play to the opponent. In Thue-Morse, read the turn strip from left to right: the outlined square is the player to move in the position you are viewing.
 - Under fog, **Fog of war** can be **On** or **On (free probing)**. With free probing a blind placement that fails costs nothing: the turn, clocks, history and kung-fu placement cooldown stay unchanged. Use the **No fog / White view / Black view** button to switch fog views while watching a live fog game or reviewing a finished one.
 - Board theme and style, the visual toggles (rounded corners are off by default), saved presets and the last game setup follow the account. Sandbox analysis branches are temporary browser state.
+- Rule names and variant tags are explained on hover or, on a touchscreen, on a tap. There a tap on the name of a setting only explains it; use the control beside it to change it.
 - Game clocks sit above the flat count bar in timed games. They show tenths below one minute, and the running clock pulses every whole second starting at ten seconds remaining unless **Clock pulse on low time** is turned off in **Settings**.
 - The number next to the connection indicator is your round-trip time to Variantak. Turn on **Extended network statistics** in **Settings** to see recent average ping, jitter, failed probes, and room, server, and move timings on live online boards, including when spectating.
 
@@ -41,5 +42,6 @@ For busy kung-fu rooms, see [Diagnosing kung-fu lag](OPERATIONS.md#diagnosing-ku
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.
 - `src/server.ts`, `src/store.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
 - `src/client.ts`, `src/create.ts`, `src/board.ts`, `src/themes.ts` and `src/timeline.ts`: pages, game setup, board rendering and input, board themes, and review.
+- `src/rule-help.ts` and `src/tip.ts`: the rule explanations, and the tips that show them on hover or tap.
 
 The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. The board themes follow its color model; the interface uses the system monospace font.

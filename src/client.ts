@@ -8,6 +8,7 @@ import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, ty
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
+import { setTip, tip } from './tip.js';
 import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
 
 type Prefs = BoardPrefs & { timerHeartbeat: boolean; networkStats: boolean };
@@ -24,7 +25,7 @@ const openingLabels: Record<Settings['opening'], string> = { swap: 'Swap opening
 const openingTags: Record<Settings['opening'], string> = { swap: 'swap', none: 'no-swap', double: 'double', danish: 'danish', noedge: 'no-edge', pie: 'pie' };
 const defaultPrefs: Prefs = { theme: 'aaron', style: '', rounded: false, coords: true, lastMove: true, reserves: true, flatDiff: true, flip: false, turn: true, counts: true, roads: true, moveNumber: true, timerHeartbeat: true, networkStats: false };
 const toggles: [keyof Prefs, string][] = [['turn', 'Turn indicator'], ['flatDiff', 'Flat counts'], ['reserves', 'Piece reserves'], ['coords', 'Coordinates'], ['counts', 'Stack counts'], ['roads', 'Road connections'], ['lastMove', 'Last move highlight'], ['moveNumber', 'Move number'], ['rounded', 'Rounded corners'], ['flip', 'Flip board'], ['timerHeartbeat', 'Clock pulse on low time'], ['networkStats', 'Extended network statistics']];
-const tool = (id: string, name: string, svg: string) => `<button type="button" id="${id}" aria-label="${name}" title="${name}">${icon(svg)}</button>`;
+const tool = (id: string, name: string, svg: string) => `<button type="button" id="${id}" aria-label="${name}" data-tip="${name}">${icon(svg)}</button>`;
 const empty = (text: string) => `<div class="panel-body muted">${text}</div>`;
 const main = $('#main');
 const demo = openingDemo();
@@ -148,7 +149,7 @@ function tagEntries(s: Settings): { label: string; title: string }[] {
   });
   return list;
 }
-const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => `<span class="tag" title="${esc(t.title)}">${esc(t.label)}</span>`).join('')}</div>`;
+const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => `<span class="tag"${tip(t.title)}>${esc(t.label)}</span>`).join('')}</div>`;
 function gameTitle(g: GameSummary) {
   if (g.local) return 'Local game';
   if (g.players.W && g.players.B) return `${g.players.W} vs ${g.players.B}`;
@@ -161,7 +162,7 @@ function renderLobby(force = false) {
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
   const waiting = bootstrap ? '' : 'Loading…';
-  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent" title="Your open game.">you</span>' : g.invited ? ' <span class="tag warn" title="Direct invite for you.">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ` <span class="tag accent"${tip('Your open game.')}>you</span>` : g.invited ? ` <span class="tag warn"${tip('Direct invite for you.')}>invite</span>` : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g => `<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g, g.mine ? 'Open' : 'Watch', !!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
     <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
@@ -326,17 +327,17 @@ function shell() {
     <aside class="sidebar" aria-label="Table information">
       <section class="sidebar-section room-meta" aria-label="Game settings">
         <div class="table-tools">
-        ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" title="Copy game link">Link</button>' : ''}
-          <button type="button" id="room-rules" title="View game rules">Rules</button>
-          <button type="button" id="table-help" aria-label="How to play" title="How to play">Help</button>
+        ${!isSandbox && !game?.local ? '<button type="button" id="copy-room" aria-label="Copy game link" data-tip="Copy game link">Link</button>' : ''}
+          <button type="button" id="room-rules"${tip('View game rules')}>Rules</button>
+          <button type="button" id="table-help" aria-label="How to play" data-tip="How to play">Help</button>
         </div>
         <div id="room-tags"></div>
       </section>
       <section class="sidebar-section room-actions" id="room-actions" aria-label="Game actions" hidden>
         <div class="table-context" id="table-context" hidden>
           <button type="button" class="primary" id="join-room" hidden>Join game</button>
-          <button type="button" id="swap" title="Swap seats with White instead of placing a stone." hidden>Swap colors</button>
-          <button type="button" id="spectator-fog" title="Cycle fog view" hidden>No fog</button>
+          <button type="button" id="swap"${tip('Swap seats with White instead of placing a stone.')} hidden>Swap colors</button>
+          <button type="button" id="spectator-fog"${tip('Cycle fog view')} hidden>No fog</button>
           <button type="button" id="switch-local" hidden></button>
           <button type="button" id="reuse-position" hidden>New game from here</button>
         </div>
@@ -344,7 +345,7 @@ function shell() {
           <div class="undo-controls" id="undo-controls" role="group" aria-label="Undo" hidden>
             <button type="button" id="undo-main" data-undo="undo">Undo</button>
             <button type="button" data-undo="accept" hidden>Accept undo</button>
-            <button type="button" data-undo="decline" title="Keep playing from this position" hidden>Decline</button>
+            <button type="button" data-undo="decline"${tip('Keep playing from this position')} hidden>Decline</button>
           </div>
           <button type="button" class="danger" id="remove-room" hidden>Remove room</button>
           <button type="button" class="danger" id="resign" hidden>Resign</button>
@@ -609,8 +610,8 @@ function renderUndo() {
   const label = mode === 'cancel' ? 'Cancel undo' : mode === 'request' ? 'Request undo' : unit === 'round' ? 'Undo round' : 'Undo';
   mainButton.dataset.undo = mode;
   if (mainButton.textContent !== label) mainButton.textContent = label;
-  mainButton.title = mode === 'cancel' ? 'Undo requested — withdraw request' : mode === 'request' ? `Ask to take back the last ${unit}` : `Undo the last ${unit} (Ctrl/Cmd+Z)`;
-  accept.title = `Take back the last ${unit}`;
+  setTip(mainButton, mode === 'cancel' ? 'Undo requested — withdraw request' : mode === 'request' ? `Ask to take back the last ${unit}` : `Undo the last ${unit} (Ctrl/Cmd+Z)`);
+  setTip(accept, `Take back the last ${unit}`);
   mainButton.hidden = incoming;
   accept.hidden = decline.hidden = !incoming;
   mainButton.disabled = accept.disabled = decline.disabled = !available;
@@ -801,8 +802,9 @@ function updateHeader() {
   if (pill.textContent !== name) pill.textContent = name;
   const dot = $('#link-dot');
   dot.classList.toggle('online', online);
-  dot.title = online ? 'Connected' : 'Reconnecting';
-  dot.setAttribute('aria-label', dot.title);
+  const status = online ? 'Connected' : 'Reconnecting';
+  setTip(dot, status);
+  dot.setAttribute('aria-label', status);
   const mine = [...(bootstrap?.active ?? []), ...(bootstrap?.open ?? [])].filter(g => g.mine).slice(0, 4);
   const label = (g: GameSummary) => g.local ? 'Local' : g.status === 'open' ? 'Waiting' : `vs ${(g.players.W === account?.name ? g.players.B : g.players.W) ?? '-'}`;
   const tabs = mine.map(g => `<a class="nav-btn" href="/game/${encodeURIComponent(g.id)}" data-link data-game="${esc(g.id)}">${esc(label(g))}</a>`).join('');
@@ -828,16 +830,15 @@ function showRules(s: Settings) {
   type Value = string | number | boolean;
   const standard = defaultSettings(s.size);
   const display = (v: Value) => typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v).replace(/^[a-z]/, c => c.toUpperCase());
-  const titleAttr = (text?: string) => text ? ` title="${esc(text)}"` : '';
-  const cell = (value: Value, nonStandard: boolean, span = false, title?: string) => {
+  const cell = (value: Value, nonStandard: boolean, span = false, help?: string) => {
     const text = esc(display(value));
-    return `<td${span ? ' colspan="2"' : ''}${titleAttr(title)}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
+    return `<td${span ? ' colspan="2"' : ''}${tip(help)}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
   };
   const row = (label: string, white: Value, black: Value = white, help?: string, wHelp?: string, bHelp: string | undefined = wHelp, whiteNonStd = false, blackNonStd = whiteNonStd) => {
     const cells = white === black && wHelp === bHelp && whiteNonStd === blackNonStd
       ? cell(white, whiteNonStd, true, wHelp)
       : `${cell(white, whiteNonStd, false, wHelp)}${cell(black, blackNonStd, false, bHelp)}`;
-    return `<tr${titleAttr(help)}><th scope="row">${esc(label)}</th>${cells}</tr>`;
+    return `<tr${tip(help)}><th scope="row">${esc(label)}</th>${cells}</tr>`;
   };
   const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined) => {
     const white = value(s.sides.W), black = value(s.sides.B);

@@ -1437,9 +1437,9 @@ export class Board {
         sequence.push(COLORS[color]);
         strip.append(element('span', `p${PLAYER[color]}`));
       }
-      strip.title = `Thue-Morse turn order, starting with the current turn: ${sequence.join(', ')}`;
+      strip.dataset.tip = `Thue-Morse turn order, starting with the current turn: ${sequence.join(', ')}`;
       strip.setAttribute('role', 'img');
-      strip.setAttribute('aria-label', strip.title);
+      strip.setAttribute('aria-label', strip.dataset.tip);
       section.append(strip);
     }
     return section;
@@ -1481,7 +1481,7 @@ export class Board {
         const selected = mine && (kind === this.kind || kind === 'F' && this.kind === 'S');
         button.setAttribute('aria-pressed', String(selected));
         button.setAttribute('aria-label', `${COLORS[color]}: ${count}${unknown} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
-        button.title = kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
+        if (kind === 'F' && !button.disabled && this.canPlaceKind('S')) button.dataset.tip = 'Select flat; click again for wall';
         for (let i = 0; i < shown; i++) {
           const head = i === shown - 1;
           const stone = this.piece({ color, kind: head && selected && this.kind === 'S' ? 'S' : kind },

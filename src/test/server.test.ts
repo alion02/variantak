@@ -1131,7 +1131,7 @@ test('long live kung-fu history, queue and in-flight position survive incrementa
 test('serves all browser modules and resolves clocks without a client move', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
-  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/rule-help.js', '/dist/refresh.js', '/dist/timeline.js', '/dist/network.js']) {
+  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/rule-help.js', '/dist/tip.js', '/dist/refresh.js', '/dist/timeline.js', '/dist/network.js']) {
     const res = await fetch(`${f.origin()}${path}`);
     await res.arrayBuffer();
     assert.equal(res.status, 200, path);
