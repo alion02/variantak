@@ -8,7 +8,7 @@ import { applyAction, defaultSettings, formatTPS, settleFlights, type Action, ty
 import type { GameVisibility, Setup } from './store.js';
 import { BOARD_STYLES, resolveTheme, THEMES } from './themes.js';
 import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, resultText, sandboxSettings, Timeline, type Entry } from './timeline.js';
-import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, icon, notify, showDialog, type ApiTiming } from './ui.js';
+import { $, anError, api, ApiError, bindForm, dialog, errorText, esc, hideHelp, icon, notify, showDialog, type ApiTiming, type HelpSpec } from './ui.js';
 
 type Prefs = BoardPrefs & { timerHeartbeat: boolean; networkStats: boolean };
 type GameSummary = { id: string; players: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished'; result?: State['result']; created: number; local?: boolean; mine?: boolean; invited?: boolean };
@@ -148,7 +148,9 @@ function tagEntries(s: Settings): { label: string; title: string }[] {
   });
   return list;
 }
-const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => `<span class="tag" title="${esc(t.title)}">${esc(t.label)}</span>`).join('')}</div>`;
+const tagButton = (label: string, help: string, variant = '') =>
+  `<button type="button" class="tag${variant ? ` ${variant}` : ''}" aria-expanded="false" data-help-title="${esc(label)}" data-help="${esc(help)}">${esc(label)}</button>`;
+const tags = (settings: Settings) => `<div class="tags">${tagEntries(settings).map(t => tagButton(t.label, t.title)).join('')}</div>`;
 function gameTitle(g: GameSummary) {
   if (g.local) return 'Local game';
   if (g.players.W && g.players.B) return `${g.players.W} vs ${g.players.B}`;
@@ -160,8 +162,9 @@ function renderLobby(force = false) {
   const nextKey = page + JSON.stringify([!!bootstrap, active, open]);
   if (!force && lastListKey === nextKey) return;
   lastListKey = nextKey;
+  if (page === 'lobby') hideHelp();
   const waiting = bootstrap ? '' : 'Loading…';
-  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ' <span class="tag accent" title="Your open game.">you</span>' : g.invited ? ' <span class="tag warn" title="Direct invite for you.">invite</span>' : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
+  const openRows = open.map(g => `<tr><td>${esc(g.players.W || g.players.B || '-')}${g.mine ? ` ${tagButton('you', 'Your open game.', 'accent')}` : g.invited ? ` ${tagButton('invite', 'Direct invite for you.', 'warn')}` : ''}</td><td>${g.players.W ? 'White' : 'Black'}</td><td>${tags(g.settings)}</td><td class="actions">${g.mine ? `${gameLink(g, 'Open')}<button type="button" class="sm danger" data-remove="${esc(g.id)}">Remove</button>` : `${gameLink(g, 'View')}<button type="button" class="sm primary" data-join="${esc(g.id)}">Join</button>`}</td></tr>`).join('');
   const liveRows = active.map(g => `<tr><td>${esc(gameTitle(g))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g, g.mine ? 'Open' : 'Watch', !!g.mine)}</td></tr>`).join('');
   main.innerHTML = `<div class="page-wrap">
     <div class="row-between"><a class="button primary" href="/new" data-link>+ New game</a></div>
@@ -201,6 +204,7 @@ function mountHistory() {
     selectPage(0);
   };
   function showResult({ games, total, hasMore }: ArchivePage, offset: number) {
+    hideHelp();
     head.textContent = `Finished games (${total})`;
     const pages = offset || hasMore ? `<div class="panel-body row"><button type="button" id="history-prev"${offset ? '' : ' disabled'}>Previous</button><span>${offset + 1}–${offset + games.length} of ${total}</span><button type="button" id="history-next"${hasMore ? '' : ' disabled'}>Next</button></div>` : '';
     list.innerHTML = games.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>White</th><th>Black</th><th>Result</th><th>Variants</th><th></th></tr></thead><tbody>${games.map(g => `<tr><td class="nowrap">${new Date(g.created).toISOString().slice(0, 10)}</td><td>${esc(g.local ? 'Local' : g.players.W ?? '-')}</td><td>${esc(g.local ? 'Local' : g.players.B ?? '-')}</td><td>${esc(resultText(g.result, g.local ? undefined : g.players))}</td><td>${tags(g.settings)}</td><td class="actions">${gameLink(g, 'Review')}</td></tr>`).join('')}</tbody></table></div>${pages}` : empty(historyMine || historyQuery.trim() ? 'No games match.' : 'No finished games yet.');
@@ -643,7 +647,11 @@ function switchColor(g: GameView): Color | undefined {
 function renderRoomControls() {
   const meta = $('#room-tags');
   const summary = tags(boardSettings());
-  if (meta.dataset.content !== summary) { meta.innerHTML = summary; meta.dataset.content = summary; }
+  if (meta.dataset.content !== summary) {
+    if (meta.querySelector('[aria-expanded="true"]')) hideHelp();
+    meta.innerHTML = summary;
+    meta.dataset.content = summary;
+  }
   renderUndo();
   const g = game;
   if (g) {
@@ -828,16 +836,31 @@ function showRules(s: Settings) {
   type Value = string | number | boolean;
   const standard = defaultSettings(s.size);
   const display = (v: Value) => typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v).replace(/^[a-z]/, c => c.toUpperCase());
-  const titleAttr = (text?: string) => text ? ` title="${esc(text)}"` : '';
-  const cell = (value: Value, nonStandard: boolean, span = false, title?: string) => {
+  const cell = (value: Value, nonStandard: boolean, span = false) => {
     const text = esc(display(value));
-    return `<td${span ? ' colspan="2"' : ''}${titleAttr(title)}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
+    return `<td${span ? ' colspan="2"' : ''}>${nonStandard ? `<strong>${text}</strong>` : text}</td>`;
   };
-  const row = (label: string, white: Value, black: Value = white, help?: string, wHelp?: string, bHelp: string | undefined = wHelp, whiteNonStd = false, blackNonStd = whiteNonStd) => {
+  const row = (label: string, white: Value, black: Value = white, help?: string, wHelp?: string, bHelp: string | undefined = wHelp, whiteNonStd = false, blackNonStd = whiteNonStd, code?: string) => {
     const cells = white === black && wHelp === bHelp && whiteNonStd === blackNonStd
-      ? cell(white, whiteNonStd, true, wHelp)
-      : `${cell(white, whiteNonStd, false, wHelp)}${cell(black, blackNonStd, false, bHelp)}`;
-    return `<tr${titleAttr(help)}><th scope="row">${esc(label)}</th>${cells}</tr>`;
+      ? cell(white, whiteNonStd, true)
+      : `${cell(white, whiteNonStd)}${cell(black, blackNonStd)}`;
+    const hasHelp = Boolean(help || wHelp || bHelp || code);
+    let labelHtml = esc(label);
+    if (hasHelp) {
+      const spec: HelpSpec = { title: label, body: help, code };
+      if (wHelp || bHelp) {
+        if (white === black && wHelp === bHelp) {
+          spec.items = wHelp ? [{ label: display(white), text: wHelp, active: true }] : undefined;
+        } else {
+          spec.items = [
+            ...(wHelp ? [{ label: `White (${display(white)})`, text: wHelp, active: true }] : []),
+            ...(bHelp ? [{ label: `Black (${display(black)})`, text: bHelp, active: true }] : []),
+          ];
+        }
+      }
+      labelHtml = `<button type="button" class="rule-row-trigger" aria-expanded="false" data-help-spec="${esc(JSON.stringify(spec))}">${esc(label)}</button>`;
+    }
+    return `<tr${hasHelp ? ' data-help-row' : ''}><th scope="row">${labelHtml}</th>${cells}</tr>`;
   };
   const perSide = (label: string, value: (side: Side) => Value, help?: string, cellHelp?: (side: Side) => string | undefined) => {
     const white = value(s.sides.W), black = value(s.sides.B);
@@ -847,7 +870,7 @@ function showRules(s: Settings) {
   const rows = [
     row('Board size', `${s.size}x${s.size}`, undefined, matchHelp.size),
     ...(s.holes.length ? [row('Holes', holeNames(s.holes).join(', '), undefined, matchHelp.holes, undefined, undefined, true)] : []),
-    ...(s.tps ? [row('Start TPS', 'Custom', undefined, matchHelp.tps, s.tps, undefined, true)] : []),
+    ...(s.tps ? [row('Start TPS', 'Custom', undefined, matchHelp.tps, undefined, undefined, true, true, s.tps)] : []),
     row('Turn order', orderLabels[s.order], undefined, orderHelp.label, orderHelp.options[s.order], undefined, s.order !== standard.order),
     row('Opening', openingLabels[s.opening], undefined, openingHelp.label, openingHelp.options[s.opening], undefined, s.opening !== standard.opening),
     row('Komi', s.komi, undefined, matchHelp.komi, komiDescription(s.komi), undefined, s.komi !== standard.komi),
@@ -997,6 +1020,7 @@ async function adjustWake() {
   finally { wakePending = false; }
 }
 function route() {
+  hideHelp();
   board?.destroy(); board = undefined; preview?.destroy(); preview = undefined;
   renderMoves = undefined;
   refreshHistory = undefined;
