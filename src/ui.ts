@@ -178,16 +178,15 @@ function openHelp(trigger: HTMLElement, pin: boolean) {
   const spec = resolveHelp(trigger);
   if (!spec) { hideHelp(); return; }
   const el = ensurePopover();
-  if (!supportsPopover) {
-    const host = dialog.open ? dialog : document.body;
-    if (el.parentElement !== host) host.append(el);
-  }
+  const host = dialog.open ? dialog : document.body;
+  if (el.parentElement !== host) host.append(el);
   if (activeTrigger && activeTrigger !== trigger) {
     activeTrigger.setAttribute('aria-expanded', 'false');
     activeTrigger.removeAttribute('aria-describedby');
   }
   activeTrigger = trigger;
   pinned = pin;
+  el.classList.toggle('pinned', pin);
   trigger.setAttribute('aria-expanded', 'true');
   trigger.setAttribute('aria-describedby', popoverId);
   renderPopoverContent(el, spec);
@@ -212,11 +211,13 @@ export function hideHelp() {
   }
   pinned = false;
   if (popover) {
+    popover.classList.remove('pinned');
     if (supportsPopover) {
       if (popover.matches(':popover-open')) popover.hidePopover();
     } else {
       popover.hidden = true;
     }
+    if (popover.parentElement !== document.body) document.body.append(popover);
   }
 }
 export function syncHelp() {
@@ -254,6 +255,7 @@ document.addEventListener('pointerdown', event => {
   pressedTrigger = null;
   if (!activeTrigger) return;
   const target = event.target instanceof Element ? event.target : null;
+  if (pinned && popover?.contains(target)) return;
   const trigger = triggerFor(target);
   if (trigger === activeTrigger) {
     pressedTrigger = trigger;
@@ -305,11 +307,12 @@ document.addEventListener('click', event => {
     else openHelp(trigger, true);
     return;
   }
-  if (activeTrigger) hideHelp();
+  if (activeTrigger && !(pinned && popover?.contains(target))) hideHelp();
 });
 document.addEventListener('focusin', event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
+  if (pinned && popover?.contains(target)) return;
   const trigger = triggerFor(target);
   if (trigger) {
     if (activeTrigger === trigger) return;
@@ -333,8 +336,9 @@ document.addEventListener('keydown', event => {
     if (restore) prev.focus({ preventScroll: true });
   }
 }, true);
-document.addEventListener('scroll', () => {
+document.addEventListener('scroll', event => {
   if (!activeTrigger) return;
+  if (pinned && event.target instanceof Node && popover?.contains(event.target)) return;
   if (pinned) scheduleReposition();
   else hideHelp();
 }, true);
