@@ -41,7 +41,11 @@ For busy kung-fu rooms, see [Diagnosing kung-fu lag](OPERATIONS.md#diagnosing-ku
 - `src/rules.ts`: shared rules, move validation, TPS, roads and fog visibility.
 - `src/server.ts`, `src/store.ts` and `src/kungfu.ts`: persistence, accounts, lobbies, game authority, timer/event handling and per-view visibility.
 - `src/embed.ts` and `src/board-image.ts`: titles, descriptions and board pictures for link embeds.
-- `src/font.ts` and `src/font-glyphs.ts`: the text drawn on those pictures, with the outlines `scripts/extract-glyphs.mjs` extracts from DejaVu Sans Mono.
+- `public/index.html` and `vite.config.mjs`: browser entry and build. `scripts/embed-font.mjs` uses fontkit at build time to turn the bundled web fonts into outlines for `src/font.ts`, the PNG text renderer.
 - `src/client.ts`, `src/create.ts`, `src/board.ts`, `src/themes.ts` and `src/timeline.ts`: pages, game setup, board rendering and input, board themes, and review.
 
-The local PTN-Ninja checkout is a reference for interactions and is not required to build or run Variantak. The board themes follow its color model; the interface uses the system monospace font.
+The board themes follow PTN-Ninja's color model. A local checkout is not required to build or run Variantak.
+
+## Font
+
+The UI and link previews use **IBM Plex Mono** (400, 600 and 700). It keeps coordinates, move lists and clocks aligned without relying on a platform-specific font. The unmodified complete WOFF2 files in `public/fonts/` come from [`@ibm/plex-mono` 2.5.0](https://www.npmjs.com/package/@ibm/plex-mono/v/2.5.0), `fonts/complete/woff2/`. Copyright © 2017 IBM Corp. The [SIL Open Font License 1.1](public/fonts/OFL.txt) permits commercial use and bundling; keep the license with the fonts. The build includes it alongside the hashed files. There are no third-party font requests.

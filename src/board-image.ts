@@ -314,7 +314,7 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
     const count = !extra ? String(flats[color]) : white ? `${extra}+${flats.W}` : `${flats.B}+${extra}`;
     const countWidth = textWidth(count, small);
     canvas.text(ellipsize(names?.[color] || COLORS[color], small, width - 0.9 * F - 0.5 * F - countWidth),
-      white ? left + 0.45 * F : left + width - 0.45 * F, namesY, small, textPaint, white ? 'left' : 'right', 'bold', left, left + width);
+      white ? left + 0.45 * F : left + width - 0.45 * F, namesY, small, textPaint, white ? 'left' : 'right', 'semibold', left, left + width);
     canvas.text(count, white ? left + width - 0.45 * F : left + 0.45 * F, namesY, small, textPaint, white ? 'right' : 'left', 'bold', left, left + width);
   }
   const lit = (color: Color) => state.result ? 0 : turnless ? 0.7 : state.turn === color ? 1 : 0;
@@ -326,7 +326,7 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
       canvas.rect(column + offset * B / 20, namesTop + 2.2 * F, B / 20, B / 20, paint(colors[color === 'W' ? 'player1' : 'player2']));
     }
   }
-  canvas.text(`${Math.floor(state.ply / 2) + 1}.`, column + B + 0.875 * S, (gridTop - y - 1.3 * F) / 2 + labelY(y), small, axisPaint, 'center', 'bold');
+  canvas.text(`${Math.floor(state.ply / 2) + 1}.`, column + B + 0.875 * S, (gridTop - y - 1.3 * F) / 2 + labelY(y), small, axisPaint, 'center', 'semibold');
 
   // Coordinates: ranks down the left edge, files along the bottom.
   for (let i = 0; i < size; i++) {

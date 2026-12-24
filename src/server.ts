@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
-import { extname, resolve, sep } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { boardImage, type Scene } from './board-image.js';
 import { clockDisplay } from './clock.js';
@@ -409,27 +409,46 @@ function initialFrom(game: Pick<Game, 'settings'>, entry: History | undefined, s
 
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webp': 'image/webp'
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2',
 };
+// Load one complete release at startup. Only the assets named by Vite are public;
+// never resolve a request against the directory containing server code and tests.
+const template = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const manifest: Record<string, { file: string; css?: string[]; assets?: string[] }> =
+  JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+const assets = new Map<string, Buffer>();
+for (const { file, css = [], assets: files = [] } of Object.values(manifest)) {
+  for (const name of [file, ...css, ...files]) {
+    if (name.startsWith('assets/') && !assets.has('/' + name)) assets.set('/' + name, readFileSync(new URL(name, import.meta.url)));
+  }
+}
+
 function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string, head: () => string): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new RequestError('Not found', 404);
-  const built = pathname.startsWith('/dist/');
-  const fileRoot = resolve(root, built ? 'dist' : 'public');
-  const path = resolve(fileRoot, `.${built ? pathname.slice(5) : pathname}`);
-  if (path !== fileRoot && !path.startsWith(fileRoot + sep)) throw new RequestError('Not found', 404);
-  if (built && (!/^\/dist\/(client|board|clock|rules|rule-help|ui|create|refresh|timeline|themes|network)\.js$/.test(pathname))) throw new RequestError('Not found', 404);
-  const ext = extname(path);
-  let content: Buffer;
-  let type = mime[ext];
-  try { content = readFileSync(path); }
-  catch {
-    if (built || (ext && !pathname.startsWith('/game/') && !pathname.startsWith('/games/'))) throw new RequestError('Not found', 404);
-    content = Buffer.from(readFileSync(resolve(fileRoot, 'index.html'), 'utf8').replace('<!-- head -->', head));
-    type = mime['.html'];
+  // Older entry pages and the deployment smoke check still use this URL.
+  if (pathname === '/dist/client.js') {
+    res.writeHead(302, { Location: '/' + manifest['index.html'].file, 'Cache-Control': 'no-store' });
+    res.end();
+    return;
   }
-  res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Content-Length': content.length });
+  const asset = assets.get(pathname);
+  if (!asset && (/^\/(assets|dist)(\/|$)/.test(pathname) ||
+    (extname(pathname) && pathname !== '/index.html' && !/^\/games?\//.test(pathname)))) throw new RequestError('Not found', 404);
+  const content = asset ?? Buffer.from(template.replace('<!-- head -->', head));
+  res.writeHead(200, {
+    'Content-Type': asset ? mime[extname(pathname)] ?? 'application/octet-stream' : mime['.html'],
+    'Cache-Control': asset ? 'public, max-age=31536000, immutable' : 'no-store',
+    'Content-Length': content.length,
+  });
   res.end(req.method === 'HEAD' ? undefined : content);
 }
+
+// A position may be unchanged across releases even when its artwork or font changed.
+const artwork = createHash('sha256');
+for (const file of ['board-image.js', 'font.js', 'embed-font.json', 'themes.js']) {
+  artwork.update(readFileSync(new URL(file, import.meta.url)));
+}
+const sceneKey = (scene: Scene) => artwork.copy().update(JSON.stringify(scene)).digest('base64url').slice(0, 12);
 
 export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(root, 'data'), 'store.json')) {
   const store = new Store(dataFile);
@@ -700,12 +719,16 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function embedScene(game: Omit<Game, 'history'>): Scene {
     const { settings, state, runtime, clocks, clockAt } = game;
     const now = Date.now(), busy = running(game);
+    // Only visible digits belong in the image key, not heartbeat phase or time to the next tick.
+    const display = clocks && Object.fromEntries(colors.map(c => {
+      const { secs, tenth } = clockDisplay(clocks[c], clockAt, now, busy.includes(c));
+      return [c, { secs, tenth }];
+    }));
     return {
       settings, names: playersOf(game), state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state,
-      ...(clocks ? { clocks: Object.fromEntries(colors.map(c => [c, clockDisplay(clocks[c], clockAt, now, busy.includes(c))])) } : {}),
+      clocks: display,
     };
   }
-  const sceneKey = (scene: Scene) => createHash('sha256').update(JSON.stringify(scene)).digest('base64url').slice(0, 12);
   const defaultScene = showcase();
   const defaultImage = `/embed.png?v=${sceneKey(defaultScene)}`;
   const images = new Map<string, Promise<Buffer>>();

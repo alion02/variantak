@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "build": "tsc",
+    "build": "vite build && tsc",
     "dev": "pnpm build && node dist/server.js",
     "start": "node dist/server.js",
     "test": "pnpm build && node --test dist/test/*.test.js",
@@ -14,6 +14,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
-    "typescript": "^5.9.3"
+    "fontkit": "^3.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5"
   }
 }

@@ -49,13 +49,18 @@ const against = args.against && JSON.parse(readFileSync(args.against, 'utf8'));
 if (against) assert.equal(against.scenario, scenario, 'Cannot compare different workloads');
 const binary = chromiumPath();
 function git(...argv) { return execFileSync('git', argv, { cwd: root, maxBuffer: 32 << 20 }); }
-function stage(dir) {
+async function stage(dir) {
   const files = ['src', 'public', 'tsconfig.json', 'package.json']; // Never copy data, .git, dist or an entire checkout.
   const sha = git('rev-parse', '--verify', '--end-of-options', `${args.ref ?? 'HEAD'}^{commit}`).toString().trim();
   if (args.ref !== undefined) {
     const archive = git('archive', '--format=tar', sha, '--', ...files);
     execFileSync('tar', ['-xf', '-'], { cwd: dir, input: archive });
   } else for (const file of files) cpSync(join(root, file), join(dir, file), { recursive: true });
+  // Older benchmark refs predate the web build and serve public/ directly.
+  if (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).devDependencies?.vite) {
+    const { build } = await import('vite');
+    await build({ configFile: join(root, 'vite.config.mjs'), root: join(dir, 'public'), logLevel: 'warn' });
+  }
   // Use project compiler options on the application; the independent test suite is not part of this workload.
   const project = join(dir, 'bench-tsconfig.json');
   writeFileSync(project, JSON.stringify({ extends: './tsconfig.json', exclude: ['src/test'] }), { flag: 'wx' });
@@ -66,7 +71,7 @@ function stage(dir) {
   // Identify the actual build, not merely the last commit when benchmarking local edits.
   for (const sub of ['dist', 'public']) {
     const files = readdirSync(join(dir, sub), { recursive: true, withFileTypes: true })
-      .filter(f => f.isFile() && (sub === 'public' || f.name.endsWith('.js')))
+      .filter(f => f.isFile() && !f.name.endsWith('.map'))
       .map(f => join(f.parentPath ?? f.path, f.name)).sort();
     for (const path of files) hash.update(relative(dir, path).replaceAll('\\', '/') + '\0').update(readFileSync(path));
   }
@@ -259,7 +264,7 @@ async function trial(dir, run) {
 
 const dir = mkdtempSync(join(tmpdir(), 'variantak-kungfu-bench-'));
 try {
-  const revision = stage(dir);
+  const revision = await stage(dir);
   const samples = [];
   let browser;
   for (let i = 0; i < runs; i++) {

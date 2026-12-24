@@ -1128,15 +1128,51 @@ test('long live kung-fu history, queue and in-flight position survive incrementa
   assert.equal(landed.history.length, 35);
 });
 
-test('serves all browser modules and resolves clocks without a client move', async t => {
+test('the built page references only current hashed assets and keeps the template and server files private', async t => {
+  const f = await fixture(t);
+  const request = (path: string, method = 'GET') => fetch(f.origin() + path, { method, redirect: 'manual' });
+  const page = await request('/game/example');
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  const html = await page.text();
+  assert.match(html, /<title>Variantak<\/title>/);
+  assert.doesNotMatch(html, /<!-- head -->|\/dist\/|\/src\//);
+  const paths = [...html.matchAll(/(?:src|href)="(\/assets\/[^" ]+)"/g)].map(m => m[1]);
+  const pathFor = (ext: string) => paths.find(path => path.endsWith(ext))!;
+  async function asset(path: string, mime: string) {
+    assert.match(path, /^\/assets\/[\w-]+-[\w-]{8}\.\w+$/);
+    const res = await request(path);
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('content-type')?.split(';')[0], mime);
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(res.headers.get('set-cookie'), null);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.ok(bytes.length);
+    return bytes;
+  }
+  await asset(pathFor('.js'), 'text/javascript');
+  await asset(pathFor('.svg'), 'image/svg+xml');
+  assert.match((await asset(pathFor('.txt'), 'text/plain')).toString(), /SIL OPEN FONT LICENSE/);
+  const css = (await asset(pathFor('.css'), 'text/css')).toString();
+  assert.match(css, /IBM Plex Mono/);
+  assert.match(css, /\.tak-board/);
+  const fonts = [...css.matchAll(/\/assets\/[\w-]+\.woff2/g)];
+  assert.equal(fonts.length, 3);
+  for (const [path] of fonts) assert.equal((await asset(path, 'font/woff2')).toString('ascii', 0, 4), 'wOF2');
+  const head = await request(pathFor('.js'), 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  const legacy = await request('/dist/client.js');
+  assert.equal(legacy.headers.get('location'), pathFor('.js'));
+  assert.equal(legacy.headers.get('cache-control'), 'no-store');
+  for (const path of ['/assets/missing.js', '/assets/missing', '/dist/server.js', '/dist/rules.js', '/src/client.ts',
+    '/styles.css', '/manifest.json', '/embed-font.json', '/server.js', '/assets/..%2fserver.js']) {
+    assert.equal((await request(path)).status, 404, path);
+  }
+});
+
+test('resolves clocks without a client move', async t => {
   const f = await fixture(t);
   const a = f.browser(), b = f.browser();
-  for (const path of ['/game/example', '/dist/client.js', '/dist/clock.js', '/dist/rules.js', '/dist/rule-help.js', '/dist/refresh.js', '/dist/timeline.js', '/dist/network.js']) {
-    const res = await fetch(`${f.origin()}${path}`);
-    await res.arrayBuffer();
-    assert.equal(res.status, 200, path);
-  }
-  assert.equal((await fetch(`${f.origin()}/dist/server.js`)).status, 404);
   const api = await fetch(`${f.origin()}/api/bootstrap`);
   assert.match(api.headers.get('server-timing') ?? '', /^app;dur=\d+\.\d$/);
   await api.json();
