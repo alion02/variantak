@@ -217,6 +217,54 @@ test('branching off a branch beyond main.length preserves every intermediate mov
   );
 });
 
+test('branch indents follow the branching depth, not the number of branches made', () => {
+  const timeline = new Timeline(openingDemo());
+  const heads = () => timeline.branches.map(b => b.head);
+  timeline.move(11);
+  timeline.append(entryAt(timeline, 0, 1), 'a2');
+  // Stepping back out of a branch and trying other moves makes siblings, not children.
+  timeline.stepBy(-1);
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  timeline.stepBy(-1);
+  timeline.append(entryAt(timeline, 0, 4), 'a5');
+  assert.deepEqual(heads(), ['6… a2', '6… a3', '6… a5']);
+  // So does forking from an even earlier inherited position.
+  timeline.move(0);
+  timeline.append(entryAt(timeline, 1, 0), 'b1');
+  assert.equal(heads()[3], '1. b1');
+
+  // Alternatives to a branch's later moves are one level deeper, and siblings of each other.
+  timeline.choose(1);
+  timeline.move(12);
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  timeline.move(12);
+  timeline.append(entryAt(timeline, 0, 4), 'a5');
+  timeline.move(12);
+  timeline.append(entryAt(timeline, 1, 0), 'b1');
+  assert.deepEqual(
+    timeline.branches.slice(4).map(b => [b.parentId, b.head]),
+    [
+      [1, '> 7. a5'],
+      [1, '> 7. b1'],
+    ],
+  );
+  timeline.append(entryAt(timeline, 0, 4), 'a5');
+  timeline.move(13);
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  assert.equal(heads().at(-1), '> > 7… a3');
+
+  // From a nested branch, an existing sibling or the recorded move is selected rather than duplicated.
+  const count = timeline.branches.length;
+  timeline.move(11);
+  timeline.append(entryAt(timeline, 0, 2), 'a3');
+  assert.equal(timeline.selected, 2);
+  timeline.move(11);
+  timeline.append(timeline.main[12], 'main');
+  assert.equal(timeline.selected, 0);
+  assert.equal(timeline.cursor, 12);
+  assert.equal(timeline.branches.length, count);
+});
+
 test('replaying an existing move reuses the line instead of duplicating branches, and remove cleans up', () => {
   const timeline = new Timeline(openingDemo());
   timeline.move(11);
@@ -352,6 +400,25 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
   assert.equal(timeline.entries.at(-2)?.label, 'Flights land');
   assert.deepEqual(timeline.current.state.board['2,0'], [{ color: 'W', kind: 'C' }]);
   assert.deepEqual(timeline.current.state.board['0,4'], [{ color: 'W', kind: 'F' }]);
+
+  // The synthetic landing is not a branch move, so an alternative played from it is a sibling.
+  timeline.stepBy(-1);
+  assert.equal(timeline.current.label, 'Flights land');
+  const other = { type: 'place' as const, at: { x: 0, y: 3 }, kind: 'F' as const };
+  const otherState = applyAction(timeline.current.state, ks, other, 'W', { ignoreTurn: true });
+  timeline.append({ state: otherState, action: other, actor: 'W' }, 'a4', false, ks);
+  assert.deepEqual(
+    timeline.branches.map(b => [b.parentId, b.forkIndex]),
+    [
+      [0, 3],
+      [0, 3],
+    ],
+  );
+  assert.equal(timeline.entries.length, 6);
+  assert.equal(timeline.entries[4].label, 'Flights land');
+  timeline.remove(2);
+  timeline.choose(1);
+  timeline.stepBy(Infinity);
 
   timeline.undo(false);
   assert.deepEqual(timeline.branches, []);

@@ -597,11 +597,10 @@ export class Timeline {
   }
 
   append(entry: Entry, name: string, editMain = false, settings?: Settings) {
-    const parentId = this.selected;
-    const entries = this.entries;
-    const forkIndex = this.cursor;
-    const forkEntry = entries[forkIndex];
-    const hasFlights = !!(forkEntry?.flights?.length && settings);
+    let parentId = this.selected;
+    let entries = this.entries;
+    let forkIndex = this.cursor;
+    let hasFlights = !!(entries[forkIndex]?.flights?.length && settings);
     const atTip = forkIndex === entries.length - 1 && this.time === undefined && !hasFlights;
     if ((parentId && atTip) || (!parentId && editMain && this.atLive && !hasFlights)) {
       entries.push(entry);
@@ -613,6 +612,23 @@ export class Timeline {
       this.move(forkIndex + 1);
       return;
     }
+    // A position before the selected branch's own first move is inherited, so the fork belongs to
+    // the line that made it. The synthetic 'Flights land' entry is not a move of the branch either.
+    for (;;) {
+      const line = this.lines.find(l => l.id === parentId);
+      if (!line || line.entries.slice(line.forkIndex + 1, forkIndex + 1).some(e => e.action)) break;
+      parentId = line.parentId;
+      forkIndex = Math.min(forkIndex, line.forkIndex);
+    }
+    if (parentId !== this.selected) {
+      entries = this.lines.find(l => l.id === parentId)?.entries ?? this.main;
+      hasFlights = !!(entries[forkIndex]?.flights?.length && settings);
+      if (!hasFlights && sameMove(entries[forkIndex + 1], entry)) {
+        this.selected = parentId;
+        this.move(forkIndex + 1);
+        return;
+      }
+    }
     const existing = this.lines.find(
       l => l.parentId === parentId && l.forkIndex === forkIndex && sameMove(l.entries[l.moveIndex], entry),
     );
@@ -623,6 +639,7 @@ export class Timeline {
     }
     const branchEntries = entries.slice(0, forkIndex + 1);
     if (hasFlights) {
+      const forkEntry = entries[forkIndex];
       branchEntries.push({
         state: settleFlights(forkEntry.state, settings!, forkEntry.flights),
         label: 'Flights land',
