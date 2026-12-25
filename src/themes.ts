@@ -1,4 +1,6 @@
 // Board themes in the PTN Ninja colour model.
+// The theme definitions and colour helpers are adapted (2026) from PTN-Ninja by gruppler and contributors,
+// https://github.com/gruppler/PTN-Ninja, AGPL-3.0-or-later.
 export type BoardStyle = 'blank' | 'diamonds1' | 'diamonds2' | 'diamonds3' | 'grid1' | 'grid2' | 'grid3';
 export interface ThemeOverride {
   boardStyle?: BoardStyle;

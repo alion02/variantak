@@ -1,6 +1,9 @@
 {
   "name": "variantak",
   "version": "0.1.0",
+  "description": "Tak server and browser client focused on variants",
+  "license": "AGPL-3.0-or-later",
+  "repository": "github:alion02/variantak",
   "private": true,
   "type": "module",
   "engines": {

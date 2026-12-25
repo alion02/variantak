@@ -40,3 +40,7 @@ Tests run from the compiled output in `dist/`, which `pnpm test` fills with test
 ## Documentation
 
 Keep the README short. Put user behavior in `docs/playing.md`, rule decisions in `docs/rules.md`, internals in `docs/architecture.md` and deployment notes in `docs/operations.md`.
+
+## Licensing
+
+The project is AGPL-3.0-or-later. Don't copy code or assets from projects with incompatible or unknown licenses. Record any third-party material in [THIRD_PARTY.md](THIRD_PARTY.md).

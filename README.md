@@ -42,3 +42,11 @@ For a real deployment, see [operations](docs/operations.md).
 | [Operations](docs/operations.md) | Deployment, proxies, data and backups, accounts. |
 | [Performance](docs/performance.md) | Network statistics and diagnosing lag. |
 | [Agent guide](AGENTS.md) | Orientation and conventions for coding agents. |
+
+## License
+
+Copyright (C) 2026 alion02 and contributors.
+
+Variantak is free software under the [GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version. If you run a modified version as a network service, the license requires you to offer its users your source code. It comes without any warranty.
+
+Some material comes from other projects; see [third-party material](THIRD_PARTY.md).
