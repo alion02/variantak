@@ -1,6 +1,6 @@
 # Important note
 
-The text below is the original prompt used to initialize the project. It is no longer an authoritative description of the state of the project.
+The text below is the original prompt used to initialize the project. It is no longer an authoritative description of the state of the project; see the [README](../README.md) and the other documents in this directory.
 
 # Original prompt
 
