@@ -7,24 +7,48 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export function chromiumPath() {
   if (process.env.BENCH_CHROME) return process.env.BENCH_CHROME;
   const dirs = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean);
-  const binary = [...dirs.map(d => join(d, 'Google/Chrome/Application/chrome.exe')),
+  const binary = [
+    ...dirs.map(d => join(d, 'Google/Chrome/Application/chrome.exe')),
     ...dirs.map(d => join(d, 'Microsoft/Edge/Application/msedge.exe')),
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].find(existsSync);
   if (!binary) throw Error('Set BENCH_CHROME to an installed Chrome/Chromium/Edge executable');
   return binary;
 }
 
 export function launch(binary, profile) {
-  const child = spawn(binary, ['--headless', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
-    '--window-size=1200,900', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
-    '--disable-extensions', '--disable-component-update', '--disable-sync', '--disable-breakpad',
-    '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'],
-  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const child = spawn(
+    binary,
+    [
+      '--headless',
+      '--remote-debugging-pipe',
+      `--user-data-dir=${profile}`,
+      '--window-size=1200,900',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--disable-extensions',
+      '--disable-component-update',
+      '--disable-sync',
+      '--disable-breakpad',
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
+  );
   const pending = new Map();
-  let id = 0, buffer = '', onEvent;
+  let id = 0,
+    buffer = '',
+    onEvent;
   const closed = new Promise(done => child.once('close', done));
-  function fail(error) { for (const task of pending.values()) task.reject(error); pending.clear(); }
+  function fail(error) {
+    for (const task of pending.values()) task.reject(error);
+    pending.clear();
+  }
   child.once('error', fail);
   child.once('exit', code => fail(Error(`Chromium exited (${code})`)));
   const [, , , input, output] = child.stdio;
@@ -32,12 +56,17 @@ export function launch(binary, profile) {
   output.setEncoding('utf8');
   output.on('data', data => {
     buffer += data;
-    for (let end; (end = buffer.indexOf('\0')) !== -1;) {
-      const msg = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
-      if (!msg.id) { onEvent?.(msg); continue; }
+    for (let end; (end = buffer.indexOf('\0')) !== -1; ) {
+      const msg = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      if (!msg.id) {
+        onEvent?.(msg);
+        continue;
+      }
       const task = pending.get(msg.id);
       if (!task) continue;
-      if (msg.error) task.reject(Error(msg.error.message)); else task.resolve(msg.result);
+      if (msg.error) task.reject(Error(msg.error.message));
+      else task.resolve(msg.result);
     }
   });
   function call(method, params = {}, sessionId) {
@@ -46,7 +75,10 @@ export function launch(binary, profile) {
     const timer = setTimeout(() => request.reject(Error(`${method} timed out`)), 15000);
     pending.set(key, request);
     input.write(JSON.stringify({ id: key, method, params, sessionId }) + '\0');
-    return request.promise.finally(() => { clearTimeout(timer); pending.delete(key); });
+    return request.promise.finally(() => {
+      clearTimeout(timer);
+      pending.delete(key);
+    });
   }
   async function page() {
     const { targetInfos } = await call('Target.getTargets');
@@ -56,7 +88,11 @@ export function launch(binary, profile) {
     const send = (method, params) => call(method, params, sessionId);
     return {
       send,
-      onEvent(listener) { onEvent = msg => { if (msg.sessionId === sessionId) listener(msg.method, msg.params); }; },
+      onEvent(listener) {
+        onEvent = msg => {
+          if (msg.sessionId === sessionId) listener(msg.method, msg.params);
+        };
+      },
       async evaluate(expression) {
         const res = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (res.exceptionDetails) throw Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);

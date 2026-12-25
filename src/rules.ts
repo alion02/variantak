@@ -81,11 +81,16 @@ export type ApplyOptions = {
 };
 
 const COLORS = ['W', 'B'] as const;
-const DIRS = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+const DIRS = [
+  { x: 1, y: 0 },
+  { x: -1, y: 0 },
+  { x: 0, y: 1 },
+  { x: 0, y: -1 },
+];
 
 export const key = (p: Pos): string => `${p.x},${p.y}`;
 export const coord = (p: Pos): string => `${String.fromCharCode(97 + p.x)}${p.y + 1}`;
-export const opposite = (color: Color): Color => color === 'W' ? 'B' : 'W';
+export const opposite = (color: Color): Color => (color === 'W' ? 'B' : 'W');
 
 function fromKey(k: string): Pos {
   const [x, y] = k.split(',').map(Number);
@@ -167,8 +172,13 @@ export function defaultSettings(size = 5): Settings {
     fog: 'off',
   };
   return {
-    size, holes: [], komi: 0, opening: 'swap',
-    sides: { W: { ...side }, B: { ...side } }, order: 'alternating', tps: '',
+    size,
+    holes: [],
+    komi: 0,
+    opening: 'swap',
+    sides: { W: { ...side }, B: { ...side } },
+    order: 'alternating',
+    tps: '',
   };
 }
 
@@ -182,8 +192,14 @@ function obj(value: unknown, field: string): Record<string, unknown> {
 
 function num(value: unknown, fallback: number, field: string, min: number, max: number, integer = true): number {
   if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max ||
-      (integer && !Number.isSafeInteger(value))) throw new Error(`Invalid ${field}`);
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max ||
+    (integer && !Number.isSafeInteger(value))
+  )
+    throw new Error(`Invalid ${field}`);
   return value;
 }
 
@@ -221,10 +237,19 @@ export function normalizeSettings(input: unknown): Settings {
   const placementMs = num(raw.placementMs, settings.sides.W.placementMs, 'placement cooldown', 0, max);
   const movementMs = num(raw.movementMs, settings.sides.W.movementMs, 'movement cooldown', 0, max);
   const travelMs = num(raw.travelMs, settings.sides.W.travelMs, 'travel time', 1, max);
-  settings.order = choice(raw.order, settings.order, ['alternating', 'doubled', 'thue-morse', 'simultak', 'kung-fu'], 'order');
+  settings.order = choice(
+    raw.order,
+    settings.order,
+    ['alternating', 'doubled', 'thue-morse', 'simultak', 'kung-fu'],
+    'order',
+  );
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
-  settings.opening = choice(raw.opening, turnless ? 'none' : settings.opening,
-    ['swap', 'none', 'double', 'danish', 'noedge', 'pie'], 'opening');
+  settings.opening = choice(
+    raw.opening,
+    turnless ? 'none' : settings.opening,
+    ['swap', 'none', 'double', 'danish', 'noedge', 'pie'],
+    'opening',
+  );
   if (turnless && settings.opening !== 'none' && settings.opening !== 'swap') {
     throw new Error('This turn order allows only the swap opening or none');
   }
@@ -237,7 +262,9 @@ export function normalizeSettings(input: unknown): Settings {
       const name = hole.trim().toLowerCase();
       const p = /^[a-i][1-9]$/.test(name)
         ? { x: name.charCodeAt(0) - 97, y: Number(name[1]) - 1 }
-        : /^\d+,\d+$/.test(name) ? fromKey(name) : undefined;
+        : /^\d+,\d+$/.test(name)
+          ? fromKey(name)
+          : undefined;
       if (!p || !onBoard(p, settings.size)) throw new Error(`Invalid hole: ${hole}`);
       holes.add(key(p));
     }
@@ -281,17 +308,29 @@ export function normalizeSettings(input: unknown): Settings {
 function emptyState(settings: Settings): State {
   const { W, B } = settings.sides;
   return {
-    board: {}, reserves: { W: { stones: W.stones, caps: W.caps }, B: { stones: B.stones, caps: B.caps } },
-    ply: 0, turn: 'W', last: [],
+    board: {},
+    reserves: { W: { stones: W.stones, caps: W.caps }, B: { stones: B.stones, caps: B.caps } },
+    ply: 0,
+    turn: 'W',
+    last: [],
   };
 }
 
 export function parseTPS(tps: string, settings: Settings): State {
-  const text = tps.trim().replace(/^\[TPS\s+"([^"]*)"\s*\]$/i, '$1').trim();
+  const text = tps
+    .trim()
+    .replace(/^\[TPS\s+"([^"]*)"\s*\]$/i, '$1')
+    .trim();
   const [diagram, player, move, ...extra] = text.split(/\s+/);
   const moveNumber = Number(move);
-  if (extra.length || (player !== '1' && player !== '2') || !/^\d+$/.test(move ?? '') ||
-      moveNumber < 1 || moveNumber > Number.MAX_SAFE_INTEGER / 2) throw new Error('Invalid TPS turn');
+  if (
+    extra.length ||
+    (player !== '1' && player !== '2') ||
+    !/^\d+$/.test(move ?? '') ||
+    moveNumber < 1 ||
+    moveNumber > Number.MAX_SAFE_INTEGER / 2
+  )
+    throw new Error('Invalid TPS turn');
   const rows = diagram.split('/');
   if (rows.length !== settings.size) throw new Error('TPS does not match the board size');
   const state = emptyState(settings);
@@ -336,11 +375,14 @@ export function parseTPS(tps: string, settings: Settings): State {
 
 /** Put airborne kung-fu stacks down on their reserved squares in arrival and priority order. */
 export function settleFlights(
-  state: State, settings: Settings,
+  state: State,
+  settings: Settings,
   flights: readonly Pick<FlightView, 'actor' | 'to' | 'arrive' | 'pieces'>[] = [],
 ): State {
   if (!flights.length) return state;
-  const ordered = [...flights].sort((a, b) => a.arrive - b.arrive || (a.actor === b.actor ? 0 : a.actor === 'W' ? -1 : 1));
+  const ordered = [...flights].sort(
+    (a, b) => a.arrive - b.arrive || (a.actor === b.actor ? 0 : a.actor === 'W' ? -1 : 1),
+  );
   let next = state;
   for (const flight of ordered) {
     const k = key(flight.to);
@@ -377,7 +419,7 @@ export function formatTPS(state: State, settings: Settings, flights?: readonly F
         flush();
         const stack = settled.board[k];
         const head = stack[stack.length - 1].kind;
-        cells.push(stack.map(p => p.color === 'W' ? '1' : '2').join('') + (head === 'F' ? '' : head));
+        cells.push(stack.map(p => (p.color === 'W' ? '1' : '2')).join('') + (head === 'F' ? '' : head));
       } else {
         empty++;
       }
@@ -386,13 +428,17 @@ export function formatTPS(state: State, settings: Settings, flights?: readonly F
     rows.push(cells.join(','));
   }
   const turnless = settings.order === 'simultak' || settings.order === 'kung-fu';
-  const turn: Color = turnless && settled.ply === 1 && settled.swap?.length === 1 && settled.swap[0] === 'B'
-    ? 'B' : settled.turn;
+  const turn: Color =
+    turnless && settled.ply === 1 && settled.swap?.length === 1 && settled.swap[0] === 'B' ? 'B' : settled.turn;
   let move = Math.max(1, Math.floor(settled.ply / 2) + 1);
   if (move === 1) {
     if (turn === 'W' && settled.ply > 0 && !settled.swap?.includes('W')) move = 2;
-    else if (turn === 'B' && !settled.swap?.includes('B') &&
-        (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge')) move = 2;
+    else if (
+      turn === 'B' &&
+      !settled.swap?.includes('B') &&
+      (settings.opening === 'swap' || settings.opening === 'double' || settings.opening === 'noedge')
+    )
+      move = 2;
   }
   return `${rows.join('/')} ${turn === 'W' ? 1 : 2} ${move}`;
 }
@@ -483,7 +529,12 @@ function duckAt(state: State, p: Pos): boolean {
 }
 
 /** Whether a player knows where the duck is: in fog only if they see its square or put it there. */
-export function duckKnown(state: State, settings: Settings, color: Color, visible = visibleSquares(state, settings, color)): boolean {
+export function duckKnown(
+  state: State,
+  settings: Settings,
+  color: Color,
+  visible = visibleSquares(state, settings, color),
+): boolean {
   return !!state.duck && (visible.has(key(state.duck)) || state.duckBy === color);
 }
 
@@ -491,7 +542,8 @@ export function needsDuck(state: State, settings: Settings, actor: Color, type: 
   const { order } = settings;
   if (!settings.sides[actor].duck) return false;
   // Use the scheduled handoff even in previews, where turn advancement is deferred.
-  if ((order === 'doubled' || order === 'thue-morse') && scheduledTurn(state.ply, actor, order, 1) === actor) return false;
+  if ((order === 'doubled' || order === 'thue-morse') && scheduledTurn(state.ply, actor, order, 1) === actor)
+    return false;
   return type === 'place' || (type === 'spread' && order !== 'kung-fu');
 }
 
@@ -506,26 +558,34 @@ export function placementPieces(state: State, settings: Settings, actor: Color, 
   const whiteOpening = actor === 'W' && swapPending(state, settings, 'W');
   const color = swapPending(state, settings, actor) ? opposite(actor) : actor;
   const piece = { color, kind };
-  return sandwich(state, settings, actor) ? [{ color: 'B', kind: 'F' }, piece]
-    : whiteOpening && settings.opening === 'double' ? [piece, piece] : [piece];
+  return sandwich(state, settings, actor)
+    ? [{ color: 'B', kind: 'F' }, piece]
+    : whiteOpening && settings.opening === 'double'
+      ? [piece, piece]
+      : [piece];
 }
 
 function placePieces(state: State, settings: Settings, actor: Color, p: Pos, kind: Kind, hiddenDuck = false): Piece[] {
-  if (!playable(p, settings) || !hiddenDuck && duckAt(state, p)) throw new Error('Cannot place on this square');
+  if (!playable(p, settings) || (!hiddenDuck && duckAt(state, p))) throw new Error('Cannot place on this square');
   if (kind !== 'F' && kind !== 'S' && kind !== 'C') throw new Error('Invalid piece kind');
   if (forcedPlacement(state, settings, actor) && kind !== 'F') throw new Error('The opening requires a flat');
   if (kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
   const whiteOpening = actor === 'W' && swapPending(state, settings, 'W');
-  if (whiteOpening && settings.opening === 'noedge' &&
-      (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)) {
+  if (
+    whiteOpening &&
+    settings.opening === 'noedge' &&
+    (p.x === 0 || p.y === 0 || p.x === settings.size - 1 || p.y === settings.size - 1)
+  ) {
     throw new Error('Opening placement cannot be on an edge');
   }
   const pieces = placementPieces(state, settings, actor, kind);
   // Without counts the placement passes here, so the real state is what wastes the turn.
   const stock = state.reserves && copyReserves(state.reserves);
-  if (stock) for (const placed of pieces) {
-    if (--stock[placed.color][placed.kind === 'C' ? 'caps' : 'stones'] < 0) throw new Error('Not enough pieces in reserve');
-  }
+  if (stock)
+    for (const placed of pieces) {
+      if (--stock[placed.color][placed.kind === 'C' ? 'caps' : 'stones'] < 0)
+        throw new Error('Not enough pieces in reserve');
+    }
   return pieces;
 }
 
@@ -573,15 +633,19 @@ function step(ctx: SpreadContext, cursor: Cursor, p: Pos, count: number): Cursor
   if (cursor.direction >= 0) {
     if (side.snak === 'off' && direction !== cursor.direction) return;
     if (side.snak === 'snake' && direction === (cursor.direction ^ 1)) return;
-    if (side.snak === 'stutterstep' && (direction >> 1) !== (cursor.direction >> 1)) return;
+    if (side.snak === 'stutterstep' && direction >> 1 !== cursor.direction >> 1) return;
   }
 
   const dropped = cursor.remaining.slice(0, count);
   const remaining = cursor.remaining.slice(count);
   let { board, lost } = cursor;
   if (!playable(p, settings)) {
-    if (side.void === 'off' || !inVoidRing(p, settings.size) ||
-        (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))) return;
+    if (
+      side.void === 'off' ||
+      !inVoidRing(p, settings.size) ||
+      (!side.voidCaps && dropped.some(piece => piece.kind === 'C'))
+    )
+      return;
     if (side.void === 'return') lost = [...lost, ...dropped];
   } else {
     if (ctx.visible && !ctx.visible.has(k)) return;
@@ -622,7 +686,13 @@ function spreadCursor(ctx: SpreadContext, from: Pos, carry: number, drops: Drop[
 
 /** Validate the pickup and entered drops without requiring a next step. */
 export function isLegalSpreadPrefix(
-  state: State, settings: Settings, from: Pos, carry: number, drops: Drop[], actor: Color, visible?: Set<string>,
+  state: State,
+  settings: Settings,
+  from: Pos,
+  carry: number,
+  drops: Drop[],
+  actor: Color,
+  visible?: Set<string>,
 ): boolean {
   if (state.result) return false;
   try {
@@ -635,7 +705,12 @@ export function isLegalSpreadPrefix(
 
 /** Drop candidates for an exact pickup and prefix. The duck choice is a separate stage. */
 export function legalSpreadSteps(
-  state: State, settings: Settings, from: Pos, carry: number, drops: Drop[] = [], actor: Color = state.turn,
+  state: State,
+  settings: Settings,
+  from: Pos,
+  carry: number,
+  drops: Drop[] = [],
+  actor: Color = state.turn,
   visible?: Set<string>,
 ): Drop[] {
   if (state.result) return [];
@@ -649,7 +724,11 @@ export function legalSpreadSteps(
 }
 
 export function applyAction(
-  state: State, settings: Settings, action: Action, actor: Color = state.turn, options: ApplyOptions = {},
+  state: State,
+  settings: Settings,
+  action: Action,
+  actor: Color = state.turn,
+  options: ApplyOptions = {},
 ): State {
   if (state.result) throw new Error('Game has ended');
   if (actor !== 'W' && actor !== 'B') throw new Error('Invalid player color');
@@ -666,7 +745,8 @@ export function applyAction(
   }
   const moveDuck = needsDuck(state, settings, actor, action.type);
   // This restriction is public even when a blind placement would forfeit the action.
-  if (!options.skipDuck && !moveDuck && action.duck !== undefined) throw new Error('Cannot move the duck on this action');
+  if (!options.skipDuck && !moveDuck && action.duck !== undefined)
+    throw new Error('Cannot move the duck on this action');
   if (action.type === 'pass') {
     // Exhaustion depends on the round's conflict bans, which are owned by the caller.
     if (settings.order !== 'simultak') throw new Error('Cannot pass');
@@ -699,8 +779,12 @@ export function applyAction(
       next.reserves = reserves;
     }
   } else if (action.type === 'spread') {
-    if (!Array.isArray(action.drops) || !action.drops.length || action.drops.length > 9 ||
-        !action.drops.every(drop => drop && Number.isSafeInteger(drop.count) && drop.count > 0 && drop.count <= 9)) {
+    if (
+      !Array.isArray(action.drops) ||
+      !action.drops.length ||
+      action.drops.length > 9 ||
+      !action.drops.every(drop => drop && Number.isSafeInteger(drop.count) && drop.count > 0 && drop.count <= 9)
+    ) {
       throw new Error('A spread requires positive drops within the carry limit');
     }
     const carry = action.drops.reduce((sum, drop) => sum + drop.count, 0);
@@ -719,7 +803,8 @@ export function applyAction(
   if (!options.skipDuck && moveDuck) {
     if (action.duck === undefined) {
       // If the action fills the last playable square, there is nowhere to move the duck.
-      if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result) throw new Error('Choose an empty square for the duck');
+      if (!duckTargets(next, settings).next().done || !finish(next, settings, actor).result)
+        throw new Error('Choose an empty square for the duck');
     } else {
       const p = at(action.duck, settings, actor);
       if (!playable(p, settings) || duckAt(state, p) || next.board[key(p)]?.length) {
@@ -730,13 +815,19 @@ export function applyAction(
     }
   }
   const footprint = options.skipDuck && action.duck !== undefined ? { ...action, duck: undefined } : action;
-  next.last = impacted(footprint, settings, actor).filter(k => playable(fromKey(k), settings)).map(fromKey);
+  next.last = impacted(footprint, settings, actor)
+    .filter(k => playable(fromKey(k), settings))
+    .map(fromKey);
   return options.deferEnd ? next : finish(next, settings, actor);
 }
 
 export function impacted(action: Action, settings: Settings, actor: Color = 'W'): string[] {
-  const positions = action.type === 'place' ? [action.at]
-    : action.type === 'spread' ? [action.from, ...action.drops.map(drop => drop.at)] : [];
+  const positions =
+    action.type === 'place'
+      ? [action.at]
+      : action.type === 'spread'
+        ? [action.from, ...action.drops.map(drop => drop.at)]
+        : [];
   if (action.duck !== undefined) positions.push(action.duck);
   return [...new Set(positions.map(p => key(at(p, settings, actor))))];
 }
@@ -776,7 +867,10 @@ export function hasRoad(state: State, settings: Settings, color: Color): boolean
     if (visited.has(startKey) || !roadPiece(start)) continue;
     const queue = [start];
     visited.set(startKey, start);
-    let left = false, right = false, bottom = false, topEdge = false;
+    let left = false,
+      right = false,
+      bottom = false,
+      topEdge = false;
     for (const p of queue) {
       const lift = visited.get(key(p))!;
       left ||= p.x === 0;
@@ -806,8 +900,10 @@ export function finish(state: State, settings: Settings, actor: Color): State {
   if (state.result) return state;
   const other = opposite(actor);
   const road = settings.sides[actor].road;
-  if ((road !== 'off' && hasRoad(state, settings, actor)) ||
-      (road === 'crossroads' && hasRoad(state, settings, other))) {
+  if (
+    (road !== 'off' && hasRoad(state, settings, actor)) ||
+    (road === 'crossroads' && hasRoad(state, settings, other))
+  ) {
     return { ...state, result: { winner: actor, reason: 'road' } };
   }
   if (settings.sides[other].road === 'on' && hasRoad(state, settings, other)) {
@@ -815,9 +911,15 @@ export function finish(state: State, settings: Settings, actor: Color): State {
   }
   // Fill is a privilege of the mover; exhaustion follows the owner of the reserve.
   // A duck blocks the last vacancy but does not score a flat.
-  const full = settings.sides[actor].fill && [...squares(settings)].every(p => duckAt(state, p) || state.board[key(p)]?.length);
-  const out = COLORS.some(color => settings.sides[color].flatOut && !!state.reserves &&
-    state.reserves[color].stones === 0 && state.reserves[color].caps === 0);
+  const full =
+    settings.sides[actor].fill && [...squares(settings)].every(p => duckAt(state, p) || state.board[key(p)]?.length);
+  const out = COLORS.some(
+    color =>
+      settings.sides[color].flatOut &&
+      !!state.reserves &&
+      state.reserves[color].stones === 0 &&
+      state.reserves[color].caps === 0,
+  );
   if (!full && !out) return state;
   const { W, B } = flatCount(state, settings);
   return { ...state, result: { winner: W > B ? 'W' : B > W ? 'B' : null, reason: full ? 'fill' : 'flat-out' } };
@@ -847,7 +949,10 @@ export function visibleSquares(state: State, settings: Settings, color: Color): 
         const q = neighbor(p, d, settings.size, side.torus);
         const k = key(q);
         if (visited.has(k)) continue;
-        if (duckAt(state, q)) { seen.add(k); continue; } // The duck is seen but blocks the way.
+        if (duckAt(state, q)) {
+          seen.add(k);
+          continue;
+        } // The duck is seen but blocks the way.
         if (playable(q, settings)) {
           const target = top(state.board[k]);
           if (target?.kind === 'C' || (target?.kind === 'S' && head.kind !== 'C')) continue;

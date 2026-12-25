@@ -80,8 +80,7 @@ export function parseHexRgba(hex: string): { r: number; g: number; b: number; a:
   if (clean.length === 3) {
     clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
   } else if (clean.length === 4) {
-    clean =
-      clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2] + clean[3] + clean[3];
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2] + clean[3] + clean[3];
   }
   const num = parseInt(clean, 16);
   if (Number.isNaN(num)) return { r: 128, g: 128, b: 128, a: 1 };
@@ -98,7 +97,7 @@ export function parseHexRgba(hex: string): { r: number; g: number; b: number; a:
 
 export function luminosity(hex: string): number {
   const { r, g, b } = parseHexRgba(hex);
-  const chan = [r, g, b].map((v) => {
+  const chan = [r, g, b].map(v => {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
@@ -125,15 +124,7 @@ export function compositeColors(bgHex: string, fgHex: string, fgOpacity = 1): st
   return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
 }
 
-export const BOARD_STYLES: BoardStyle[] = [
-  'blank',
-  'diamonds1',
-  'diamonds2',
-  'diamonds3',
-  'grid1',
-  'grid2',
-  'grid3',
-];
+export const BOARD_STYLES: BoardStyle[] = ['blank', 'diamonds1', 'diamonds2', 'diamonds3', 'grid1', 'grid2', 'grid3'];
 
 function hydrateTheme(raw: RawTheme): BoardTheme {
   const isUiDark = isDarkColor(raw.colors.ui);
@@ -778,7 +769,7 @@ const RAW_THEMES: RawTheme[] = [
 export const THEMES: BoardTheme[] = RAW_THEMES.map(hydrateTheme);
 
 export function resolveTheme(themeId?: string, override?: ThemeOverride): BoardTheme {
-  const base = THEMES.find((t) => t.id === themeId) ?? THEMES[0];
+  const base = THEMES.find(t => t.id === themeId) ?? THEMES[0];
   if (!override) return base;
   return {
     ...base,

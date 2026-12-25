@@ -5,7 +5,11 @@
   --tak-sq: 72px;
   --tak-font: 15px;
   --tak-label: calc(1.4 * var(--tak-font));
-  --tak-hatch: repeating-linear-gradient(-45deg, #0c0c0c 0 calc(var(--tak-sq) * 0.07), #1c1c1c calc(var(--tak-sq) * 0.07) calc(var(--tak-sq) * 0.14));
+  --tak-hatch: repeating-linear-gradient(
+    -45deg,
+    #0c0c0c 0 calc(var(--tak-sq) * 0.07),
+    #1c1c1c calc(var(--tak-sq) * 0.07) calc(var(--tak-sq) * 0.14)
+  );
   --piece-border-width: 1;
   --rings-opacity: 0.25;
   --tak-inset: 0%;
@@ -20,54 +24,210 @@
   -webkit-user-select: none;
   touch-action: manipulation;
 }
-.tak-board.horizontal.has-reserves { grid-template-rows: auto var(--tak-board) var(--tak-label); }
-.tak-board [hidden] { display: none; }
+.tak-board.horizontal.has-reserves {
+  grid-template-rows: auto var(--tak-board) var(--tak-label);
+}
+.tak-board [hidden] {
+  display: none;
+}
 
 /* Turn indicator and flat count */
-.tak-turn { grid-column: 2; grid-row: 1; position: relative; }
-/* Match the row height reserved by Board.fit(). */
-.tak-clocks { display: flex; justify-content: space-between; height: max(18px, 1.15em); }
-.tak-clock { display: flex; align-items: center; padding-inline: 0.55em; font-size: max(11px, 0.72em); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; transform-origin: left bottom; }
-.tak-clock.p2 { transform-origin: right bottom; }
-.tak-clock small { font-size: 0.72em; }
-.tak-clock.is-heartbeat { animation: tak-clock-heartbeat 1s ease-out var(--tak-heartbeat-delay, 0ms) infinite; }
-@keyframes tak-clock-heartbeat {
-  from { transform: scale(1.2); }
-  to { transform: scale(1); }
+.tak-turn {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
 }
-@media (prefers-reduced-motion: reduce) { .tak-clock.is-heartbeat { animation: none; } }
-.tak-turn-order { display: grid; grid-template-columns: repeat(20, 1fr); gap: 0; height: calc(var(--tak-board) / 20); }
-.tak-turn-order span { width: 100%; height: 100%; }
-.tak-turn-order .p1 { background: var(--q-color-player1); }
-.tak-turn-order .p2 { background: var(--q-color-player2); }
-.tak-turn-names { display: flex; height: 1.75em; line-height: 1.75em; overflow: hidden; text-align: left; }
-.tak-bar { position: relative; overflow: hidden; white-space: nowrap; min-width: 0; }
-.tak-bar.p1, .tak-clock.p1 { background: var(--q-color-player1); color: var(--p1-text); }
-.tak-bar.p2, .tak-clock.p2 { background: var(--q-color-player2); color: var(--p2-text); }
-.tak-bar-inner { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.5em; height: 100%; padding: 0 0.45em; }
-.tak-bar-name { overflow: hidden; text-overflow: ellipsis; font-size: 0.85em; font-weight: 600; }
-.tak-bar-flats { flex-shrink: 0; font-size: 0.85em; font-weight: 700; }
-.tak-komi { position: absolute; top: 0; bottom: 0; z-index: 1; background: #000; opacity: 0.16; }
-.tak-komi.dark { background: #fff; }
-.tak-bar.p1 .tak-komi { right: 0; }
-.tak-bar.p2 .tak-komi { left: 0; }
-.tak-turn-track { position: relative; height: 0.45em; }
-.tak-turn-track span { position: absolute; top: 0; bottom: 0; width: 50%; background: var(--q-color-primary); opacity: 0; }
-.tak-turn-track .p1 { left: 0; }
-.tak-turn-track .p2 { right: 0; }
-.tak-board.turn-1 .tak-turn-track .p1, .tak-board.turn-2 .tak-turn-track .p2 { opacity: 1; }
-.tak-board.turn-both .tak-turn-track span { opacity: 0.7; }
-.tak-move-number { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: center; padding-bottom: 0.45em; color: var(--axis-text); font-size: 0.85em; font-weight: 600; }
+/* Match the row height reserved by Board.fit(). */
+.tak-clocks {
+  display: flex;
+  justify-content: space-between;
+  height: max(18px, 1.15em);
+}
+.tak-clock {
+  display: flex;
+  align-items: center;
+  padding-inline: 0.55em;
+  font-size: max(11px, 0.72em);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform-origin: left bottom;
+}
+.tak-clock.p2 {
+  transform-origin: right bottom;
+}
+.tak-clock small {
+  font-size: 0.72em;
+}
+.tak-clock.is-heartbeat {
+  animation: tak-clock-heartbeat 1s ease-out var(--tak-heartbeat-delay, 0ms) infinite;
+}
+@keyframes tak-clock-heartbeat {
+  from {
+    transform: scale(1.2);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tak-clock.is-heartbeat {
+    animation: none;
+  }
+}
+.tak-turn-order {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 0;
+  height: calc(var(--tak-board) / 20);
+}
+.tak-turn-order span {
+  width: 100%;
+  height: 100%;
+}
+.tak-turn-order .p1 {
+  background: var(--q-color-player1);
+}
+.tak-turn-order .p2 {
+  background: var(--q-color-player2);
+}
+.tak-turn-names {
+  display: flex;
+  height: 1.75em;
+  line-height: 1.75em;
+  overflow: hidden;
+  text-align: left;
+}
+.tak-bar {
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tak-bar.p1,
+.tak-clock.p1 {
+  background: var(--q-color-player1);
+  color: var(--p1-text);
+}
+.tak-bar.p2,
+.tak-clock.p2 {
+  background: var(--q-color-player2);
+  color: var(--p2-text);
+}
+.tak-bar-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  height: 100%;
+  padding: 0 0.45em;
+}
+.tak-bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+.tak-bar-flats {
+  flex-shrink: 0;
+  font-size: 0.85em;
+  font-weight: 700;
+}
+.tak-komi {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: #000;
+  opacity: 0.16;
+}
+.tak-komi.dark {
+  background: #fff;
+}
+.tak-bar.p1 .tak-komi {
+  right: 0;
+}
+.tak-bar.p2 .tak-komi {
+  left: 0;
+}
+.tak-turn-track {
+  position: relative;
+  height: 0.45em;
+}
+.tak-turn-track span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  background: var(--q-color-primary);
+  opacity: 0;
+}
+.tak-turn-track .p1 {
+  left: 0;
+}
+.tak-turn-track .p2 {
+  right: 0;
+}
+.tak-board.turn-1 .tak-turn-track .p1,
+.tak-board.turn-2 .tak-turn-track .p2 {
+  opacity: 1;
+}
+.tak-board.turn-both .tak-turn-track span {
+  opacity: 0.7;
+}
+.tak-move-number {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 0.45em;
+  color: var(--axis-text);
+  font-size: 0.85em;
+  font-weight: 600;
+}
 
 /* Axes */
-.tak-ranks, .tak-files { display: flex; justify-content: space-around; align-items: center; color: var(--axis-text); pointer-events: none; }
-.tak-ranks span, .tak-files span { font-size: 0.85em; }
-.tak-ranks { grid-column: 1; grid-row: 2; flex-direction: column; width: var(--tak-label); }
-.tak-files { grid-column: 2; grid-row: 3; height: var(--tak-label); }
+.tak-ranks,
+.tak-files {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  color: var(--axis-text);
+  pointer-events: none;
+}
+.tak-ranks span,
+.tak-files span {
+  font-size: 0.85em;
+}
+.tak-ranks {
+  grid-column: 1;
+  grid-row: 2;
+  flex-direction: column;
+  width: var(--tak-label);
+}
+.tak-files {
+  grid-column: 2;
+  grid-row: 3;
+  height: var(--tak-label);
+}
 
 /* Squares */
-.tak-grid { grid-column: 2; grid-row: 2; position: relative; z-index: 2; width: var(--tak-board); height: var(--tak-board); background: var(--q-color-board1); }
-.tak-board.is-torus .tak-grid { outline: 1px dashed var(--q-color-primary); outline-offset: 2px; }
+.tak-grid {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  z-index: 2;
+  width: var(--tak-board);
+  height: var(--tak-board);
+  background: var(--q-color-board1);
+}
+.tak-board.is-torus .tak-grid {
+  outline: 1px dashed var(--q-color-primary);
+  outline-offset: 2px;
+}
 .tak-square {
   position: absolute;
   width: var(--tak-sq);
@@ -86,96 +246,370 @@
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
-.tak-board[data-interactive=true] .tak-square.is-legal { cursor: pointer; }
+.tak-board[data-interactive="true"] .tak-square.is-legal {
+  cursor: pointer;
+}
 /* While carrying, any square along the row or column of a legal drop aims that drop. */
-.tak-board[data-interactive=true] .tak-square.is-aim { cursor: pointer; }
-.tak-board.checker.blank .tak-square.is-dark { background: var(--q-color-board2); }
-.tak-board:not(.blank) .tak-square { background: var(--q-color-board2); }
-.tak-board:not(.blank) .tak-square::before { content: ""; position: absolute; inset: 0; background: var(--q-color-board1); }
-.tak-board.checker:not(.blank) .tak-square.is-dark::before { background: var(--q-color-board2); }
-.tak-board.grid1 .tak-square::before, .tak-board.grid1 .tak-hl { margin: 1%; }
-.tak-board.grid2 .tak-square::before, .tak-board.grid2 .tak-hl { margin: 3%; }
-.tak-board.grid3 .tak-square::before, .tak-board.grid3 .tak-hl { margin: 6%; }
-.tak-board.grid1 { --tak-inset: 1%; }
-.tak-board.grid2 { --tak-inset: 3%; }
-.tak-board.grid3 { --tak-inset: 6%; }
+.tak-board[data-interactive="true"] .tak-square.is-aim {
+  cursor: pointer;
+}
+.tak-board.checker.blank .tak-square.is-dark {
+  background: var(--q-color-board2);
+}
+.tak-board:not(.blank) .tak-square {
+  background: var(--q-color-board2);
+}
+.tak-board:not(.blank) .tak-square::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--q-color-board1);
+}
+.tak-board.checker:not(.blank) .tak-square.is-dark::before {
+  background: var(--q-color-board2);
+}
+.tak-board.grid1 .tak-square::before,
+.tak-board.grid1 .tak-hl {
+  margin: 1%;
+}
+.tak-board.grid2 .tak-square::before,
+.tak-board.grid2 .tak-hl {
+  margin: 3%;
+}
+.tak-board.grid3 .tak-square::before,
+.tak-board.grid3 .tak-hl {
+  margin: 6%;
+}
+.tak-board.grid1 {
+  --tak-inset: 1%;
+}
+.tak-board.grid2 {
+  --tak-inset: 3%;
+}
+.tak-board.grid3 {
+  --tak-inset: 6%;
+}
 /* Sharp by default: the diamond styles cut their corners instead of rounding them. */
-.tak-board.diamonds1 .tak-square::before, .tak-board.diamonds1 .tak-hl { clip-path: polygon(10% 0, 90% 0, 100% 10%, 100% 90%, 90% 100%, 10% 100%, 0 90%, 0 10%); }
-.tak-board.diamonds2 .tak-square::before, .tak-board.diamonds2 .tak-hl { clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
-.tak-board.diamonds3 .tak-square::before, .tak-board.diamonds3 .tak-hl { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
-.tak-board.is-rounded .tak-square::before, .tak-board.is-rounded .tak-hl { clip-path: none; }
-.tak-board.is-rounded.diamonds1 .tak-square::before, .tak-board.is-rounded.diamonds1 .tak-hl { border-radius: 10%; }
-.tak-board.is-rounded.diamonds2 .tak-square::before, .tak-board.is-rounded.diamonds2 .tak-hl { border-radius: 30%; }
-.tak-board.is-rounded.diamonds3 .tak-square::before, .tak-board.is-rounded.diamonds3 .tak-hl { border-radius: 50%; }
-.tak-board.is-rounded.grid2 .tak-square::before, .tak-board.is-rounded.grid2 .tak-hl { border-radius: 5%; }
-.tak-board.is-rounded.grid3 .tak-square::before, .tak-board.is-rounded.grid3 .tak-hl { border-radius: 15%; }
+.tak-board.diamonds1 .tak-square::before,
+.tak-board.diamonds1 .tak-hl {
+  clip-path: polygon(10% 0, 90% 0, 100% 10%, 100% 90%, 90% 100%, 10% 100%, 0 90%, 0 10%);
+}
+.tak-board.diamonds2 .tak-square::before,
+.tak-board.diamonds2 .tak-hl {
+  clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+}
+.tak-board.diamonds3 .tak-square::before,
+.tak-board.diamonds3 .tak-hl {
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.tak-board.is-rounded .tak-square::before,
+.tak-board.is-rounded .tak-hl {
+  clip-path: none;
+}
+.tak-board.is-rounded.diamonds1 .tak-square::before,
+.tak-board.is-rounded.diamonds1 .tak-hl {
+  border-radius: 10%;
+}
+.tak-board.is-rounded.diamonds2 .tak-square::before,
+.tak-board.is-rounded.diamonds2 .tak-hl {
+  border-radius: 30%;
+}
+.tak-board.is-rounded.diamonds3 .tak-square::before,
+.tak-board.is-rounded.diamonds3 .tak-hl {
+  border-radius: 50%;
+}
+.tak-board.is-rounded.grid2 .tak-square::before,
+.tak-board.is-rounded.grid2 .tak-hl {
+  border-radius: 5%;
+}
+.tak-board.is-rounded.grid3 .tak-square::before,
+.tak-board.is-rounded.grid3 .tak-hl {
+  border-radius: 15%;
+}
 
 /* Holes and the void ring are the same material: nothing there. */
-.tak-board .tak-square.is-hole, .tak-board .tak-square.is-void { background: var(--tak-hatch); }
-.tak-board .tak-square.is-hole::before, .tak-board .tak-square.is-void::before { content: none; }
-.tak-board .tak-square.is-void { box-shadow: inset 0 0 0 1px var(--q-color-secondary); }
-.tak-board .tak-square.is-hole .tak-hl, .tak-board .tak-square.is-void .tak-hl { margin: 0; border-radius: 0; clip-path: none; }
+.tak-board .tak-square.is-hole,
+.tak-board .tak-square.is-void {
+  background: var(--tak-hatch);
+}
+.tak-board .tak-square.is-hole::before,
+.tak-board .tak-square.is-void::before {
+  content: none;
+}
+.tak-board .tak-square.is-void {
+  box-shadow: inset 0 0 0 1px var(--q-color-secondary);
+}
+.tak-board .tak-square.is-hole .tak-hl,
+.tak-board .tak-square.is-void .tak-hl {
+  margin: 0;
+  border-radius: 0;
+  clip-path: none;
+}
 
-.tak-hl { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
-.tak-ring { opacity: var(--rings-opacity); }
-.tak-ring.ring1 { background: var(--q-color-ring1); }
-.tak-ring.ring2 { background: var(--q-color-ring2); }
-.tak-ring.ring3 { background: var(--q-color-ring3); }
-.tak-ring.ring4 { background: var(--q-color-ring4); }
-.tak-hl-last, .tak-hl-pick { background: var(--q-color-primary); }
-.tak-square.is-last .tak-hl-last { opacity: 0.4; }
-.tak-square.is-last-main .tak-hl-last { opacity: 0.72; }
-.tak-board[data-interactive=true]:not([data-phase=place]) .tak-square.is-legal .tak-hl-pick { opacity: 0.2; }
-.tak-board[data-interactive=true] .tak-square.is-legal:hover .tak-hl-pick { opacity: 0.32; }
-.tak-square.is-selected .tak-hl-pick { opacity: 0.45; }
-.tak-board .tak-square.is-current .tak-hl-pick { opacity: 0.62; }
-.tak-square:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 9; box-shadow: inset 0 0 0 2px var(--q-color-primary), inset 0 0 0 3px var(--q-color-umbra); pointer-events: none; }
+.tak-hl {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.tak-ring {
+  opacity: var(--rings-opacity);
+}
+.tak-ring.ring1 {
+  background: var(--q-color-ring1);
+}
+.tak-ring.ring2 {
+  background: var(--q-color-ring2);
+}
+.tak-ring.ring3 {
+  background: var(--q-color-ring3);
+}
+.tak-ring.ring4 {
+  background: var(--q-color-ring4);
+}
+.tak-hl-last,
+.tak-hl-pick {
+  background: var(--q-color-primary);
+}
+.tak-square.is-last .tak-hl-last {
+  opacity: 0.4;
+}
+.tak-square.is-last-main .tak-hl-last {
+  opacity: 0.72;
+}
+.tak-board[data-interactive="true"]:not([data-phase="place"]) .tak-square.is-legal .tak-hl-pick {
+  opacity: 0.2;
+}
+.tak-board[data-interactive="true"] .tak-square.is-legal:hover .tak-hl-pick {
+  opacity: 0.32;
+}
+.tak-square.is-selected .tak-hl-pick {
+  opacity: 0.45;
+}
+.tak-board .tak-square.is-current .tak-hl-pick {
+  opacity: 0.62;
+}
+.tak-square:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  box-shadow:
+    inset 0 0 0 2px var(--q-color-primary),
+    inset 0 0 0 3px var(--q-color-umbra);
+  pointer-events: none;
+}
 
 /* Road links */
-.tak-road { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.tak-road span { position: absolute; opacity: 0.22; }
-.tak-road .win { opacity: 0.82; }
-.tak-square.p1 .tak-road span { background: var(--q-color-player1road); }
-.tak-square.p2 .tak-road span { background: var(--q-color-player2road); }
-.tak-road .center { inset: 33.33%; }
-.tak-road .n { left: 33.33%; right: 33.33%; top: -33.33%; bottom: 66.67%; }
-.tak-road .n.edge { top: 0; }
-.tak-road .s { left: 33.33%; right: 33.33%; top: 66.67%; bottom: 0; }
-.tak-road .e { top: 33.33%; bottom: 33.33%; left: 66.67%; right: -33.33%; }
-.tak-road .e.edge { right: 0; }
-.tak-road .w { top: 33.33%; bottom: 33.33%; left: 0; right: 66.67%; }
+.tak-road {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.tak-road span {
+  position: absolute;
+  opacity: 0.22;
+}
+.tak-road .win {
+  opacity: 0.82;
+}
+.tak-square.p1 .tak-road span {
+  background: var(--q-color-player1road);
+}
+.tak-square.p2 .tak-road span {
+  background: var(--q-color-player2road);
+}
+.tak-road .center {
+  inset: 33.33%;
+}
+.tak-road .n {
+  left: 33.33%;
+  right: 33.33%;
+  top: -33.33%;
+  bottom: 66.67%;
+}
+.tak-road .n.edge {
+  top: 0;
+}
+.tak-road .s {
+  left: 33.33%;
+  right: 33.33%;
+  top: 66.67%;
+  bottom: 0;
+}
+.tak-road .e {
+  top: 33.33%;
+  bottom: 33.33%;
+  left: 66.67%;
+  right: -33.33%;
+}
+.tak-road .e.edge {
+  right: 0;
+}
+.tak-road .w {
+  top: 33.33%;
+  bottom: 33.33%;
+  left: 0;
+  right: 66.67%;
+}
 
 /* Fog and kung-fu cooldown */
-.tak-feedback { position: absolute; inset: 0; z-index: 55; pointer-events: none; overflow: visible; }
-.tak-message { position: absolute; padding: 0.2em 0.55em; border: 1px solid var(--q-color-primary); background: #111; color: #eaeaea; font-size: max(11px, calc(var(--tak-sq) * 0.16)); font-weight: 600; letter-spacing: 0.04em; line-height: 1.2; text-transform: uppercase; white-space: nowrap; animation: tak-message-float 1.25s ease-out forwards; }
-@keyframes tak-message-float {
-  0% { opacity: 1; transform: translate(-50%, -100%) translateY(0.35em); }
-  100% { opacity: 0; transform: translate(-50%, -100%) translateY(-1.4em); }
+.tak-feedback {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  overflow: visible;
 }
-.tak-fog { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: repeating-linear-gradient(45deg, rgba(12, 14, 18, 0.88) 0 calc(var(--tak-sq) * 0.08), rgba(26, 30, 38, 0.88) calc(var(--tak-sq) * 0.08) calc(var(--tak-sq) * 0.16)); }
-.tak-cd { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; height: 0; background: rgba(0, 0, 0, 0.45); border-top: 1px solid var(--q-color-primary); pointer-events: none; }
-.is-cooling > .tak-cd { display: block; }
-.tak-count { position: absolute; right: calc(var(--tak-inset) + 0.3em); bottom: calc(var(--tak-inset) + 0.25em); z-index: 5; font-size: min(0.16em, 14px); font-weight: 700; line-height: 1; pointer-events: none; }
-.tak-countdown { position: absolute; inset: 0; z-index: 40; width: 2.4em; height: 2.4em; margin: auto; display: grid; place-items: center; background: #111; border: 1px solid var(--q-color-primary); color: #eaeaea; font-size: calc(var(--tak-sq) * 0.5); font-weight: 700; pointer-events: none; }
+.tak-message {
+  position: absolute;
+  padding: 0.2em 0.55em;
+  border: 1px solid var(--q-color-primary);
+  background: #111;
+  color: #eaeaea;
+  font-size: max(11px, calc(var(--tak-sq) * 0.16));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+  animation: tak-message-float 1.25s ease-out forwards;
+}
+@keyframes tak-message-float {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -100%) translateY(0.35em);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -100%) translateY(-1.4em);
+  }
+}
+.tak-fog {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(12, 14, 18, 0.88) 0 calc(var(--tak-sq) * 0.08),
+    rgba(26, 30, 38, 0.88) calc(var(--tak-sq) * 0.08) calc(var(--tak-sq) * 0.16)
+  );
+}
+.tak-cd {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  height: 0;
+  background: rgba(0, 0, 0, 0.45);
+  border-top: 1px solid var(--q-color-primary);
+  pointer-events: none;
+}
+.is-cooling > .tak-cd {
+  display: block;
+}
+.tak-count {
+  position: absolute;
+  right: calc(var(--tak-inset) + 0.3em);
+  bottom: calc(var(--tak-inset) + 0.25em);
+  z-index: 5;
+  font-size: min(0.16em, 14px);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+.tak-countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  width: 2.4em;
+  height: 2.4em;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  background: #111;
+  border: 1px solid var(--q-color-primary);
+  color: #eaeaea;
+  font-size: calc(var(--tak-sq) * 0.5);
+  font-weight: 700;
+  pointer-events: none;
+}
 
 /* Pieces */
-.tak-pieces, .tak-flights, .tak-premoves, .tak-hover { position: absolute; inset: 0; pointer-events: none; }
-.tak-pieces { z-index: 4; }
-.tak-premoves { z-index: 6; }
-.tak-hover { z-index: 7; }
-.tak-premoves svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0.6; }
-.tak-premoves line, .tak-premoves polyline { fill: none; stroke: var(--q-color-primary); stroke-width: 0.045; stroke-linecap: round; stroke-linejoin: round; }
+.tak-pieces,
+.tak-flights,
+.tak-premoves,
+.tak-hover {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.tak-pieces {
+  z-index: 4;
+}
+.tak-premoves {
+  z-index: 6;
+}
+.tak-hover {
+  z-index: 7;
+}
+.tak-premoves svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: 0.6;
+}
+.tak-premoves line,
+.tak-premoves polyline {
+  fill: none;
+  stroke: var(--q-color-primary);
+  stroke-width: 0.045;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 /* Queued pieces are outlined so they are not mistaken for the hover preview. */
-.tak-premoves .tak-ghost { opacity: 0.6; }
-.tak-premoves .tak-stone { outline: 2px dashed var(--q-color-primary); outline-offset: 2px; }
-.tak-flights { z-index: 20; }
-.tak-flight { position: absolute; width: var(--tak-sq); height: var(--tak-sq); }
-.tak-flight .tak-piece { left: 0; top: 0; }
-.tak-piece { position: absolute; width: var(--tak-sq); height: var(--tak-sq); font-size: var(--tak-sq); pointer-events: none; }
+.tak-premoves .tak-ghost {
+  opacity: 0.6;
+}
+.tak-premoves .tak-stone {
+  outline: 2px dashed var(--q-color-primary);
+  outline-offset: 2px;
+}
+.tak-flights {
+  z-index: 20;
+}
+.tak-flight {
+  position: absolute;
+  width: var(--tak-sq);
+  height: var(--tak-sq);
+}
+.tak-flight .tak-piece {
+  left: 0;
+  top: 0;
+}
+.tak-piece {
+  position: absolute;
+  width: var(--tak-sq);
+  height: var(--tak-sq);
+  font-size: var(--tak-sq);
+  pointer-events: none;
+}
 /* A preview fades as one group, so the pieces in it stay opaque and a stack of them does not show through itself. */
-.tak-ghost { position: absolute; inset: 0; opacity: 0.45; }
+.tak-ghost {
+  position: absolute;
+  inset: 0;
+  opacity: 0.45;
+}
 /* The wall a preview flattens is drawn flat in the preview instead. */
-.tak-piece.is-crushed { visibility: hidden; }
+.tak-piece.is-crushed {
+  visibility: hidden;
+}
 .tak-stone {
   --stroke: calc(var(--piece-border-width) * 0.015em);
   position: absolute;
@@ -188,32 +622,118 @@
   border: var(--stroke) solid;
   box-shadow: 0 calc(var(--stroke) / 2 + 0.02em) calc(var(--stroke) + 0.03em) var(--q-color-umbra);
 }
-.tak-stone.is-raised { box-shadow: 0 calc(var(--stroke) / 2 + 0.02em) calc(var(--stroke) + 0.03em) var(--q-color-umbra), 0 0.2em 0.1em var(--q-color-umbra); }
-.tak-stone.p1 { background: var(--q-color-player1flat); border-color: var(--q-color-player1border); }
-.tak-stone.p2 { background: var(--q-color-player2flat); border-color: var(--q-color-player2border); }
-.tak-stone.S { left: 15.625%; width: 18.75%; }
-.tak-stone.S.p1 { background: var(--q-color-player1special); transform: rotate(-45deg); }
-.tak-stone.S.p2 { background: var(--q-color-player2special); transform: rotate(45deg); }
-.tak-stone.C { border-radius: 50%; }
-.tak-stone.C.p1 { background: var(--q-color-player1special); }
-.tak-stone.C.p2 { background: var(--q-color-player2special); }
-.tak-stone.is-small { left: 50%; width: 15%; height: 8%; }
-.tak-board.is-rounded .tak-stone { border-radius: 10%; }
-.tak-board.is-rounded .tak-stone.S { border-radius: 27% / 10%; }
-.tak-board.is-rounded .tak-stone.C { border-radius: 50%; }
-.tak-board.is-rounded .tak-stone.is-small { border-radius: 15% / 30%; }
-.tak-board .tak-stone.duck { display: flex; align-items: center; justify-content: center; background: #f2c94c; border-color: #3a2b00; border-radius: 0; transform: rotate(45deg) scale(0.76); }
-.tak-stone.duck::after { transform: rotate(-45deg); color: #1f1600; font-size: 0.24em; font-weight: 700; }
-.tak-piece-count { position: absolute; left: 0; right: 0; bottom: 25%; height: 50%; display: flex; align-items: center; justify-content: center; font-size: min(0.16em, 15px); font-weight: 700; }
+.tak-stone.is-raised {
+  box-shadow:
+    0 calc(var(--stroke) / 2 + 0.02em) calc(var(--stroke) + 0.03em) var(--q-color-umbra),
+    0 0.2em 0.1em var(--q-color-umbra);
+}
+.tak-stone.p1 {
+  background: var(--q-color-player1flat);
+  border-color: var(--q-color-player1border);
+}
+.tak-stone.p2 {
+  background: var(--q-color-player2flat);
+  border-color: var(--q-color-player2border);
+}
+.tak-stone.S {
+  left: 15.625%;
+  width: 18.75%;
+}
+.tak-stone.S.p1 {
+  background: var(--q-color-player1special);
+  transform: rotate(-45deg);
+}
+.tak-stone.S.p2 {
+  background: var(--q-color-player2special);
+  transform: rotate(45deg);
+}
+.tak-stone.C {
+  border-radius: 50%;
+}
+.tak-stone.C.p1 {
+  background: var(--q-color-player1special);
+}
+.tak-stone.C.p2 {
+  background: var(--q-color-player2special);
+}
+.tak-stone.is-small {
+  left: 50%;
+  width: 15%;
+  height: 8%;
+}
+.tak-board.is-rounded .tak-stone {
+  border-radius: 10%;
+}
+.tak-board.is-rounded .tak-stone.S {
+  border-radius: 27% / 10%;
+}
+.tak-board.is-rounded .tak-stone.C {
+  border-radius: 50%;
+}
+.tak-board.is-rounded .tak-stone.is-small {
+  border-radius: 15% / 30%;
+}
+.tak-board .tak-stone.duck {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f2c94c;
+  border-color: #3a2b00;
+  border-radius: 0;
+  transform: rotate(45deg) scale(0.76);
+}
+.tak-stone.duck::after {
+  transform: rotate(-45deg);
+  color: #1f1600;
+  font-size: 0.24em;
+  font-weight: 700;
+}
+.tak-piece-count {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 25%;
+  height: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: min(0.16em, 15px);
+  font-weight: 700;
+}
 
 /* Reserves: one strip per colour, capstones at the far end, flats in a pile. */
 /* Keep even the top reserve stone and cooldown below the grid's overlapping void tiles. */
-.tak-reserves { position: relative; z-index: 1; display: flex; background: var(--q-color-board3); }
-.tak-board.horizontal .tak-reserves { grid-column: 3; grid-row: 2; width: calc(1.75 * var(--tak-sq)); height: var(--tak-board); }
-.tak-board.vertical .tak-reserves { grid-column: 2; grid-row: 4; width: var(--tak-board); height: calc(1.1 * var(--tak-sq)); margin-bottom: var(--tak-label); }
-.tak-reserve { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
-.tak-board.horizontal .tak-reserve { flex-direction: column; }
-.tak-board.vertical .tak-reserve[data-color=W] { flex-direction: row-reverse; }
+.tak-reserves {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  background: var(--q-color-board3);
+}
+.tak-board.horizontal .tak-reserves {
+  grid-column: 3;
+  grid-row: 2;
+  width: calc(1.75 * var(--tak-sq));
+  height: var(--tak-board);
+}
+.tak-board.vertical .tak-reserves {
+  grid-column: 2;
+  grid-row: 4;
+  width: var(--tak-board);
+  height: calc(1.1 * var(--tak-sq));
+  margin-bottom: var(--tak-label);
+}
+.tak-reserve {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.tak-board.horizontal .tak-reserve {
+  flex-direction: column;
+}
+.tak-board.vertical .tak-reserve[data-color="W"] {
+  flex-direction: row-reverse;
+}
 .tak-reserve-pick {
   position: relative;
   flex: 1 1 0;
@@ -232,23 +752,75 @@
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
-.tak-reserve-pick:disabled { cursor: default; opacity: 1; }
-.tak-board.horizontal .tak-reserve-c { flex: 0 0 calc(var(--tak-zone) * var(--tak-sq)); }
-.tak-board.vertical .tak-reserve-c { flex: 0 0 calc(var(--tak-zone) * var(--tak-sq)); }
-.tak-reserve-pick::before { content: ""; position: absolute; inset: 0; background: var(--q-color-primary); opacity: 0; }
-.tak-reserve-pick:hover:not(:disabled)::before { opacity: 0.16; }
-.tak-reserve-pick[aria-pressed=true]::before { opacity: 0.3; }
-.tak-reserve-pick:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 60; box-shadow: inset 0 0 0 2px var(--q-color-primary), inset 0 0 0 3px var(--q-color-umbra); }
+.tak-reserve-pick:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.tak-board.horizontal .tak-reserve-c {
+  flex: 0 0 calc(var(--tak-zone) * var(--tak-sq));
+}
+.tak-board.vertical .tak-reserve-c {
+  flex: 0 0 calc(var(--tak-zone) * var(--tak-sq));
+}
+.tak-reserve-pick::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--q-color-primary);
+  opacity: 0;
+}
+.tak-reserve-pick:hover:not(:disabled)::before {
+  opacity: 0.16;
+}
+.tak-reserve-pick[aria-pressed="true"]::before {
+  opacity: 0.3;
+}
+.tak-reserve-pick:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  box-shadow:
+    inset 0 0 0 2px var(--q-color-primary),
+    inset 0 0 0 3px var(--q-color-umbra);
+}
 .tak-board.horizontal .tak-reserve .tak-piece {
   left: 50%;
   bottom: calc((var(--tak-at) - 0.25) * var(--tak-sq));
   margin-left: calc(var(--tak-sq) / -2);
   transform: translateY(calc(var(--tak-raise, 0) * -0.21 * var(--tak-sq)));
 }
-.tak-board.vertical .tak-reserve .tak-piece { bottom: calc(-0.07 * var(--tak-sq)); transform: translateY(calc(var(--tak-raise, 0) * -0.21 * var(--tak-sq))); }
-.tak-board.vertical .tak-reserve[data-color=W] .tak-piece { left: calc((var(--tak-at) - 0.25) * var(--tak-sq)); }
-.tak-board.vertical .tak-reserve[data-color=B] .tak-piece { right: calc((var(--tak-at) - 0.25) * var(--tak-sq)); }
-.tak-reserve > .tak-cd { z-index: 50; }
-.tak-reserve-count { position: absolute; top: 100%; left: 0; right: 0; height: var(--tak-label); display: flex; align-items: center; justify-content: center; color: var(--axis-text); font-size: 0.85em; pointer-events: none; }
-.tak-board.vertical .tak-reserve[data-color=W] .tak-reserve-count { justify-content: flex-start; padding-left: 0.45em; }
-.tak-board.vertical .tak-reserve[data-color=B] .tak-reserve-count { justify-content: flex-end; padding-right: 0.45em; }
+.tak-board.vertical .tak-reserve .tak-piece {
+  bottom: calc(-0.07 * var(--tak-sq));
+  transform: translateY(calc(var(--tak-raise, 0) * -0.21 * var(--tak-sq)));
+}
+.tak-board.vertical .tak-reserve[data-color="W"] .tak-piece {
+  left: calc((var(--tak-at) - 0.25) * var(--tak-sq));
+}
+.tak-board.vertical .tak-reserve[data-color="B"] .tak-piece {
+  right: calc((var(--tak-at) - 0.25) * var(--tak-sq));
+}
+.tak-reserve > .tak-cd {
+  z-index: 50;
+}
+.tak-reserve-count {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: var(--tak-label);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--axis-text);
+  font-size: 0.85em;
+  pointer-events: none;
+}
+.tak-board.vertical .tak-reserve[data-color="W"] .tak-reserve-count {
+  justify-content: flex-start;
+  padding-left: 0.45em;
+}
+.tak-board.vertical .tak-reserve[data-color="B"] .tak-reserve-count {
+  justify-content: flex-end;
+  padding-right: 0.45em;
+}

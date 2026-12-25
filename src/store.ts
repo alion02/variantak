@@ -3,7 +3,16 @@ import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { KungFu } from './kungfu.js';
-import { normalizeFog, normalizeStackPlacement, type Action, type Color, type FlightView, type Settings, type SpreadView, type State } from './rules.js';
+import {
+  type Action,
+  type Color,
+  type FlightView,
+  normalizeFog,
+  normalizeStackPlacement,
+  type Settings,
+  type SpreadView,
+  type State,
+} from './rules.js';
 
 export type Input = Record<string, unknown>;
 export type Preset = { name: string; settings: Settings };
@@ -12,17 +21,35 @@ export type Setup = { settings: Settings; color: Color | 'random'; visibility: G
 export type Account = { id: string; name: string; prefs: Input; presets: Preset[]; setup?: Setup };
 export type Transfer = { owner: string; starter: string; claimant?: string; expires: number };
 export type History = {
-  action?: Action; spread?: SpreadView; state: State; actor?: Color; label?: string; at?: number; flights?: FlightView[];
+  action?: Action;
+  spread?: SpreadView;
+  state: State;
+  actor?: Color;
+  label?: string;
+  at?: number;
+  flights?: FlightView[];
   clocks?: Record<Color, number>;
   // Server-private; only the final entry of an undoable turn or Simultak round carries this snapshot.
   undo?: { token: string; clocks?: Record<Color, number> };
 };
 export type Game = {
-  id: string; seats: Partial<Record<Color, string>>; settings: Settings; status: 'open' | 'live' | 'finished';
-  created: number; local: boolean; visibility: GameVisibility; invite?: string; pieAt?: number;
-  state: State; history: History[]; clocks?: Record<Color, number>; clockAt?: number;
+  id: string;
+  seats: Partial<Record<Color, string>>;
+  settings: Settings;
+  status: 'open' | 'live' | 'finished';
+  created: number;
+  local: boolean;
+  visibility: GameVisibility;
+  invite?: string;
+  pieAt?: number;
+  state: State;
+  history: History[];
+  clocks?: Record<Color, number>;
+  clockAt?: number;
   undoRequest?: { by: Color; id: string };
-  choices?: Partial<Record<Color, Action>>; bans?: Record<Color, Action[]>; runtime?: KungFu;
+  choices?: Partial<Record<Color, Action>>;
+  bans?: Record<Color, Action[]>;
+  runtime?: KungFu;
 };
 export type GameSummaryRow = {
   id: string;
@@ -54,15 +81,38 @@ type LegacyData = {
 type AccountRow = { id: string; name: string; data: string };
 type TransferRow = { code: string; owner: string; starter: string; claimant: string | null; expires: number };
 type GameRow = {
-  id: string; status: Game['status']; created: number; local: number; visibility: GameVisibility;
-  invite: string | null; seat_w: string | null; seat_b: string | null; pie_at: number | null;
-  result: string | null; settings: string; state: string; clocks: string | null;
-  clock_at: number | null; choices: string | null; bans: string | null; runtime: string | null; undo_request: string | null;
+  id: string;
+  status: Game['status'];
+  created: number;
+  local: number;
+  visibility: GameVisibility;
+  invite: string | null;
+  seat_w: string | null;
+  seat_b: string | null;
+  pie_at: number | null;
+  result: string | null;
+  settings: string;
+  state: string;
+  clocks: string | null;
+  clock_at: number | null;
+  choices: string | null;
+  bans: string | null;
+  runtime: string | null;
+  undo_request: string | null;
 };
 type SummarySqlRow = {
-  id: string; status: Game['status']; created: number; local: number; visibility: GameVisibility;
-  invite: string | null; seat_w: string | null; seat_b: string | null;
-  player_w: string | null; player_b: string | null; settings: string; result: string | null;
+  id: string;
+  status: Game['status'];
+  created: number;
+  local: number;
+  visibility: GameVisibility;
+  invite: string | null;
+  seat_w: string | null;
+  seat_b: string | null;
+  player_w: string | null;
+  player_b: string | null;
+  settings: string;
+  result: string | null;
 };
 
 const finishedCacheLimit = 16;
@@ -79,30 +129,73 @@ const HISTORY_DELTA = 2;
 // only be inflated with the exact same dictionary. If this list must change,
 // introduce a new entry marker/version and keep the old dictionary for reads.
 const historyFields = [
-  'state', 'board', 'reserves', 'ply', 'turn', 'duck', 'duckBy', 'result', 'last', 'swap',
-  'action', 'spread', 'flights', 'actor', 'label', 'at', 'undo', 'from', 'to', 'depart',
-  'arrive', 'pieces', 'color', 'kind', 'count', 'drops', 'carry', 'id', 'type', 'place',
-  'pass', 'pie', 'x', 'y', 'stones', 'caps', 'winner', 'reason', 'W', 'B', 'F', 'S', 'C',
+  'state',
+  'board',
+  'reserves',
+  'ply',
+  'turn',
+  'duck',
+  'duckBy',
+  'result',
+  'last',
+  'swap',
+  'action',
+  'spread',
+  'flights',
+  'actor',
+  'label',
+  'at',
+  'undo',
+  'from',
+  'to',
+  'depart',
+  'arrive',
+  'pieces',
+  'color',
+  'kind',
+  'count',
+  'drops',
+  'carry',
+  'id',
+  'type',
+  'place',
+  'pass',
+  'pie',
+  'x',
+  'y',
+  'stones',
+  'caps',
+  'winner',
+  'reason',
+  'W',
+  'B',
+  'F',
+  'S',
+  'C',
 ];
 const HISTORY_DICTIONARY = Buffer.from(
   historyFields.flatMap(a => historyFields.map(b => `${a}/${b}/`)).join('') +
-  Array.from({ length: 81 }, (_, i) => `${i % 9},${Math.floor(i / 9)}`).join('/'),
+    Array.from({ length: 81 }, (_, i) => `${i % 9},${Math.floor(i / 9)}`).join('/'),
   'utf8',
 );
 type StoredHistoryEntry = string | Uint8Array;
 type HistoryPatch = [string] | [string, unknown];
 
-const escapePath = (path: readonly (string | number)[]): string => path
-  .map(segment => String(segment).replace(/~/g, '~0').replace(/\//g, '~1'))
-  .join('/');
-const unescapePath = (path: string): string[] => path
-  .split('/')
-  .map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+const escapePath = (path: readonly (string | number)[]): string =>
+  path.map(segment => String(segment).replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+const unescapePath = (path: string): string[] =>
+  path.split('/').map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
 
 function diffHistory(prev: unknown, next: unknown, path: (string | number)[], ops: HistoryPatch[]): void {
   if (prev === next) return;
-  if (prev !== null && next !== null && typeof prev === 'object' && typeof next === 'object' &&
-      !Array.isArray(prev) && !Array.isArray(next)) {
+  if (
+    prev !== null &&
+    next !== null &&
+    typeof prev === 'object' &&
+    typeof next === 'object' &&
+    !Array.isArray(prev) &&
+    !Array.isArray(next)
+  ) {
     const before = prev as Record<string, unknown>;
     const after = next as Record<string, unknown>;
     for (const key of Object.keys(after)) {
@@ -183,10 +276,11 @@ export function resolveDbPath(dataFile: string): { dbFile: string; legacyJson?: 
   return { dbFile: `${dataFile}.sqlite`, legacyJson: dataFile };
 }
 
-export const legacyVisibility = (spectators: boolean | undefined): GameVisibility => spectators === false ? 'review' : 'full';
+export const legacyVisibility = (spectators: boolean | undefined): GameVisibility =>
+  spectators === false ? 'review' : 'full';
 
 function restoreSetup({ settings, color, local, visibility, spectators }: StoredSetup): Setup {
-  return { settings, color, local, visibility: local ? 'private' : visibility ?? legacyVisibility(spectators) };
+  return { settings, color, local, visibility: local ? 'private' : (visibility ?? legacyVisibility(spectators)) };
 }
 
 function parseAccount(row: AccountRow): Account {
@@ -318,7 +412,11 @@ export class Store {
     const { dbFile, legacyJson } = resolveDbPath(dataFile);
     mkdirSync(dirname(dbFile), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(dbFile);
-    try { chmodSync(dbFile, 0o600); } catch { /* Best effort on platforms without POSIX modes. */ }
+    try {
+      chmodSync(dbFile, 0o600);
+    } catch {
+      /* Best effort on platforms without POSIX modes. */
+    }
     try {
       this.db.exec(`
         PRAGMA journal_mode = WAL;
@@ -392,12 +490,14 @@ export class Store {
         this.db.exec('ALTER TABLE games ADD COLUMN undo_request TEXT');
       }
       if (this.db.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'spectators'").get()) {
-        this.transaction(() => this.db.exec(`
+        this.transaction(() =>
+          this.db.exec(`
           ALTER TABLE games ADD COLUMN visibility TEXT NOT NULL DEFAULT 'full' CHECK (visibility IN ('full', 'review', 'private'));
           UPDATE games SET visibility = CASE WHEN local != 0 THEN 'private' ELSE 'review' END
             WHERE local != 0 OR spectators = 0;
           ALTER TABLE games DROP COLUMN spectators;
-        `));
+        `),
+        );
       }
 
       this.stmtAccountBySession = this.db.prepare(
@@ -405,7 +505,9 @@ export class Store {
       );
       this.stmtAccountName = this.db.prepare('SELECT name FROM accounts WHERE id = ?');
       this.stmtAccountByNameKey = this.db.prepare('SELECT id FROM accounts WHERE name_key = ? LIMIT 1');
-      this.stmtAccountByNameKeyExcluding = this.db.prepare('SELECT id FROM accounts WHERE name_key = ? AND id != ? LIMIT 1');
+      this.stmtAccountByNameKeyExcluding = this.db.prepare(
+        'SELECT id FROM accounts WHERE name_key = ? AND id != ? LIMIT 1',
+      );
       this.stmtInsertAccount = this.db.prepare('INSERT INTO accounts (id, name, name_key, data) VALUES (?, ?, ?, ?)');
       this.stmtUpdateAccount = this.db.prepare('UPDATE accounts SET name = ?, name_key = ?, data = ? WHERE id = ?');
       this.stmtUpsertSession = this.db.prepare('INSERT OR REPLACE INTO sessions (token, account_id) VALUES (?, ?)');
@@ -415,7 +517,9 @@ export class Store {
       );
       this.stmtPruneTransfers = this.db.prepare('DELETE FROM transfers WHERE expires <= ?');
       this.stmtDeleteStarterTransfers = this.db.prepare('DELETE FROM transfers WHERE starter = ?');
-      this.stmtGetTransfer = this.db.prepare('SELECT code, owner, starter, claimant, expires FROM transfers WHERE code = ?');
+      this.stmtGetTransfer = this.db.prepare(
+        'SELECT code, owner, starter, claimant, expires FROM transfers WHERE code = ?',
+      );
       this.stmtHasTransfer = this.db.prepare('SELECT 1 AS found FROM transfers WHERE code = ?');
       this.stmtInsertTransfer = this.db.prepare(
         'INSERT INTO transfers (code, owner, starter, claimant, expires) VALUES (?, ?, ?, ?, ?)',
@@ -485,15 +589,27 @@ export class Store {
         )
       `;
       const queryFilter = " AND (INSTR(COALESCE(aw.name_key, ''), ?) > 0 OR INSTR(COALESCE(ab.name_key, ''), ?) > 0)";
-      this.stmtListFinishedAll = this.db.prepare(`${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC`);
+      this.stmtListFinishedAll = this.db.prepare(
+        `${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC`,
+      );
       this.stmtCountFinishedPublic = this.db.prepare(`SELECT COUNT(*) AS count ${finishedPublicFrom}`);
-      this.stmtListFinishedPublicPage = this.db.prepare(`${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
-      this.stmtCountFinishedPublicQuery = this.db.prepare(`SELECT COUNT(*) AS count ${finishedPublicFrom}${queryFilter}`);
-      this.stmtListFinishedPublicQueryPage = this.db.prepare(`${summaryCols} ${finishedPublicFrom}${queryFilter} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
+      this.stmtListFinishedPublicPage = this.db.prepare(
+        `${summaryCols} ${finishedPublicFrom} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`,
+      );
+      this.stmtCountFinishedPublicQuery = this.db.prepare(
+        `SELECT COUNT(*) AS count ${finishedPublicFrom}${queryFilter}`,
+      );
+      this.stmtListFinishedPublicQueryPage = this.db.prepare(
+        `${summaryCols} ${finishedPublicFrom}${queryFilter} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`,
+      );
       this.stmtCountFinishedMine = this.db.prepare(`SELECT COUNT(*) AS count ${finishedMineFrom}`);
-      this.stmtListFinishedMinePage = this.db.prepare(`${summaryCols} ${finishedMineFrom} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
+      this.stmtListFinishedMinePage = this.db.prepare(
+        `${summaryCols} ${finishedMineFrom} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`,
+      );
       this.stmtCountFinishedMineQuery = this.db.prepare(`SELECT COUNT(*) AS count ${finishedMineFrom}${queryFilter}`);
-      this.stmtListFinishedMineQueryPage = this.db.prepare(`${summaryCols} ${finishedMineFrom}${queryFilter} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`);
+      this.stmtListFinishedMineQueryPage = this.db.prepare(
+        `${summaryCols} ${finishedMineFrom}${queryFilter} ORDER BY g.created DESC, g.rowid ASC LIMIT ? OFFSET ?`,
+      );
 
       this.initialize(legacyJson);
       this.migrateHistory();
@@ -510,13 +626,19 @@ export class Store {
       this.db.exec('COMMIT');
       return result;
     } catch (err) {
-      try { this.db.exec('ROLLBACK'); } catch { /* Already rolled back. */ }
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        /* Already rolled back. */
+      }
       throw err;
     }
   }
 
   private initialize(legacyJson?: string): void {
-    const initialized = this.db.prepare("SELECT value FROM meta WHERE key = 'initialized'").get() as { value: string } | undefined;
+    const initialized = this.db.prepare("SELECT value FROM meta WHERE key = 'initialized'").get() as
+      | { value: string }
+      | undefined;
     if (initialized) return;
 
     let legacy: LegacyData | undefined;
@@ -525,10 +647,12 @@ export class Store {
         const snapshot = JSON.parse(readFileSync(legacyJson, 'utf8')) as LegacyData | null;
         // All JSON-store versions wrote these maps, even when empty. Never mark
         // a truncated or unrelated JSON document as successfully imported.
-        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('Invalid legacy store');
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot))
+          throw new Error('Invalid legacy store');
         for (const field of ['accounts', 'sessions', 'transfers', 'games'] as const) {
           const map = snapshot[field];
-          if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error(`Invalid legacy store: expected ${field} map`);
+          if (!map || typeof map !== 'object' || Array.isArray(map))
+            throw new Error(`Invalid legacy store: expected ${field} map`);
         }
         legacy = snapshot;
       } catch (err) {
@@ -565,9 +689,9 @@ export class Store {
   /** Re-encode plain-JSON history rows from older versions once, then reclaim their pages. */
   private migrateHistory(): void {
     if (this.db.prepare("SELECT 1 AS found FROM meta WHERE key = 'history_codec'").get()) return;
-    const games = this.db.prepare(
-      "SELECT DISTINCT game_id FROM game_history WHERE typeof(entry) = 'text'",
-    ).all() as { game_id: string }[];
+    const games = this.db.prepare("SELECT DISTINCT game_id FROM game_history WHERE typeof(entry) = 'text'").all() as {
+      game_id: string;
+    }[];
     for (const { game_id } of games) {
       const rows = this.stmtGetHistory.all(game_id) as { entry: StoredHistoryEntry }[];
       const history = decodeHistoryRows(rows);
@@ -585,7 +709,9 @@ export class Store {
         this.db.exec('VACUUM');
         // In WAL mode the rebuilt pages sit in the log until a checkpoint.
         this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch { /* Disk pressure or another maintenance job. */ }
+      } catch {
+        /* Disk pressure or another maintenance job. */
+      }
     }
   }
 
@@ -607,9 +733,11 @@ export class Store {
   }
 
   accountIdByName(nameKey: string, excludeId?: string): string | undefined {
-    const row = (excludeId !== undefined
-      ? this.stmtAccountByNameKeyExcluding.get(nameKey, excludeId)
-      : this.stmtAccountByNameKey.get(nameKey)) as { id: string } | undefined;
+    const row = (
+      excludeId !== undefined
+        ? this.stmtAccountByNameKeyExcluding.get(nameKey, excludeId)
+        : this.stmtAccountByNameKey.get(nameKey)
+    ) as { id: string } | undefined;
     return row?.id;
   }
 
@@ -711,8 +839,10 @@ export class Store {
     if (typeof row.entry === 'string' || row.entry[0] === HISTORY_FULL) return decodeHistoryEntry(row.entry);
     const start = Math.max(0, index - (index % HISTORY_KEYFRAME));
     let rows = this.stmtGetHistoryRange.all(gameId, start, index) as { entry: StoredHistoryEntry }[];
-    if (rows.length !== index - start + 1 ||
-        (start > 0 && typeof rows[0].entry !== 'string' && rows[0].entry[0] !== HISTORY_FULL)) {
+    if (
+      rows.length !== index - start + 1 ||
+      (start > 0 && typeof rows[0].entry !== 'string' && rows[0].entry[0] !== HISTORY_FULL)
+    ) {
       rows = this.stmtGetHistoryRange.all(gameId, 0, index) as { entry: StoredHistoryEntry }[];
     }
     const decoded = decodeHistoryRows(rows);
@@ -771,8 +901,11 @@ export class Store {
       game.id,
     );
     if (game.history.length < prevHistoryLen) this.stmtTruncateHistory.run(game.id, game.history.length);
-    if (prevHistoryLen > 0 && game.history[0] &&
-        (game.history[0].at !== prevStartAt || game.history[0].clocks !== prevStartClocks)) {
+    if (
+      prevHistoryLen > 0 &&
+      game.history[0] &&
+      (game.history[0].at !== prevStartAt || game.history[0].clocks !== prevStartClocks)
+    ) {
       this.stmtUpdateHistoryEntry.run(encodeHistoryEntry(game.history[0], undefined, 0), game.id, 0);
     }
     for (let i = prevHistoryLen; i < game.history.length; i++) {
@@ -830,14 +963,28 @@ export class Store {
     if (opts.mine) {
       if (query) {
         total = (this.stmtCountFinishedMineQuery.get(accountId, accountId, query, query) as { count: number }).count;
-        rows = this.stmtListFinishedMineQueryPage.all(accountId, accountId, query, query, opts.limit, opts.offset) as SummarySqlRow[];
+        rows = this.stmtListFinishedMineQueryPage.all(
+          accountId,
+          accountId,
+          query,
+          query,
+          opts.limit,
+          opts.offset,
+        ) as SummarySqlRow[];
       } else {
         total = (this.stmtCountFinishedMine.get(accountId, accountId) as { count: number }).count;
         rows = this.stmtListFinishedMinePage.all(accountId, accountId, opts.limit, opts.offset) as SummarySqlRow[];
       }
     } else if (query) {
       total = (this.stmtCountFinishedPublicQuery.get(accountId, accountId, query, query) as { count: number }).count;
-      rows = this.stmtListFinishedPublicQueryPage.all(accountId, accountId, query, query, opts.limit, opts.offset) as SummarySqlRow[];
+      rows = this.stmtListFinishedPublicQueryPage.all(
+        accountId,
+        accountId,
+        query,
+        query,
+        opts.limit,
+        opts.offset,
+      ) as SummarySqlRow[];
     } else {
       total = (this.stmtCountFinishedPublic.get(accountId, accountId) as { count: number }).count;
       rows = this.stmtListFinishedPublicPage.all(accountId, accountId, opts.limit, opts.offset) as SummarySqlRow[];

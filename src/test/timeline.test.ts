@@ -1,8 +1,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createKungFu, kungFuAt, runKungFu, submitKungFu } from '../kungfu.js';
-import { applyAction, defaultSettings, initialState, settleFlights, type Action, type Color, type Settings, type State } from '../rules.js';
-import { entryLabel, KungFuReplay, moveRows, notation, openingDemo, ownReserves, sandboxSettings as settings, Timeline, type Entry, type KungFuCooldowns } from '../timeline.js';
+import {
+  type Action,
+  applyAction,
+  type Color,
+  defaultSettings,
+  initialState,
+  type Settings,
+  type State,
+  settleFlights,
+} from '../rules.js';
+import {
+  type Entry,
+  entryLabel,
+  type KungFuCooldowns,
+  KungFuReplay,
+  moveRows,
+  notation,
+  openingDemo,
+  ownReserves,
+  sandboxSettings as settings,
+  Timeline,
+} from '../timeline.js';
 
 const entryAt = (timeline: Timeline, x: number, y: number) => {
   const old = timeline.current.state;
@@ -130,7 +150,10 @@ test('undoing a sandbox move keeps earlier forks and prunes variations that inhe
   timeline.undo(true); // position 13 (the later fork) still exists
   assert.equal(timeline.branches.length, 2);
   timeline.undo(true);
-  assert.deepEqual(timeline.branches.map(b => b.id), [earlier]);
+  assert.deepEqual(
+    timeline.branches.map(b => b.id),
+    [earlier],
+  );
   timeline.choose(earlier);
   assert.equal(timeline.current, earlierTip);
 });
@@ -165,7 +188,12 @@ test('undo removes dependent descendants but reparents variations made in the sh
 test('branching off a branch beyond main.length preserves every intermediate move', () => {
   const timeline = new Timeline(openingDemo()); // main length 15 (indices 0..14)
   timeline.move(13);
-  for (const [x, y, name] of [[0, 1, 'a2'], [0, 2, 'a3'], [0, 4, 'a5'], [1, 0, 'b1']] as const) {
+  for (const [x, y, name] of [
+    [0, 1, 'a2'],
+    [0, 2, 'a3'],
+    [0, 4, 'a5'],
+    [1, 0, 'b1'],
+  ] as const) {
     timeline.append(entryAt(timeline, x, y), name);
   }
   assert.equal(timeline.selected, 1);
@@ -229,23 +257,52 @@ test('kung-fu timeline scrubs continuous time while stepping completed moves and
   ks.tps = 'x5/x5/x5/x5/11C,x4 1 2';
   const s0 = initialState(ks);
   const flight1 = {
-    actor: 'W' as const, from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, depart: 4000, arrive: 4400,
-    pieces: [{ color: 'W' as const, kind: 'F' as const }, { color: 'W' as const, kind: 'C' as const }]
+    actor: 'W' as const,
+    from: { x: 0, y: 0 },
+    to: { x: 1, y: 0 },
+    depart: 4000,
+    arrive: 4400,
+    pieces: [
+      { color: 'W' as const, kind: 'F' as const },
+      { color: 'W' as const, kind: 'C' as const },
+    ],
   };
   const s1 = { ...s0, board: {}, last: [{ x: 0, y: 0 }] };
   const flight2 = {
-    actor: 'W' as const, from: { x: 1, y: 0 }, to: { x: 2, y: 0 }, depart: 4400, arrive: 4800,
-    pieces: [{ color: 'W' as const, kind: 'C' as const }]
+    actor: 'W' as const,
+    from: { x: 1, y: 0 },
+    to: { x: 2, y: 0 },
+    depart: 4400,
+    arrive: 4800,
+    pieces: [{ color: 'W' as const, kind: 'C' as const }],
   };
-  const s2 = { ...s0, board: { '1,0': [{ color: 'W' as const, kind: 'F' as const }] }, last: [{ x: 0, y: 0 }, { x: 1, y: 0 }] };
+  const s2 = {
+    ...s0,
+    board: { '1,0': [{ color: 'W' as const, kind: 'F' as const }] },
+    last: [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+    ],
+  };
   const placeB = { type: 'place' as const, at: { x: 4, y: 4 }, kind: 'F' as const };
   const s3 = applyAction(s2, ks, placeB, 'B', { ignoreTurn: true });
-  const spreadW = { type: 'spread' as const, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] };
+  const spreadW = {
+    type: 'spread' as const,
+    from: { x: 0, y: 0 },
+    drops: [
+      { at: { x: 1, y: 0 }, count: 1 },
+      { at: { x: 2, y: 0 }, count: 1 },
+    ],
+  };
   const s4 = {
     ...s3,
     ply: s3.ply + 1,
     board: { ...s3.board, '2,0': [{ color: 'W' as const, kind: 'C' as const }] },
-    last: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }],
+    last: [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+    ],
   };
   const frames: Entry[] = [
     { state: s0, label: 'Start', at: 4000 },
@@ -309,44 +366,106 @@ test('notation and entryLabel show snak paths without repeating unchanged direct
   const torus = structuredClone(settings);
   torus.sides.W.torus = true;
   torus.sides.B.void = 'remove';
-  assert.equal(notation({ type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }, { at: { x: 0, y: 1 }, count: 1 }], duck: { x: 1, y: 1 } }, torus, 'W'), '2e1>1+1@b2');
-  assert.equal(notation({ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: -1, y: 0 }, count: 1 }] }, torus, 'B'), 'a1<');
+  assert.equal(
+    notation(
+      {
+        type: 'spread',
+        from: { x: 4, y: 0 },
+        drops: [
+          { at: { x: 0, y: 0 }, count: 1 },
+          { at: { x: 0, y: 1 }, count: 1 },
+        ],
+        duck: { x: 1, y: 1 },
+      },
+      torus,
+      'W',
+    ),
+    '2e1>1+1@b2',
+  );
+  assert.equal(
+    notation({ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: -1, y: 0 }, count: 1 }] }, torus, 'B'),
+    'a1<',
+  );
   const six = defaultSettings(6);
-  assert.equal(notation({
-    type: 'spread',
-    from: { x: 1, y: 0 },
-    drops: [
-      { at: { x: 0, y: 0 }, count: 1 },
-      { at: { x: 0, y: 1 }, count: 1 },
-      { at: { x: 0, y: 2 }, count: 1 },
-      { at: { x: 0, y: 3 }, count: 1 },
-      { at: { x: 0, y: 4 }, count: 1 },
-      { at: { x: 0, y: 5 }, count: 1 },
-    ],
-  }, six, 'W'), '6b1<1+11111');
-  assert.equal(notation({
-    type: 'spread',
-    from: { x: 1, y: 2 },
-    drops: [
-      { at: { x: 2, y: 2 }, count: 2 },
-      { at: { x: 2, y: 1 }, count: 1 },
-      { at: { x: 2, y: 0 }, count: 2 },
-    ],
-  }, settings, 'W'), '5b3>2-12');
-  assert.equal(notation({
-    type: 'spread',
-    from: { x: 0, y: 0 },
-    drops: [
-      { at: { x: 1, y: 0 }, count: 1 },
-      { at: { x: 0, y: 0 }, count: 1 },
-      { at: { x: 1, y: 0 }, count: 1 },
-    ],
-  }, settings, 'W'), '3a1>1<1>1');
+  assert.equal(
+    notation(
+      {
+        type: 'spread',
+        from: { x: 1, y: 0 },
+        drops: [
+          { at: { x: 0, y: 0 }, count: 1 },
+          { at: { x: 0, y: 1 }, count: 1 },
+          { at: { x: 0, y: 2 }, count: 1 },
+          { at: { x: 0, y: 3 }, count: 1 },
+          { at: { x: 0, y: 4 }, count: 1 },
+          { at: { x: 0, y: 5 }, count: 1 },
+        ],
+      },
+      six,
+      'W',
+    ),
+    '6b1<1+11111',
+  );
+  assert.equal(
+    notation(
+      {
+        type: 'spread',
+        from: { x: 1, y: 2 },
+        drops: [
+          { at: { x: 2, y: 2 }, count: 2 },
+          { at: { x: 2, y: 1 }, count: 1 },
+          { at: { x: 2, y: 0 }, count: 2 },
+        ],
+      },
+      settings,
+      'W',
+    ),
+    '5b3>2-12',
+  );
+  assert.equal(
+    notation(
+      {
+        type: 'spread',
+        from: { x: 0, y: 0 },
+        drops: [
+          { at: { x: 1, y: 0 }, count: 1 },
+          { at: { x: 0, y: 0 }, count: 1 },
+          { at: { x: 1, y: 0 }, count: 1 },
+        ],
+      },
+      settings,
+      'W',
+    ),
+    '3a1>1<1>1',
+  );
   const dummy = initialState(settings);
-  assert.equal(entryLabel({ state: dummy, actor: 'W', action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] } }, torus), 'e1>');
-  assert.equal(entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings), 'c3#');
+  assert.equal(
+    entryLabel(
+      {
+        state: dummy,
+        actor: 'W',
+        action: { type: 'spread', from: { x: 4, y: 0 }, drops: [{ at: { x: 0, y: 0 }, count: 1 }] },
+      },
+      torus,
+    ),
+    'e1>',
+  );
+  assert.equal(
+    entryLabel({ state: dummy, action: { type: 'place', at: { x: 2, y: 2 }, kind: 'F' }, label: 'Conflict' }, settings),
+    'c3#',
+  );
   assert.equal(entryLabel({ state: dummy, label: 'Conflict' }, settings), 'Conflict');
-  assert.equal(entryLabel({ state: dummy, action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] }, label: 'Spread stopped' }, settings), '2a1>');
+  assert.equal(
+    entryLabel(
+      {
+        state: dummy,
+        action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] },
+        label: 'Spread stopped',
+      },
+      settings,
+    ),
+    '2a1>',
+  );
   assert.equal(entryLabel({ state: dummy }, settings), 'Hidden move');
 });
 
@@ -379,23 +498,41 @@ test('doubled and Thue-Morse pair each turn without holes regardless of White/Bl
     timeline.move(2);
     const firstState = timeline.current.state;
     const firstAction = { type: 'place', kind: 'F', at: { x: 4, y: 0 } } as const;
-    timeline.append({ action: firstAction, actor: firstState.turn, state: applyAction(firstState, s, firstAction) }, 'e1', false, s);
+    timeline.append(
+      { action: firstAction, actor: firstState.turn, state: applyAction(firstState, s, firstAction) },
+      'e1',
+      false,
+      s,
+    );
     assert.equal(timeline.branches[0].head, '2… e1');
     assert.deepEqual(moveRows(timeline.entries, order).at(-1), { moveNum: 2, B: 3 });
 
     const secondState = timeline.current.state;
     const secondAction = { type: 'place', kind: 'F', at: { x: 4, y: 1 } } as const;
-    timeline.append({ action: secondAction, actor: secondState.turn, state: applyAction(secondState, s, secondAction) }, 'e2', false, s);
+    timeline.append(
+      { action: secondAction, actor: secondState.turn, state: applyAction(secondState, s, secondAction) },
+      'e2',
+      false,
+      s,
+    );
     assert.deepEqual(moveRows(timeline.entries, order).at(-1), { moveNum: 2, W: 4, B: 3 });
   }
 });
 
 test('alternating odd-ply TPS and kung-fu separate turns, while simultak keeps rounds together', () => {
   const base = initialState(settings);
-  const entries: Entry[] = [{ state: base }, ...(['W', 'W', 'B'] as const).map((actor, i) => ({
-    state: { ...base, ply: i + 1 }, actor,
-  }))];
-  assert.deepEqual(moveRows(entries, 'kung-fu'), [{ moveNum: 1, W: 1 }, { moveNum: 1, W: 2 }, { moveNum: 2, B: 3 }]);
+  const entries: Entry[] = [
+    { state: base },
+    ...(['W', 'W', 'B'] as const).map((actor, i) => ({
+      state: { ...base, ply: i + 1 },
+      actor,
+    })),
+  ];
+  assert.deepEqual(moveRows(entries, 'kung-fu'), [
+    { moveNum: 1, W: 1 },
+    { moveNum: 1, W: 2 },
+    { moveNum: 2, B: 3 },
+  ]);
   // As if starting from a Black-to-move TPS (odd ply), then resolving a W/B round.
   assert.deepEqual(moveRows(entries.slice(1), 'simultak'), [{ moveNum: 1, W: 1, B: 2 }]);
   // In alternating from a Black-to-move TPS (ply 1), Black finishes turn 1 and White starts turn 2.
@@ -405,7 +542,10 @@ test('alternating odd-ply TPS and kung-fu separate turns, while simultak keeps r
     { state: { ...base, ply: 3, turn: 'B' }, actor: 'W' },
     { state: { ...base, ply: 4, turn: 'W' }, actor: 'B' },
   ];
-  assert.deepEqual(moveRows(oddAlt, 'alternating'), [{ moveNum: 1, B: 1 }, { moveNum: 2, W: 2, B: 3 }]);
+  assert.deepEqual(moveRows(oddAlt, 'alternating'), [
+    { moveNum: 1, B: 1 },
+    { moveNum: 2, W: 2, B: 3 },
+  ]);
 });
 
 test('kung-fu spread resolves in place in sidebar move rows from takeoff through each drop', () => {
@@ -413,40 +553,85 @@ test('kung-fu spread resolves in place in sidebar move rows from takeoff through
   s.order = 'kung-fu';
   s.opening = 'none';
   const base = initialState(s);
-  const b3 = { x: 1, y: 2 }, c3 = { x: 2, y: 2 }, c2 = { x: 2, y: 1 }, c1 = { x: 2, y: 0 };
+  const b3 = { x: 1, y: 2 },
+    c3 = { x: 2, y: 2 },
+    c2 = { x: 2, y: 1 },
+    c1 = { x: 2, y: 0 };
 
   const e0: Entry = { state: base, label: 'Start', at: 4000 };
   const e1: Entry = {
-    state: base, actor: 'W', at: 4000,
+    state: base,
+    actor: 'W',
+    at: 4000,
     spread: { id: 1, from: b3, drops: [], to: c3, carry: 5 },
   };
   const e2: Entry = {
-    state: { ...base, ply: 1 }, actor: 'B', at: 4200,
+    state: { ...base, ply: 1 },
+    actor: 'B',
+    at: 4200,
     action: { type: 'place', at: { x: 4, y: 4 }, kind: 'F' },
   };
   const e3: Entry = {
-    state: { ...base, ply: 2 }, actor: 'W', at: 4400,
+    state: { ...base, ply: 2 },
+    actor: 'W',
+    at: 4400,
     action: { type: 'place', at: { x: 0, y: 0 }, kind: 'F' },
   };
   const e4: Entry = {
-    state: { ...base, ply: 2 }, actor: 'W', at: 5000,
+    state: { ...base, ply: 2 },
+    actor: 'W',
+    at: 5000,
     spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }], to: c2, carry: 5 },
   };
   const e5: Entry = {
-    state: { ...base, ply: 2 }, actor: 'W', at: 6000,
-    spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }], to: c1, carry: 5 },
+    state: { ...base, ply: 2 },
+    actor: 'W',
+    at: 6000,
+    spread: {
+      id: 1,
+      from: b3,
+      drops: [
+        { at: c3, count: 2 },
+        { at: c2, count: 1 },
+      ],
+      to: c1,
+      carry: 5,
+    },
   };
   const e6: Entry = {
-    state: { ...base, ply: 3 }, actor: 'W', at: 7000,
-    action: { type: 'spread', from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }, { at: c1, count: 2 }] },
-    spread: { id: 1, from: b3, drops: [{ at: c3, count: 2 }, { at: c2, count: 1 }, { at: c1, count: 2 }], carry: 5 },
+    state: { ...base, ply: 3 },
+    actor: 'W',
+    at: 7000,
+    action: {
+      type: 'spread',
+      from: b3,
+      drops: [
+        { at: c3, count: 2 },
+        { at: c2, count: 1 },
+        { at: c1, count: 2 },
+      ],
+    },
+    spread: {
+      id: 1,
+      from: b3,
+      drops: [
+        { at: c3, count: 2 },
+        { at: c2, count: 1 },
+        { at: c1, count: 2 },
+      ],
+      carry: 5,
+    },
   };
   const e7: Entry = {
-    state: { ...base, ply: 4 }, actor: 'B', at: 7500,
+    state: { ...base, ply: 4 },
+    actor: 'B',
+    at: 7500,
     action: { type: 'place', at: { x: 3, y: 4 }, kind: 'F' },
   };
   const e8: Entry = {
-    state: { ...base, ply: 5 }, actor: 'W', at: 8000,
+    state: { ...base, ply: 5 },
+    actor: 'W',
+    at: 8000,
     action: { type: 'place', at: { x: 0, y: 1 }, kind: 'F' },
   };
 
@@ -456,14 +641,36 @@ test('kung-fu spread resolves in place in sidebar move rows from takeoff through
   assert.equal(entryLabel(e6, s), '5b3>2-12');
 
   // Single-piece and straight multi-drop in-flight labels
-  assert.equal(entryLabel({ state: base, actor: 'W', spread: { id: 2, from: b3, drops: [], to: c3, carry: 1 } }, s), 'b3>…');
-  assert.equal(entryLabel({ state: base, actor: 'W', spread: { id: 3, from: b3, drops: [{ at: c3, count: 1 }], to: { x: 3, y: 2 }, carry: 3 } }, s), '3b3>1…');
+  assert.equal(
+    entryLabel({ state: base, actor: 'W', spread: { id: 2, from: b3, drops: [], to: c3, carry: 1 } }, s),
+    'b3>…',
+  );
+  assert.equal(
+    entryLabel(
+      {
+        state: base,
+        actor: 'W',
+        spread: { id: 3, from: b3, drops: [{ at: c3, count: 1 }], to: { x: 3, y: 2 }, carry: 3 },
+      },
+      s,
+    ),
+    '3b3>1…',
+  );
 
   // Live resolution updates Row 1 White in place without shifting later moves or duplicating move numbers
   assert.deepEqual(moveRows([e0, e1], s.order), [{ moveNum: 1, W: 1 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3], s.order), [{ moveNum: 1, W: 1, B: 2 }, { moveNum: 2, W: 3 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3, e4], s.order), [{ moveNum: 1, W: 4, B: 2 }, { moveNum: 2, W: 3 }]);
-  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5], s.order), [{ moveNum: 1, W: 5, B: 2 }, { moveNum: 2, W: 3 }]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3], s.order), [
+    { moveNum: 1, W: 1, B: 2 },
+    { moveNum: 2, W: 3 },
+  ]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4], s.order), [
+    { moveNum: 1, W: 4, B: 2 },
+    { moveNum: 2, W: 3 },
+  ]);
+  assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5], s.order), [
+    { moveNum: 1, W: 5, B: 2 },
+    { moveNum: 2, W: 3 },
+  ]);
   assert.deepEqual(moveRows([e0, e1, e2, e3, e4, e5, e6, e7, e8], s.order), [
     { moveNum: 1, W: 6, B: 2 },
     { moveNum: 2, W: 3, B: 7 },
@@ -502,7 +709,10 @@ test('own reserve counts ignore failed fog probes and Simultak conflicts', () =>
   const s = defaultSettings(5);
   s.opening = 'none';
   s.sides.W.fog = 'on';
-  const start: State = { ...initialState(s), board: { '0,0': [{ color: 'W', kind: 'F' }], '4,4': [{ color: 'B', kind: 'S' }] } };
+  const start: State = {
+    ...initialState(s),
+    board: { '0,0': [{ color: 'W', kind: 'F' }], '4,4': [{ color: 'B', kind: 'S' }] },
+  };
   // White's capstone probe hits Black's hidden wall on e5 and comes back to the reserve.
   const cap = { type: 'place' as const, at: { x: 4, y: 4 }, kind: 'C' as const };
   const failed = applyAction(start, s, cap, 'W');
@@ -583,9 +793,7 @@ test('review clocks step through recorded entries, interpolate kung-fu time, and
   assert.deepEqual(kf.clocks(ks), { W: 26_000, B: 0 });
 
   // Live kung-fu scrubbing into an active flight past the latest entry still interpolates.
-  const liveKf = new Timeline([
-    { state: kf0, label: 'Start', at: 4000, clocks: { W: 30_000, B: 20_000 } },
-  ]);
+  const liveKf = new Timeline([{ state: kf0, label: 'Start', at: 4000, clocks: { W: 30_000, B: 20_000 } }]);
   ks.sides.B.base = 20;
   liveKf.seekTime(4750, 5000);
   assert.deepEqual(liveKf.clocks(ks, undefined, 5000), { W: 29_250, B: 19_250 });
@@ -596,27 +804,37 @@ function kungFuSettings(): Settings {
   s.order = 'kung-fu';
   s.opening = 'none';
   for (const side of Object.values(s.sides)) {
-    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
-    side.fill = side.flatOut = false; side.road = 'off';
+    side.travelMs = 100;
+    side.placementMs = 350;
+    side.movementMs = 200;
+    side.fill = side.flatOut = false;
+    side.road = 'off';
   }
   return s;
 }
 const place = (x: number, y = 0, kind: 'F' | 'S' | 'C' = 'F'): Action => ({ type: 'place', at: { x, y }, kind });
-const spreadFrom = (from: { x: number; y: number }, ...to: number[]): Action =>
-  ({ type: 'spread', from, drops: to.map(x => ({ at: { x, y: from.y }, count: 1 })) });
+const spreadFrom = (from: { x: number; y: number }, ...to: number[]): Action => ({
+  type: 'spread',
+  from,
+  drops: to.map(x => ({ at: { x, y: from.y }, count: 1 })),
+});
 
 test('review cooldowns replay to exactly what the server charged at every recorded event', () => {
   const s = kungFuSettings();
   s.sides.B.duck = true;
   const run = createKungFu(1000);
   let state = initialState(s);
-  state.board['0,0'] = [{ color: 'B', kind: 'F' }, { color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }];
+  state.board['0,0'] = [
+    { color: 'B', kind: 'F' },
+    { color: 'W', kind: 'F' },
+    { color: 'W', kind: 'F' },
+  ];
   state.board['1,0'] = [{ color: 'B', kind: 'F' }];
   const entries: Entry[] = [{ state, at: run.startAt }];
   const charged: KungFuCooldowns[] = [{ placements: {}, squares: {} }];
   const settled: number[] = [0];
   const drain = () => {
-    for (; ;) {
+    for (;;) {
       const at = kungFuAt(run);
       if (!Number.isFinite(at)) return;
       const changes = runKungFu(run, state, s, at);
@@ -630,15 +848,18 @@ test('review cooldowns replay to exactly what the server charged at every record
       settled.push(entries.length - 1);
     }
   };
-  const send = (actor: Color, action: Action, at: number) => { submitKungFu(run, state, s, action, actor, at); drain(); };
+  const send = (actor: Color, action: Action, at: number) => {
+    submitKungFu(run, state, s, action, actor, at);
+    drain();
+  };
 
-  send('W', place(2), 4000);                                      // a plain placement
-  send('B', { ...place(3), duck: { x: 4, y: 0 } }, 4010);         // a placement that also moves the duck
-  send('W', spreadFrom({ x: 0, y: 0 }, 1, 2, 3), 4100);           // three legs, emptying the origin
+  send('W', place(2), 4000); // a plain placement
+  send('B', { ...place(3), duck: { x: 4, y: 0 } }, 4010); // a placement that also moves the duck
+  send('W', spreadFrom({ x: 0, y: 0 }, 1, 2, 3), 4100); // three legs, emptying the origin
   send('B', { ...place(1, 1, 'S'), duck: { x: 0, y: 1 } }, 4500); // a wall that moves the duck again
-  send('B', spreadFrom({ x: 1, y: 0 }, 2, 3), 4600);              // a spread that empties its own origin
-  send('W', place(0), 4800);                                      // a placement onto the emptied origin
-  send('B', place(0, 2, 'C'), 4800);                              // a premove that is illegal at takeoff: no cooldown
+  send('B', spreadFrom({ x: 1, y: 0 }, 2, 3), 4600); // a spread that empties its own origin
+  send('W', place(0), 4800); // a placement onto the emptied origin
+  send('B', place(0, 2, 'C'), 4800); // a premove that is illegal at takeoff: no cooldown
   send('W', place(1, 3), 5000);
 
   assert.ok(entries.length > 8, `expected a busy replay, got ${entries.length} entries`);
@@ -647,7 +868,7 @@ test('review cooldowns replay to exactly what the server charged at every record
   // Scrubbing back replays from the start; a replaced history is not reused.
   assert.deepEqual(replay.at(entries, 0, s), charged[0]);
   for (const i of settled) assert.deepEqual(replay.at(entries, i, s), charged[i], `replayed entry ${i}`);
-  const replaced = entries.map((entry, i) => i ? { ...entry } : entry);
+  const replaced = entries.map((entry, i) => (i ? { ...entry } : entry));
   assert.deepEqual(replay.at(replaced, settled.at(-1)!, s), charged[settled.at(-1)!]);
 });
 
@@ -655,22 +876,48 @@ test('a masked replay charges nothing, and untimed entries charge nothing either
   const s = kungFuSettings();
   const start = initialState(s);
   start.board['0,0'] = [{ color: 'W', kind: 'F' }];
-  const own: Entry = { state: applyAction(start, s, place(1), 'W', { ignoreTurn: true }), actor: 'W', action: place(1), at: 4000, visible: ['0,0', '1,0'] };
-  const hidden: Entry = { state: applyAction(own.state, s, place(3), 'B', { ignoreTurn: true }), actor: 'B', action: place(3), at: 4100, visible: ['0,0', '1,0'] };
-  const seen: Entry = { state: applyAction(hidden.state, s, place(2), 'W', { ignoreTurn: true }), actor: 'W', action: place(2), at: 4200, visible: ['0,0', '1,0', '2,0', '3,0'] };
+  const own: Entry = {
+    state: applyAction(start, s, place(1), 'W', { ignoreTurn: true }),
+    actor: 'W',
+    action: place(1),
+    at: 4000,
+    visible: ['0,0', '1,0'],
+  };
+  const hidden: Entry = {
+    state: applyAction(own.state, s, place(3), 'B', { ignoreTurn: true }),
+    actor: 'B',
+    action: place(3),
+    at: 4100,
+    visible: ['0,0', '1,0'],
+  };
+  const seen: Entry = {
+    state: applyAction(hidden.state, s, place(2), 'W', { ignoreTurn: true }),
+    actor: 'W',
+    action: place(2),
+    at: 4200,
+    visible: ['0,0', '1,0', '2,0', '3,0'],
+  };
   const entries = [{ state: start, at: 3000, visible: ['0,0'] }, own, hidden, seen];
   // A fogged viewer never receives the changes it could not see, so its replay cannot date the
   // cooldowns of the squares it can; nothing is invented for it.
   const replay = new KungFuReplay();
-  for (const i of [0, 1, 2, 3]) assert.deepEqual(replay.at(entries, i, s), { placements: {}, squares: {} }, `masked entry ${i}`);
+  for (const i of [0, 1, 2, 3])
+    assert.deepEqual(replay.at(entries, i, s), { placements: {}, squares: {} }, `masked entry ${i}`);
 
   // The same positions, once the archive is revealed, charge both movers and every changed square.
   const open = entries.map(({ visible: _visible, ...entry }) => entry);
-  assert.deepEqual(new KungFuReplay().at(open, 3, s), { placements: { W: 4550, B: 4450 }, squares: { '1,0': 4200, '2,0': 4400, '3,0': 4300 } });
+  assert.deepEqual(new KungFuReplay().at(open, 3, s), {
+    placements: { W: 4550, B: 4450 },
+    squares: { '1,0': 4200, '2,0': 4400, '3,0': 4300 },
+  });
   assert.deepEqual(new KungFuReplay().at(open, 1, s), { placements: { W: 4350 }, squares: { '1,0': 4200 } });
 
   // Analysis branches and the start position carry no timestamp, so they charge nothing.
-  const untimed: Entry[] = [open[0], { ...open[1], at: undefined }, { state: seen.state, actor: 'W', action: place(2) }];
+  const untimed: Entry[] = [
+    open[0],
+    { ...open[1], at: undefined },
+    { state: seen.state, actor: 'W', action: place(2) },
+  ];
   assert.deepEqual(new KungFuReplay().at(untimed, 2, s), { placements: {}, squares: {} });
   assert.deepEqual(new KungFuReplay().at([], 0, s), { placements: {}, squares: {} });
 });

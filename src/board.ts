@@ -1,11 +1,25 @@
-import {
-  actionId, applyAction, canPlaceOnStack, coord, flatCount, forcedPlacement, hasRoad, inVoidRing, isLegalSpreadPrefix,
-  key, legalSpreadSteps, needsDuck, opposite, scheduledTurn, settleFlights, swapPending,
-} from './rules.js';
-import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
-import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
-import type { BoardStyle, BoardTheme } from './themes.js';
 import type { ClockDisplay } from './clock.js';
+import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
+import {
+  actionId,
+  applyAction,
+  canPlaceOnStack,
+  coord,
+  flatCount,
+  forcedPlacement,
+  hasRoad,
+  inVoidRing,
+  isLegalSpreadPrefix,
+  key,
+  legalSpreadSteps,
+  needsDuck,
+  opposite,
+  scheduledTurn,
+  settleFlights,
+  swapPending,
+} from './rules.js';
+import type { BoardStyle, BoardTheme } from './themes.js';
+import { BOARD_STYLES, compositeColors, isDarkColor, resolveTheme } from './themes.js';
 
 export interface BoardPrefs {
   theme?: string;
@@ -61,7 +75,12 @@ type Draft = { from: Pos; held: Piece[]; drops: SpreadAction['drops']; direction
 type Flight = NonNullable<BoardOptions['runtime']>['flights'][number];
 type Premove = NonNullable<NonNullable<BoardOptions['runtime']>['pending']>[number];
 type PieceLook = { small?: boolean; raised?: boolean; text?: string };
-const DIRS: Pos[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+const DIRS: Pos[] = [
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
+  { x: -1, y: 0 },
+  { x: 0, y: -1 },
+];
 const KINDS: Record<Kind, string> = { F: 'Flat', S: 'Wall', C: 'Capstone' };
 const COLORS: Record<Color, string> = { W: 'White', B: 'Black' };
 const PLAYER: Record<Color, 1 | 2> = { W: 1, B: 2 };
@@ -97,15 +116,28 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
   return node;
 }
 
-function same(a: Pos, b: Pos) { return a.x === b.x && a.y === b.y; }
-function plus(a: Pos, b: Pos): Pos { return { x: a.x + b.x, y: a.y + b.y }; }
-function position(id: string): Pos { const [x, y] = id.split(',').map(Number); return { x, y }; }
-function top<T>(array: T[]): T | undefined { return array[array.length - 1]; }
+function same(a: Pos, b: Pos) {
+  return a.x === b.x && a.y === b.y;
+}
+function plus(a: Pos, b: Pos): Pos {
+  return { x: a.x + b.x, y: a.y + b.y };
+}
+function position(id: string): Pos {
+  const [x, y] = id.split(',').map(Number);
+  return { x, y };
+}
+function top<T>(array: T[]): T | undefined {
+  return array[array.length - 1];
+}
 function signature(value: unknown): string {
   return JSON.stringify(value, (_, v: unknown) => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
     const obj = v as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(obj).sort().map(k => [k, obj[k]]));
+    return Object.fromEntries(
+      Object.keys(obj)
+        .sort()
+        .map(k => [k, obj[k]]),
+    );
   });
 }
 /** Rise within the displayed pile: the carryable top starts back at square level. */
@@ -155,7 +187,10 @@ export class Board {
   private restoreFocus = false;
   private countdown?: HTMLElement;
   private clockStrip?: HTMLElement;
-  private clockNodes = new Map<Color, { box: HTMLElement; whole: HTMLElement; tenth: HTMLElement; beatEpoch?: number }>();
+  private clockNodes = new Map<
+    Color,
+    { box: HTMLElement; whole: HTMLElement; tenth: HTMLElement; beatEpoch?: number }
+  >();
   private reserveCards = new Map<Color, HTMLElement>();
   /** The top piece of every stack in the pieces layer, by square. */
   private stackTops = new Map<string, HTMLElement>();
@@ -163,8 +198,12 @@ export class Board {
   private hidden = new Map<HTMLElement, Set<HTMLElement>>();
   private observer: ResizeObserver;
 
-  constructor(private root: HTMLElement, private onMove: (action: Action) => void, private onSelect?: () => void,
-    private onCancel?: (action: Action) => void) {
+  constructor(
+    private root: HTMLElement,
+    private onMove: (action: Action) => void,
+    private onSelect?: () => void,
+    private onCancel?: (action: Action) => void,
+  ) {
     root.replaceChildren(this.view);
     this.view.addEventListener('pointerdown', this.pointerDown);
     this.view.addEventListener('mousedown', this.mouseDown);
@@ -176,24 +215,35 @@ export class Board {
     document.addEventListener('click', this.outsideClick);
     document.addEventListener('contextmenu', this.outsideClick);
     // The board is sized in pixels from its host, so every part can be laid out in squares.
-    this.observer = new ResizeObserver(() => { if (this.options && this.fit()) this.render(true); });
+    this.observer = new ResizeObserver(() => {
+      if (this.options && this.fit()) this.render(true);
+    });
     this.observer.observe(root);
   }
 
-  get selectedKind(): Kind | undefined { return this.kind; }
+  get selectedKind(): Kind | undefined {
+    return this.kind;
+  }
 
-  private get kind(): Kind | undefined { return this.pickedKind; }
+  private get kind(): Kind | undefined {
+    return this.pickedKind;
+  }
   private set kind(kind: Kind | undefined) {
     if (this.pickedKind === kind) return;
     this.pickedKind = kind;
     this.onSelect?.();
   }
 
-  canSelectKind(kind: Kind): boolean { return this.canPlay() && this.canPlaceKind(kind); }
+  canSelectKind(kind: Kind): boolean {
+    return this.canPlay() && this.canPlaceKind(kind);
+  }
 
   toggleKind(kind: Kind): void {
     if (!this.canSelectKind(kind)) return;
-    if (this.kind === kind) { this.cancel(); return; }
+    if (this.kind === kind) {
+      this.cancel();
+      return;
+    }
     this.draft = undefined;
     this.pendingDuck = undefined;
     this.kind = kind;
@@ -204,8 +254,11 @@ export class Board {
   setClock(color: Color, display: ClockDisplay | undefined): void {
     const clock = this.clockNodes.get(color);
     if (!clock) return;
-    const whole = !display ? '—' : display.tenth !== undefined ? `${display.secs}.`
-      : `${Math.floor(display.secs / 60)}:${String(display.secs % 60).padStart(2, '0')}`;
+    const whole = !display
+      ? '—'
+      : display.tenth !== undefined
+        ? `${display.secs}.`
+        : `${Math.floor(display.secs / 60)}:${String(display.secs % 60).padStart(2, '0')}`;
     const tenth = display?.tenth === undefined ? '' : String(display.tenth);
     if (clock.whole.textContent !== whole) clock.whole.textContent = whole;
     if (clock.tenth.textContent !== tenth) clock.tenth.textContent = tenth;
@@ -220,7 +273,8 @@ export class Board {
     }
     const now = performance.now();
     const active = clock.box.classList.contains('is-heartbeat');
-    const synced = active && clock.beatEpoch !== undefined && heartbeatDiff(now - clock.beatEpoch, phase) < HEARTBEAT_TOLERANCE_MS;
+    const synced =
+      active && clock.beatEpoch !== undefined && heartbeatDiff(now - clock.beatEpoch, phase) < HEARTBEAT_TOLERANCE_MS;
     if (synced) return;
     clock.beatEpoch = now - phase;
     clock.box.style.setProperty('--tak-heartbeat-delay', heartbeatDelay(phase));
@@ -237,17 +291,35 @@ export class Board {
     const prev = this.options;
     const actor = options.actor ?? options.state.turn;
     const stateKey = signature(options.state);
-    const layoutKey = signature([options.settings, options.prefs, options.names, options.hasClocks, options.visible, options.viewer, options.banned, options.interactive, actor, options.ownReserves]);
+    const layoutKey = signature([
+      options.settings,
+      options.prefs,
+      options.names,
+      options.hasClocks,
+      options.visible,
+      options.viewer,
+      options.banned,
+      options.interactive,
+      actor,
+      options.ownReserves,
+    ]);
     const runtimeKey = signature(options.runtime);
     const stateChanged = this.previousStateKey !== stateKey;
     const layoutChanged = layoutKey !== this.layoutKey;
     const runtimeChanged = runtimeKey !== this.runtimeKey;
-    const queued = new Set((options.runtime?.pending ?? []).map(p => this.premoveId(p.actor, p.action, options.settings)));
+    const queued = new Set(
+      (options.runtime?.pending ?? []).map(p => this.premoveId(p.actor, p.action, options.settings)),
+    );
     for (const id of this.withdrawn) if (!queued.has(id)) this.withdrawn.delete(id);
-    const changedGame = !prev || !options.interactive || !!options.state.result || (prev.actor ?? prev.state.turn) !== actor ||
-      signature(prev.settings) !== signature(options.settings) || options.state.ply < prev.state.ply;
+    const changedGame =
+      !prev ||
+      !options.interactive ||
+      !!options.state.result ||
+      (prev.actor ?? prev.state.turn) !== actor ||
+      signature(prev.settings) !== signature(options.settings) ||
+      options.state.ply < prev.state.ply;
     // A real-time refresh may change a drop's target stack without invalidating the spread.
-    if (changedGame || stateChanged && options.settings.order !== 'kung-fu') this.clearSelection();
+    if (changedGame || (stateChanged && options.settings.order !== 'kung-fu')) this.clearSelection();
     this.options = options;
     this.replaySettled = undefined;
     this.previousStateKey = stateKey;
@@ -292,11 +364,19 @@ export class Board {
     this.render();
   }
 
-  private get actor(): Color { return this.options!.actor ?? this.options!.state.turn; }
+  private get actor(): Color {
+    return this.options!.actor ?? this.options!.state.turn;
+  }
   /** Display perspective for fog-dependent counts, duck knowledge and flat bars. */
-  private get viewer(): Color { return this.options!.viewer ?? this.actor; }
-  private get settings(): Settings { return this.options!.settings; }
-  private get prefs(): BoardPrefs { return this.options!.prefs ?? {}; }
+  private get viewer(): Color {
+    return this.options!.viewer ?? this.actor;
+  }
+  private get settings(): Settings {
+    return this.options!.settings;
+  }
+  private get prefs(): BoardPrefs {
+    return this.options!.prefs ?? {};
+  }
 
   private canPlay(): boolean {
     if (!this.options?.interactive || this.options.state.result) return false;
@@ -304,7 +384,9 @@ export class Board {
     return settings.order === 'simultak' || settings.order === 'kung-fu' || state.turn === this.actor;
   }
 
-  private get hasSelection(): boolean { return !!(this.kind || this.draft || this.pendingDuck); }
+  private get hasSelection(): boolean {
+    return !!(this.kind || this.draft || this.pendingDuck);
+  }
 
   private clearSelection() {
     this.draft = undefined;
@@ -316,26 +398,51 @@ export class Board {
     const draft = this.draft!;
     const id = key(draft.from);
     // Don't substitute a different source stack, even if it could make the same move.
-    if (this.isFog(draft.from) || signature(previous.board[id]) !== signature(this.boardStack(draft.from))) return false;
-    return isLegalSpreadPrefix(this.settledState, this.settings, draft.from, this.lifted(draft), draft.drops, this.actor, this.allowedVisibility);
+    if (this.isFog(draft.from) || signature(previous.board[id]) !== signature(this.boardStack(draft.from)))
+      return false;
+    return isLegalSpreadPrefix(
+      this.settledState,
+      this.settings,
+      draft.from,
+      this.lifted(draft),
+      draft.drops,
+      this.actor,
+      this.allowedVisibility,
+    );
   }
 
   private inside(p: Pos): boolean {
     return p.x >= 0 && p.y >= 0 && p.x < this.settings.size && p.y < this.settings.size;
   }
 
-  private isVoid(p: Pos): boolean { return !this.inside(p) || this.holes.has(key(p)); }
-  private isFog(p: Pos): boolean { return !this.isVoid(p) && !!this.allowedVisibility && !this.allowedVisibility.has(key(p)); }
-  private get side() { return this.settings.sides[this.actor]; }
-  private get carry(): number { return this.side.carry; }
+  private isVoid(p: Pos): boolean {
+    return !this.inside(p) || this.holes.has(key(p));
+  }
+  private isFog(p: Pos): boolean {
+    return !this.isVoid(p) && !!this.allowedVisibility && !this.allowedVisibility.has(key(p));
+  }
+  private get side() {
+    return this.settings.sides[this.actor];
+  }
+  private get carry(): number {
+    return this.side.carry;
+  }
   private get settledState(): State {
     const { state, settings, runtime } = this.options!;
     // Every legality/hover check on a paused frame branches from the same landed board.
-    return runtime?.at !== undefined && runtime.flights.length ? (this.replaySettled ??= settleFlights(state, settings, runtime.flights)) : state;
+    return runtime?.at !== undefined && runtime.flights.length
+      ? (this.replaySettled ??= settleFlights(state, settings, runtime.flights))
+      : state;
   }
-  private get openingSwap(): boolean { return swapPending(this.settledState, this.settings, this.actor); }
-  private get reserveColor(): Color { return this.openingSwap ? opposite(this.actor) : this.actor; }
-  private get forcedFlat(): boolean { return forcedPlacement(this.settledState, this.settings, this.actor); }
+  private get openingSwap(): boolean {
+    return swapPending(this.settledState, this.settings, this.actor);
+  }
+  private get reserveColor(): Color {
+    return this.openingSwap ? opposite(this.actor) : this.actor;
+  }
+  private get forcedFlat(): boolean {
+    return forcedPlacement(this.settledState, this.settings, this.actor);
+  }
   /** The duck as this player knows it: fog hides it unless its square is seen or they put it there. */
   private get duck(): Pos | undefined {
     const { duck, duckBy } = this.options!.state;
@@ -352,15 +459,17 @@ export class Board {
     const own = color === this.viewer ? this.options!.ownReserves : undefined;
     if (own) return { ...own, known: true };
     const count = { stones: this.settings.sides[color].stones, caps: this.settings.sides[color].caps };
-    for (const stack of Object.values(state.board)) for (const piece of stack) {
-      if (piece.color !== color) continue;
-      if (piece.kind === 'C') count.caps--; else count.stones--;
-    }
+    for (const stack of Object.values(state.board))
+      for (const piece of stack) {
+        if (piece.color !== color) continue;
+        if (piece.kind === 'C') count.caps--;
+        else count.stones--;
+      }
     return { stones: Math.max(0, count.stones), caps: Math.max(0, count.caps), known: false };
   }
 
   private canPlaceKind(kind: Kind) {
-    if (!this.options || this.forcedFlat && kind !== 'F') return false;
+    if (!this.options || (this.forcedFlat && kind !== 'F')) return false;
     const reserve = this.reserveOf(this.reserveColor);
     if (kind === 'S' && !this.side.walls) return false;
     // A count the viewer cannot pin down never rules a placement out; the server wastes it if empty.
@@ -381,36 +490,53 @@ export class Board {
   }
 
   private boardStack(p: Pos): Piece[] {
-    return this.isFog(p) ? [] : this.options!.state.board[key(p)] ?? [];
+    return this.isFog(p) ? [] : (this.options!.state.board[key(p)] ?? []);
   }
 
   private canPick(p: Pos): boolean {
-    return this.carry > 0 && !this.isVoid(p) && !this.forcedFlat && !sameOptional(this.duck, p) &&
+    return (
+      this.carry > 0 &&
+      !this.isVoid(p) &&
+      !this.forcedFlat &&
+      !sameOptional(this.duck, p) &&
       top(this.boardStack(p))?.color === this.actor &&
-      (this.isFog(p) || top(this.settledState.board[key(p)] ?? [])?.color === this.actor);
+      (this.isFog(p) || top(this.settledState.board[key(p)] ?? [])?.color === this.actor)
+    );
   }
 
   /** Only an explicit left-click selection can turn an occupied square into a placement target. */
   private placementAt(p: Pos, alt: boolean): Kind | undefined {
     if (this.isVoid(p) || sameOptional(this.duck, p)) return;
     const n = this.settings.size - 1;
-    if (this.settings.opening === 'noedge' && this.actor === 'W' && this.openingSwap &&
-        (p.x === 0 || p.y === 0 || p.x === n || p.y === n)) return;
+    if (
+      this.settings.opening === 'noedge' &&
+      this.actor === 'W' &&
+      this.openingSwap &&
+      (p.x === 0 || p.y === 0 || p.x === n || p.y === n)
+    )
+      return;
     if (!this.isFog(p)) {
       // In a mid-flight replay, the clicked stack and the stack a branch starts from can differ.
       const shown = this.options!.state.board[key(p)]?.at(-1);
       const settled = this.settledState.board[key(p)]?.at(-1);
       if (shown || settled) {
         if (alt || !this.kind || !shown || !settled) return;
-        if (!canPlaceOnStack(shown, this.kind, this.actor, this.settings) ||
-            !canPlaceOnStack(settled, this.kind, this.actor, this.settings)) return;
+        if (
+          !canPlaceOnStack(shown, this.kind, this.actor, this.settings) ||
+          !canPlaceOnStack(settled, this.kind, this.actor, this.settings)
+        )
+          return;
       }
     }
     return this.placementKind(alt);
   }
 
-  private current(draft: Draft): Pos { return top(draft.drops)?.at ?? draft.from; }
-  private lifted(draft: Draft): number { return draft.held.length + draft.drops.reduce((n, drop) => n + drop.count, 0); }
+  private current(draft: Draft): Pos {
+    return top(draft.drops)?.at ?? draft.from;
+  }
+  private lifted(draft: Draft): number {
+    return draft.held.length + draft.drops.reduce((n, drop) => n + drop.count, 0);
+  }
 
   /**
    * The square a pointer aims at while a stack is in hand: the square itself, the square a drop
@@ -441,7 +567,7 @@ export class Board {
     const next = plus(p, vector);
     if (!torus) return next;
     const n = this.settings.size;
-    return { x: (next.x % n + n) % n, y: (next.y % n + n) % n };
+    return { x: ((next.x % n) + n) % n, y: ((next.y % n) + n) % n };
   }
 
   private geometry(draft: Draft): { at: Pos; vector: Pos }[] {
@@ -451,7 +577,8 @@ export class Board {
     return DIRS.flatMap(vector => {
       const at = this.neighbor(from, vector);
       if (this.side.snak === 'off' && draft.direction && !same(vector, draft.direction)) return [];
-      if (this.side.snak === 'stutterstep' && draft.direction && (vector.x === 0) !== (draft.direction.x === 0)) return [];
+      if (this.side.snak === 'stutterstep' && draft.direction && (vector.x === 0) !== (draft.direction.x === 0))
+        return [];
       if (this.side.snak === 'snake' && previous && same(at, previous)) return [];
       if (this.side.snak === 'unique' && used.some(p => same(at, p))) return [];
       if (this.isVoid(at) && (this.side.void === 'off' || !inVoidRing(at, this.settings.size))) return [];
@@ -488,7 +615,15 @@ export class Board {
   }
 
   private spreadSteps(draft: Draft) {
-    return legalSpreadSteps(this.settledState, this.settings, draft.from, this.lifted(draft), draft.drops, this.actor, this.allowedVisibility);
+    return legalSpreadSteps(
+      this.settledState,
+      this.settings,
+      draft.from,
+      this.lifted(draft),
+      draft.drops,
+      this.actor,
+      this.allowedVisibility,
+    );
   }
 
   private candidates(draft: Draft, board = this.projection(draft)) {
@@ -497,8 +632,12 @@ export class Board {
       if (legal.some(step => same(step.at, at))) return true;
       // A capstone can still crush if we first lower the rest of the pile.
       const target = this.isVoid(at) || this.isFog(at) ? undefined : top(board[key(at)] ?? []);
-      return target?.kind === 'S' && draft.held.length > 1 && top(draft.held)?.kind === 'C' &&
-        this.spreadSteps(this.withDropHere(draft, draft.held.length - 1)).some(step => same(step.at, at));
+      return (
+        target?.kind === 'S' &&
+        draft.held.length > 1 &&
+        top(draft.held)?.kind === 'C' &&
+        this.spreadSteps(this.withDropHere(draft, draft.held.length - 1)).some(step => same(step.at, at))
+      );
     });
   }
 
@@ -515,7 +654,9 @@ export class Board {
     let count = how === 'all' ? max : Math.min(max, Number(how));
     if (how === 'friendly') {
       // Take the largest stack that leaves a friendly stone showing at home.
-      const firstKept = stack.findIndex((piece, i) => i >= stack.length - max - 1 && i < stack.length - 1 && piece.color === this.actor);
+      const firstKept = stack.findIndex(
+        (piece, i) => i >= stack.length - max - 1 && i < stack.length - 1 && piece.color === this.actor,
+      );
       count = firstKept < 0 ? 0 : stack.length - firstKept - 1;
     }
     if (!count) return;
@@ -608,8 +749,16 @@ export class Board {
   /** The position after an action, or undefined if it is illegal. */
   private preview(action: Action, skipDuck: boolean): State | undefined {
     try {
-      return applyAction(this.settledState, this.settings, action, this.actor, { deferEnd: true, deferTurn: true, skipDuck, strictFog: !this.allowedVisibility, visible: this.allowedVisibility });
-    } catch { return undefined; }
+      return applyAction(this.settledState, this.settings, action, this.actor, {
+        deferEnd: true,
+        deferTurn: true,
+        skipDuck,
+        strictFog: !this.allowedVisibility,
+        visible: this.allowedVisibility,
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   private premoveId(actor: Color, action: Action, settings = this.settings): string {
@@ -626,12 +775,13 @@ export class Board {
     const state = this.preview(action, true);
     const targets = new Set<string>();
     if (!state) return { targets };
-    for (let y = 0; y < this.settings.size; y++) for (let x = 0; x < this.settings.size; x++) {
-      const at = { x, y };
-      if (this.isVoid(at) || state.board[key(at)]?.length) continue;
-      const withDuck = { ...action, duck: at };
-      if (!this.isBanned(withDuck) && this.preview(withDuck, false)) targets.add(key(at));
-    }
+    for (let y = 0; y < this.settings.size; y++)
+      for (let x = 0; x < this.settings.size; x++) {
+        const at = { x, y };
+        if (this.isVoid(at) || state.board[key(at)]?.length) continue;
+        const withDuck = { ...action, duck: at };
+        if (!this.isBanned(withDuck) && this.preview(withDuck, false)) targets.add(key(at));
+      }
     return { state, targets };
   }
 
@@ -639,7 +789,8 @@ export class Board {
   private refreshDuck() {
     const { action } = this.pendingDuck!;
     const choices = this.duckChoices(action);
-    if (choices.state && choices.targets.size) this.pendingDuck = { action, state: choices.state, targets: choices.targets };
+    if (choices.state && choices.targets.size)
+      this.pendingDuck = { action, state: choices.state, targets: choices.targets };
     else this.pendingDuck = undefined;
   }
 
@@ -665,7 +816,10 @@ export class Board {
     // An implicit flat (or right-click special) changes no local board state. In
     // real time play do not rebuild the board before handing that press to the client.
     if (redraw) this.render();
-    else if (revealed) { this.renderPremoves(); this.renderHover(); }
+    else if (revealed) {
+      this.renderPremoves();
+      this.renderHover();
+    }
     this.onMove(action);
   }
 
@@ -685,7 +839,10 @@ export class Board {
     }
     const kind = this.placementAt(at, alt);
     const queued = this.samePlacement(at, kind);
-    if (queued) { this.withdraw(queued); return; }
+    if (queued) {
+      this.withdraw(queued);
+      return;
+    }
     if (kind) this.propose({ type: 'place', at, kind });
     else if (alt || !this.kind) this.pickup(at, alt ? 1 : 'all');
   }
@@ -721,7 +878,8 @@ export class Board {
    */
   private targetOf(target: EventTarget | null): string | undefined {
     const node = target instanceof Element ? target.closest<HTMLElement>('.tak-square, .tak-reserve-pick') : null;
-    if (!node || !this.view.contains(node)) return target instanceof Node && this.view.contains(target) ? 'frame' : undefined;
+    if (!node || !this.view.contains(node))
+      return target instanceof Node && this.view.contains(target) ? 'frame' : undefined;
     if (node.dataset.key !== undefined) return `square:${node.dataset.key}`;
     if ((node as HTMLButtonElement).disabled) return 'frame';
     return `reserve:${node.closest<HTMLElement>('.tak-reserve')?.dataset.color}:${node.dataset.kind}`;
@@ -733,7 +891,10 @@ export class Board {
   private pointerDown = (event: PointerEvent) => {
     this.pressTime = performance.now();
     const target = event.button === 0 || event.button === 2 ? this.targetOf(event.target) : undefined;
-    if (!target) { this.press = undefined; return; }
+    if (!target) {
+      this.press = undefined;
+      return;
+    }
     const draft = this.options?.settings.order === 'kung-fu' && target.startsWith('square:') ? this.draft : undefined;
     const spread = draft && { draft, aim: this.aim(draft, position(target.slice(7))) };
     this.press = { target, button: event.button, pointer: event.pointerId, spread };
@@ -747,7 +908,9 @@ export class Board {
     }
   };
 
-  private pointerCancel = () => { this.press = undefined; };
+  private pointerCancel = () => {
+    this.press = undefined;
+  };
 
   /** Squares are redrawn under a resting pointer, so hover follows the pointer, not square elements. */
   private pointerMove = (event: PointerEvent) => {
@@ -797,19 +960,29 @@ export class Board {
   }
 
   private outsideClick = (event: MouseEvent) => {
-    if (this.hasSelection && !event.composedPath().includes(this.view) &&
-        !(event.target instanceof Element && event.target.closest('button[data-kind]'))) this.cancel();
+    if (
+      this.hasSelection &&
+      !event.composedPath().includes(this.view) &&
+      !(event.target instanceof Element && event.target.closest('button[data-kind]'))
+    )
+      this.cancel();
   };
 
   private handleKey = (event: KeyboardEvent) => {
     if (!this.canPlay() || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable],dialog[open]')) return;
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest('input,textarea,select,[contenteditable],dialog[open]')
+    )
+      return;
     if (event.key === 'Escape' && this.hasSelection) {
       event.preventDefault();
       this.cancel();
       return;
     }
-    const onSquare = event.target instanceof HTMLElement && this.view.contains(event.target) &&
+    const onSquare =
+      event.target instanceof HTMLElement &&
+      this.view.contains(event.target) &&
       event.target.matches('.tak-square:focus-visible');
     if (onSquare && event.key.startsWith('Arrow') && this.focus) {
       const vector = { ArrowRight: DIRS[0], ArrowUp: DIRS[1], ArrowLeft: DIRS[2], ArrowDown: DIRS[3] }[event.key];
@@ -821,9 +994,15 @@ export class Board {
       return;
     }
     if (this.pendingDuck) return;
-    const how: DropCount | undefined = /^[1-9]$/.test(event.key) ? Number(event.key) :
-      event.code === 'Backquote' || event.key === '`' ? 'friendly' : event.key === 'Enter' ? 'all' : undefined;
-    if (how === undefined || (event.key === 'Enter' && !this.draft && event.target instanceof HTMLButtonElement)) return;
+    const how: DropCount | undefined = /^[1-9]$/.test(event.key)
+      ? Number(event.key)
+      : event.code === 'Backquote' || event.key === '`'
+        ? 'friendly'
+        : event.key === 'Enter'
+          ? 'all'
+          : undefined;
+    if (how === undefined || (event.key === 'Enter' && !this.draft && event.target instanceof HTMLButtonElement))
+      return;
     if (!this.draft) {
       const at = this.hover ?? (onSquare ? this.focus : undefined);
       if (!at || !this.canPick(at)) return;
@@ -837,7 +1016,9 @@ export class Board {
     // square that is no longer there), the spread keeps its heading.
     const hovered = this.hover ?? (onSquare ? this.focus : undefined);
     const pointed = hovered && this.cells.has(key(hovered)) ? hovered : undefined;
-    const at = pointed ? this.aim(draft, pointed) ?? pointed : draft.direction && this.neighbor(this.current(draft), draft.direction);
+    const at = pointed
+      ? (this.aim(draft, pointed) ?? pointed)
+      : draft.direction && this.neighbor(this.current(draft), draft.direction);
     if (!at) return;
     event.preventDefault();
     this.advance(at, false, how);
@@ -854,18 +1035,25 @@ export class Board {
     const { size, sides } = this.settings;
     const prefs = this.prefs;
     const box = getComputedStyle(this.root);
-    const inner = (length: number, ...pads: string[]) => Math.max(160, length - pads.reduce((sum, pad) => sum + (parseFloat(pad) || 0), 0));
-    const width = inner(this.root.clientWidth, box.paddingLeft, box.paddingRight), height = inner(this.root.clientHeight, box.paddingTop, box.paddingBottom);
-    const reserves = prefs.reserves !== false, coords = prefs.coords !== false;
+    const inner = (length: number, ...pads: string[]) =>
+      Math.max(160, length - pads.reduce((sum, pad) => sum + (parseFloat(pad) || 0), 0));
+    const width = inner(this.root.clientWidth, box.paddingLeft, box.paddingRight),
+      height = inner(this.root.clientHeight, box.paddingTop, box.paddingBottom);
+    const reserves = prefs.reserves !== false,
+      coords = prefs.coords !== false;
     const vertical = reserves && width < height * 0.85;
     const chrome = (board: number) => {
-      const square = board / size, font = Math.min(26, board * 0.04375), label = 1.4 * font;
+      const square = board / size,
+        font = Math.min(26, board * 0.04375),
+        label = 1.4 * font;
       const clockHeight = this.options!.hasClocks ? Math.max(18, 1.15 * font) : 0;
       return {
         square,
         left: coords ? label : 0,
         right: reserves && !vertical ? 1.75 * square : 0,
-        top: clockHeight + (prefs.turn !== false ? font * 2.2 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0),
+        top:
+          clockHeight +
+          (prefs.turn !== false ? font * 2.2 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0),
         bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
       };
     };
@@ -878,7 +1066,8 @@ export class Board {
     if ((!sides.W.torus && sides.W.void !== 'off') || (!sides.B.torus && sides.B.void !== 'off')) {
       for (let i = 0; i < 40; i++) {
         const c = chrome(board);
-        const x = (width - c.left - board - c.right) / 2, y = (height - c.top - board - c.bottom) / 2;
+        const x = (width - c.left - board - c.right) / 2,
+          y = (height - c.top - board - c.bottom) / 2;
         if (Math.min(x + c.left, x + c.right, y + c.top, y + c.bottom) >= c.square) break;
         board *= 0.98;
       }
@@ -900,7 +1089,12 @@ export class Board {
       return box;
     }
     const n = PLAYER[piece.color];
-    box.append(element('span', `tak-stone p${n}${piece.kind === 'F' ? '' : ` ${piece.kind}`}${look.small ? ' is-small' : ''}${look.raised ? ' is-raised' : ''}`));
+    box.append(
+      element(
+        'span',
+        `tak-stone p${n}${piece.kind === 'F' ? '' : ` ${piece.kind}`}${look.small ? ' is-small' : ''}${look.raised ? ' is-raised' : ''}`,
+      ),
+    );
     if (look.text) {
       const dark = this.theme[`player${n}${piece.kind === 'F' ? 'Flat' : 'Special'}Dark`];
       const count = element('span', 'tak-piece-count', look.text);
@@ -921,7 +1115,7 @@ export class Board {
   }
 
   private stackAt(p: Pos): Piece[] {
-    return this.isVoid(p) || this.isFog(p) ? [] : this.shown?.[key(p)] ?? [];
+    return this.isVoid(p) || this.isFog(p) ? [] : (this.shown?.[key(p)] ?? []);
   }
 
   /** A stack as PTN Ninja draws it: the carryable top at full size, the rest as a small pile beside it. */
@@ -941,7 +1135,9 @@ export class Board {
       this.put(layer, head, where, rise(piece, z) - (small ? SPACING * overflow : 0), z + 1);
     });
     if (head) this.stackTops.set(key(at), head);
-    held.forEach((piece, i) => this.put(layer, this.piece(piece, { raised: i === 0 }), where, rise(piece, pieces.length + i) + LIFT, 30 + i));
+    held.forEach((piece, i) =>
+      this.put(layer, this.piece(piece, { raised: i === 0 }), where, rise(piece, pieces.length + i) + LIFT, 30 + i),
+    );
   }
 
   /** Road links of each visible square in screen directions, and the squares of a winning road. */
@@ -955,16 +1151,25 @@ export class Board {
     const flip = this.prefs.flip ? -1 : 1;
     const screen = { n: { x: 0, y: flip }, e: { x: flip, y: 0 }, s: { x: 0, y: -flip }, w: { x: -flip, y: 0 } };
     const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: boolean }>();
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const p = { x, y }, color = colorAt(p);
-      if (!color) continue;
-      const { torus } = this.settings.sides[color];
-      const link = (vector: Pos) => {
-        const q = plus(p, vector);
-        return this.inside(q) ? colorAt(q) === color : !torus || colorAt(this.neighbor(p, vector, torus)) === color;
-      };
-      out.set(key(p), { color, n: link(screen.n), e: link(screen.e), s: link(screen.s), w: link(screen.w), win: false });
-    }
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const p = { x, y },
+          color = colorAt(p);
+        if (!color) continue;
+        const { torus } = this.settings.sides[color];
+        const link = (vector: Pos) => {
+          const q = plus(p, vector);
+          return this.inside(q) ? colorAt(q) === color : !torus || colorAt(this.neighbor(p, vector, torus)) === color;
+        };
+        out.set(key(p), {
+          color,
+          n: link(screen.n),
+          e: link(screen.e),
+          s: link(screen.s),
+          w: link(screen.w),
+          win: false,
+        });
+      }
     if (result?.reason === 'road' && result.winner) {
       const mark = (color: Color) => {
         if (this.settings.sides[color].torus) return hasRoad(this.options!.state, this.settings, color);
@@ -974,19 +1179,28 @@ export class Board {
           if (seen.has(start) || info.color !== color) continue;
           const group = [position(start)];
           seen.add(start);
-          for (const p of group) for (const vector of DIRS) {
-            const q = plus(p, vector), id = key(q);
-            if (!seen.has(id) && out.get(id)?.color === color) { seen.add(id); group.push(q); }
-          }
+          for (const p of group)
+            for (const vector of DIRS) {
+              const q = plus(p, vector),
+                id = key(q);
+              if (!seen.has(id) && out.get(id)?.color === color) {
+                seen.add(id);
+                group.push(q);
+              }
+            }
           const touches = (edge: (p: Pos) => boolean) => group.some(edge);
-          if (touches(p => p.x === 0) && touches(p => p.x === size - 1) || touches(p => p.y === 0) && touches(p => p.y === size - 1)) {
+          if (
+            (touches(p => p.x === 0) && touches(p => p.x === size - 1)) ||
+            (touches(p => p.y === 0) && touches(p => p.y === size - 1))
+          ) {
             found = true;
             for (const p of group) out.get(key(p))!.win = true;
           }
         }
         return found;
       };
-      if (!mark(result.winner) && this.settings.sides[result.winner].road === 'crossroads') mark(opposite(result.winner));
+      if (!mark(result.winner) && this.settings.sides[result.winner].road === 'crossroads')
+        mark(opposite(result.winner));
     }
     return out;
   }
@@ -1016,7 +1230,14 @@ export class Board {
     return isDarkColor(base) ? colors.textLight : colors.textDark;
   }
 
-  private square(grid: HTMLElement, at: Pos, external: boolean, last: Set<string>, primary: Pos | undefined, roads: ReturnType<Board['roads']>) {
+  private square(
+    grid: HTMLElement,
+    at: Pos,
+    external: boolean,
+    last: Set<string>,
+    primary: Pos | undefined,
+    roads: ReturnType<Board['roads']>,
+  ) {
     const id = key(at);
     const { size } = this.settings;
     const where = this.point(at);
@@ -1030,9 +1251,25 @@ export class Board {
     const road = roads.get(id);
     const hasDuck = !this.pendingDuck && sameOptional(this.duck, at);
     const selected = current || sameOptional(draft?.from, at) || !!draft?.drops.some(drop => same(drop.at, at));
-    const number = current && draft ? String(draft.held.length) : this.prefs.counts !== false && pieces.length > 1 ? String(pieces.length) : '';
-    const description = hasDuck ? 'duck' : fog ? 'hidden' : external ? (current ? 'current square' : 'drop into void') : isHole ? 'void' : pieces.length ?
-      `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}` : 'empty';
+    const number =
+      current && draft
+        ? String(draft.held.length)
+        : this.prefs.counts !== false && pieces.length > 1
+          ? String(pieces.length)
+          : '';
+    const description = hasDuck
+      ? 'duck'
+      : fog
+        ? 'hidden'
+        : external
+          ? current
+            ? 'current square'
+            : 'drop into void'
+          : isHole
+            ? 'void'
+            : pieces.length
+              ? `${pieces.length > 1 ? `${pieces.length} stones, top: ` : ''}${COLORS[top(pieces)!.color]} ${KINDS[top(pieces)!.kind].toLowerCase()}`
+              : 'empty';
     const old = this.cells.get(id);
     if (this.options!.runtime) {
       // Layout changes (theme, orientation, visibility, etc.) clear the grid. For a
@@ -1046,8 +1283,8 @@ export class Board {
     button.dataset.key = id;
     button.dataset.coord = external ? `void(${at.x},${at.y})` : coord(at);
     button.tabIndex = -1;
-    button.style.left = `${where.x * 100 / size}%`;
-    button.style.top = `${where.y * 100 / size}%`;
+    button.style.left = `${(where.x * 100) / size}%`;
+    button.style.top = `${(where.y * 100) / size}%`;
     button.classList.toggle('is-hole', isHole);
     button.classList.toggle('is-void', external);
     button.classList.toggle('is-fog', fog);
@@ -1064,7 +1301,7 @@ export class Board {
       const lit = road.win ? 'win' : 'conn';
       for (const side of ['s', 'w', 'n', 'e'] as const) {
         if (!road[side]) continue;
-        const edge = side === 'n' && where.y === 0 || side === 'e' && where.x === size - 1;
+        const edge = (side === 'n' && where.y === 0) || (side === 'e' && where.x === size - 1);
         layer.append(element('span', `${side} ${lit}${edge ? ' edge' : ''}`));
       }
       if (layer.childElementCount) layer.append(element('span', `center ${lit}`));
@@ -1143,7 +1380,13 @@ export class Board {
     const where = this.point(at);
     const draw = (piece: Piece, z: number) => {
       const small = total - z > carry;
-      this.put(group, this.piece(piece, { small }), where, stackRise(piece.kind, z, total, carry) - (small ? SPACING * overflow : 0), z + 1);
+      this.put(
+        group,
+        this.piece(piece, { small }),
+        where,
+        stackRise(piece.kind, z, total, carry) - (small ? SPACING * overflow : 0),
+        z + 1,
+      );
     };
     if (crush) {
       draw(stack[stack.length - 1], stack.length - 1);
@@ -1176,8 +1419,8 @@ export class Board {
     if (!layer || !this.options || !text) return;
     const where = this.point(at);
     const node = element('span', 'tak-message', text);
-    node.style.left = `${(where.x + 0.5) * 100 / this.settings.size}%`;
-    node.style.top = `${where.y * 100 / this.settings.size}%`;
+    node.style.left = `${((where.x + 0.5) * 100) / this.settings.size}%`;
+    node.style.top = `${(where.y * 100) / this.settings.size}%`;
     node.addEventListener('animationend', () => node.remove());
     layer.append(node);
   }
@@ -1226,12 +1469,20 @@ export class Board {
     const { size } = settings;
     // Keep the grid and overlays attached while input and live snapshots change the
     // position. A draft that can enter the external void ring changes the grid itself.
-    const patch = !layoutChanged && settings.order === 'kung-fu' && !!runtime && runtime.at === undefined &&
-      this.cells.size === size * size && !(this.draft && !this.side.torus && this.side.void !== 'off');
+    const patch =
+      !layoutChanged &&
+      settings.order === 'kung-fu' &&
+      !!runtime &&
+      runtime.at === undefined &&
+      this.cells.size === size * size &&
+      !(this.draft && !this.side.torus && this.side.void !== 'off');
     const playing = this.canPlay();
-    const focused = document.activeElement instanceof HTMLButtonElement &&
+    const focused =
+      document.activeElement instanceof HTMLButtonElement &&
       this.view.contains(document.activeElement) &&
-      document.activeElement.matches(':focus-visible') ? document.activeElement : undefined;
+      document.activeElement.matches(':focus-visible')
+        ? document.activeElement
+        : undefined;
     const focusedReserve = focused?.closest<HTMLElement>('.tak-reserve')?.dataset.color;
     const focusedKind = focused?.dataset.kind;
     this.restoreFocus = !!focused?.dataset.key;
@@ -1248,7 +1499,7 @@ export class Board {
     const view = this.view;
     if (!patch) {
       const style = BOARD_STYLES.find(candidate => candidate === prefs.style) as BoardStyle | undefined;
-      const theme = this.theme = resolveTheme(prefs.theme, style && { boardStyle: style });
+      const theme = (this.theme = resolveTheme(prefs.theme, style && { boardStyle: style }));
       view.style.setProperty('--tak-size', String(size));
       for (const [name, value] of Object.entries(theme.colors)) view.style.setProperty(`--q-color-${name}`, value);
       view.style.setProperty('--piece-border-width', String(theme.vars['piece-border-width']));
@@ -1260,15 +1511,27 @@ export class Board {
     }
     const theme = this.theme;
     const isTorus = this.options.actor ? this.side.torus : settings.sides.W.torus || settings.sides.B.torus;
-    view.className = ['tak-board', theme.boardStyle, theme.boardChecker ? 'checker' : '', this.vertical ? 'vertical' : 'horizontal',
-      showReserves ? 'has-reserves' : '', prefs.rounded ? 'is-rounded' : '', isTorus ? 'is-torus' : '',
-      state.result ? 'is-over' : turnless ? 'turn-both' : `turn-${PLAYER[state.turn]}`].filter(Boolean).join(' ');
+    view.className = [
+      'tak-board',
+      theme.boardStyle,
+      theme.boardChecker ? 'checker' : '',
+      this.vertical ? 'vertical' : 'horizontal',
+      showReserves ? 'has-reserves' : '',
+      prefs.rounded ? 'is-rounded' : '',
+      isTorus ? 'is-torus' : '',
+      state.result ? 'is-over' : turnless ? 'turn-both' : `turn-${PLAYER[state.turn]}`,
+    ]
+      .filter(Boolean)
+      .join(' ');
     view.dataset.phase = this.pendingDuck ? 'duck' : this.draft ? 'spread' : 'place';
     view.dataset.interactive = String(playing);
 
     const grid = patch ? this.grid! : (this.grid = element('div', 'tak-grid'));
     grid.setAttribute('role', 'group');
-    grid.setAttribute('aria-label', `${size} by ${size} Tak board${settings.order === 'kung-fu' ? ', real time' : settings.order === 'simultak' ? ', simultaneous turns' : `, ${COLORS[state.turn]} to move`}`);
+    grid.setAttribute(
+      'aria-label',
+      `${size} by ${size} Tak board${settings.order === 'kung-fu' ? ', real time' : settings.order === 'simultak' ? ', simultaneous turns' : `, ${COLORS[state.turn]} to move`}`,
+    );
     const roads = this.roads();
     const rows = !patch && prefs.coords !== false ? element('div', 'tak-ranks') : undefined;
     const cols = !patch && prefs.coords !== false ? element('div', 'tak-files') : undefined;
@@ -1292,24 +1555,39 @@ export class Board {
     for (const at of outside.values()) this.square(grid, at, true, last, undefined, roads);
     for (const [id, cell] of this.cells) {
       const at = position(id);
-      const legal = playing && (this.pendingDuck ? this.pendingDuck.targets.has(id) : this.draft ?
-        same(this.current(this.draft), at) || moves.some(move => same(move.at, at)) :
-        !this.kind && this.canPick(at) || !!this.placementAt(at, false));
+      const legal =
+        playing &&
+        (this.pendingDuck
+          ? this.pendingDuck.targets.has(id)
+          : this.draft
+            ? same(this.current(this.draft), at) || moves.some(move => same(move.at, at))
+            : (!this.kind && this.canPick(at)) || !!this.placementAt(at, false));
       cell.classList.toggle('is-legal', legal);
     }
 
     const pieces = element('div', 'tak-pieces');
     pieces.setAttribute('aria-hidden', 'true');
     this.stackTops.clear();
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const at = { x, y };
-      if (!current || !same(current, at)) this.renderStack(pieces, at, this.stackAt(at));
-    }
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const at = { x, y };
+        if (!current || !same(current, at)) this.renderStack(pieces, at, this.stackAt(at));
+      }
     if (this.draft && current) this.renderStack(pieces, current, this.stackAt(current), this.draft.held);
     const duck = this.pendingDuck ? undefined : this.duck;
     if (duck) this.put(pieces, this.piece('duck'), this.point(duck), 0, 15);
-    const reserveLook = showReserves && runtime ? JSON.stringify([(['W', 'B'] as const).map(color => this.reserveOf(color)), this.kind,
-      this.reserveColor, playing, this.canPlaceKind('F'), this.canPlaceKind('S'), this.canPlaceKind('C')]) : '';
+    const reserveLook =
+      showReserves && runtime
+        ? JSON.stringify([
+            (['W', 'B'] as const).map(color => this.reserveOf(color)),
+            this.kind,
+            this.reserveColor,
+            playing,
+            this.canPlaceKind('F'),
+            this.canPlaceKind('S'),
+            this.canPlaceKind('C'),
+          ])
+        : '';
     const moveNumber = `${Math.floor(state.ply / 2) + 1}.`;
     if (patch) {
       grid.querySelector('.tak-pieces')!.replaceWith(pieces);
@@ -1325,27 +1603,36 @@ export class Board {
       this.feedbackLayer = element('div', 'tak-feedback');
       // Both preview layers are new, so whatever the old ones hid is gone with them.
       this.hidden.clear();
-      for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer, this.feedbackLayer]) layer.setAttribute('aria-hidden', 'true');
+      for (const layer of [this.premoveLayer, this.hoverLayer, this.flightLayer, this.feedbackLayer])
+        layer.setAttribute('aria-hidden', 'true');
       this.countdown = element('div', 'tak-countdown');
       this.countdown.hidden = true;
       grid.append(pieces, this.premoveLayer, this.hoverLayer, this.flightLayer, this.countdown, this.feedbackLayer);
 
       const parts: HTMLElement[] = [];
       if (prefs.turn !== false || this.options!.hasClocks) parts.push(this.renderTurn());
-      if (prefs.moveNumber !== false && showReserves && !this.vertical) parts.push(element('div', 'tak-move-number', moveNumber));
+      if (prefs.moveNumber !== false && showReserves && !this.vertical)
+        parts.push(element('div', 'tak-move-number', moveNumber));
       if (rows && cols) parts.push(rows, cols);
       parts.push(grid);
       if (showReserves) parts.push(this.renderReserves());
       view.replaceChildren(...parts);
     }
     this.reserveLook = reserveLook;
-    const tab = (this.focus && this.cells.get(key(this.focus))) || [...this.cells.values()].find(cell => cell.classList.contains('is-legal')) || this.cells.values().next().value;
+    const tab =
+      (this.focus && this.cells.get(key(this.focus))) ||
+      [...this.cells.values()].find(cell => cell.classList.contains('is-legal')) ||
+      this.cells.values().next().value;
     if (tab) {
       if (patch) this.setTabStop(position(tab.dataset.key!));
       else tab.tabIndex = 0;
       if (this.restoreFocus && document.activeElement !== tab) tab.focus({ preventScroll: true });
     }
-    if (focusedReserve && focusedKind) this.reserveCards.get(focusedReserve as Color)?.querySelector<HTMLButtonElement>(`[data-kind="${focusedKind}"]`)?.focus({ preventScroll: true });
+    if (focusedReserve && focusedKind)
+      this.reserveCards
+        .get(focusedReserve as Color)
+        ?.querySelector<HTMLButtonElement>(`[data-kind="${focusedKind}"]`)
+        ?.focus({ preventScroll: true });
     this.renderPremoves();
     this.renderHover();
     this.renderFlights();
@@ -1354,13 +1641,14 @@ export class Board {
 
   private renderClocks(): HTMLElement {
     if (this.clockStrip) return this.clockStrip;
-    const strip = this.clockStrip = element('div', 'tak-clocks');
+    const strip = (this.clockStrip = element('div', 'tak-clocks'));
     for (const color of ['W', 'B'] as const) {
       const box = element('div', `tak-clock p${PLAYER[color]}`);
       box.setAttribute('role', 'timer');
       box.setAttribute('aria-label', `${COLORS[color]} clock`);
       const digits = element('span', 'tak-clock-digits');
-      const whole = element('span', '', '—'), tenth = element('small');
+      const whole = element('span', '', '—'),
+        tenth = element('small');
       digits.append(whole, tenth);
       box.append(digits);
       strip.append(box);
@@ -1376,12 +1664,14 @@ export class Board {
     if (existing) {
       // Keep the mounted clock strip attached so a running heartbeat animation does not restart on every move.
       for (const child of [...section.children]) if (child !== this.clockStrip) child.remove();
-      if (hasClocks && (!this.clockStrip || this.clockStrip.parentElement !== section)) section.append(this.renderClocks());
+      if (hasClocks && (!this.clockStrip || this.clockStrip.parentElement !== section))
+        section.append(this.renderClocks());
     } else if (hasClocks) {
       // Re-attaching the clock strip restarts CSS animations; refresh each delay so the beat resumes seamlessly.
       const now = performance.now();
       for (const clock of this.clockNodes.values()) {
-        if (clock.beatEpoch !== undefined) clock.box.style.setProperty('--tak-heartbeat-delay', heartbeatDelay(now - clock.beatEpoch));
+        if (clock.beatEpoch !== undefined)
+          clock.box.style.setProperty('--tak-heartbeat-delay', heartbeatDelay(now - clock.beatEpoch));
       }
       section.append(this.renderClocks());
     }
@@ -1389,7 +1679,9 @@ export class Board {
       section.setAttribute('aria-label', 'Game clocks');
       return section;
     }
-    const board = this.allowedVisibility ? Object.fromEntries(Object.entries(state.board).filter(([id]) => this.allowedVisibility!.has(id))) : state.board;
+    const board = this.allowedVisibility
+      ? Object.fromEntries(Object.entries(state.board).filter(([id]) => this.allowedVisibility!.has(id)))
+      : state.board;
     const score = flatCount({ ...state, board }, settings);
     const { komi } = settings;
     const flats = { W: score.W, B: score.B - komi };
@@ -1397,10 +1689,13 @@ export class Board {
     const showFlats = this.prefs.flatDiff !== false;
     const sum = score.W + bonus.W + flats.B + bonus.B;
     const least = 100 / settings.size;
-    const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, 100 * (flats.W + bonus.W) / sum)) : 50;
+    const share = showFlats && sum > 0 ? Math.max(least, Math.min(100 - least, (100 * (flats.W + bonus.W)) / sum)) : 50;
     // Under fog only the viewer's own flats are all accounted for; the other side's total is a guess.
-    const unknown = (color: Color) => this.allowedVisibility && color !== this.viewer ? '?' : '';
-    section.setAttribute('aria-label', `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`);
+    const unknown = (color: Color) => (this.allowedVisibility && color !== this.viewer ? '?' : '');
+    section.setAttribute(
+      'aria-label',
+      `${this.allowedVisibility ? 'Visible flats' : 'Flats'}: White ${flats.W}${unknown('W')}, Black ${flats.B}${unknown('B')}${komi ? `, komi ${komi}` : ''}`,
+    );
     const bars = element('div', 'tak-turn-names');
     for (const color of ['W', 'B'] as const) {
       const n = PLAYER[color];
@@ -1409,11 +1704,17 @@ export class Board {
       const total = flats[color] + bonus[color];
       if (showFlats && bonus[color] && total > 0) {
         const strip = element('span', `tak-komi${this.theme[`player${n}Dark`] ? ' dark' : ''}`);
-        strip.style.width = `${100 * bonus[color] / total}%`;
+        strip.style.width = `${(100 * bonus[color]) / total}%`;
         bar.append(strip);
       }
       const extra = bonus[color] ? komiText(bonus[color]) : '';
-      const count = !showFlats ? (extra && `+${extra}`) : !extra ? String(flats[color]) : color === 'W' ? `${extra}+${flats.W}` : `${flats.B}+${extra}`;
+      const count = !showFlats
+        ? extra && `+${extra}`
+        : !extra
+          ? String(flats[color])
+          : color === 'W'
+            ? `${extra}+${flats.W}`
+            : `${flats.B}+${extra}`;
       const inner = element('div', 'tak-bar-inner');
       const name = element('span', 'tak-bar-name', names?.[color] || COLORS[color]);
       const number = element('span', 'tak-bar-flats', count && showFlats ? `${count}${unknown(color)}` : count);
@@ -1470,7 +1771,10 @@ export class Board {
       const flatSlots = Math.min(MAX_FLATS, Math.max(stones, start.stones));
       const room = length - capZone - STONE - (vertical ? 0.2 : 0.12 + RAISE + 0.14);
       const flatStep = flatSlots > 1 ? Math.min(vertical ? 0.2 : 0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
-      const zones: [Kind, number, number, number, number][] = [['C', caps, Math.min(caps, MAX_CAPS), capStep, 0.1], ['F', stones, Math.min(stones, MAX_FLATS), flatStep, vertical ? 0.1 : 0.12]];
+      const zones: [Kind, number, number, number, number][] = [
+        ['C', caps, Math.min(caps, MAX_CAPS), capStep, 0.1],
+        ['F', stones, Math.min(stones, MAX_FLATS), flatStep, vertical ? 0.1 : 0.12],
+      ];
       for (const [kind, count, shown, step, base] of zones) {
         if (kind === 'C' && !capSlots) continue;
         const button = element('button', `tak-reserve-pick tak-reserve-${kind.toLowerCase()}`);
@@ -1478,14 +1782,20 @@ export class Board {
         button.dataset.kind = kind;
         button.style.setProperty('--tak-zone', String(capZone));
         button.disabled = !this.canPlay() || !mine || !this.canPlaceKind(kind);
-        const selected = mine && (kind === this.kind || kind === 'F' && this.kind === 'S');
+        const selected = mine && (kind === this.kind || (kind === 'F' && this.kind === 'S'));
         button.setAttribute('aria-pressed', String(selected));
-        button.setAttribute('aria-label', `${COLORS[color]}: ${count}${unknown} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`);
-        button.title = kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
+        button.setAttribute(
+          'aria-label',
+          `${COLORS[color]}: ${count}${unknown} ${kind === 'F' ? 'stones' : 'capstones'} in reserve${selected && kind === 'F' && this.kind === 'S' ? ', wall selected' : ''}`,
+        );
+        button.title =
+          kind === 'F' && !button.disabled && this.canPlaceKind('S') ? 'Select flat; click again for wall' : '';
         for (let i = 0; i < shown; i++) {
           const head = i === shown - 1;
-          const stone = this.piece({ color, kind: head && selected && this.kind === 'S' ? 'S' : kind },
-            { raised: head && selected, text: head && kind === 'C' && count > 3 ? `${count}${unknown}` : '' });
+          const stone = this.piece(
+            { color, kind: head && selected && this.kind === 'S' ? 'S' : kind },
+            { raised: head && selected, text: head && kind === 'C' && count > 3 ? `${count}${unknown}` : '' },
+          );
           stone.style.setProperty('--tak-at', String(base + i * step));
           stone.style.setProperty('--tak-raise', head && selected ? '1' : '0');
           stone.style.zIndex = String(i + 1);
@@ -1516,14 +1826,18 @@ export class Board {
     svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
     const line = (a: Pos, b: Pos, head: boolean) => {
       const path = document.createElementNS(ns, 'line');
-      path.setAttribute('x1', String(a.x + 0.5)); path.setAttribute('y1', String(a.y + 0.5));
-      path.setAttribute('x2', String(b.x + 0.5)); path.setAttribute('y2', String(b.y + 0.5));
+      path.setAttribute('x1', String(a.x + 0.5));
+      path.setAttribute('y1', String(a.y + 0.5));
+      path.setAttribute('x2', String(b.x + 0.5));
+      path.setAttribute('y2', String(b.y + 0.5));
       svg.append(path);
       if (!head) return;
       // An open arrowhead at the last drop.
-      const angle = Math.atan2(b.y - a.y, b.x - a.x), length = 0.16;
+      const angle = Math.atan2(b.y - a.y, b.x - a.x),
+        length = 0.16;
       const tip = { x: b.x + 0.5, y: b.y + 0.5 };
-      const barb = (turn: number) => `${tip.x - length * Math.cos(angle + turn)},${tip.y - length * Math.sin(angle + turn)}`;
+      const barb = (turn: number) =>
+        `${tip.x - length * Math.cos(angle + turn)},${tip.y - length * Math.sin(angle + turn)}`;
       const arrow = document.createElementNS(ns, 'polyline');
       arrow.setAttribute('points', `${barb(0.6)} ${tip.x},${tip.y} ${barb(-0.6)}`);
       svg.append(arrow);
@@ -1531,7 +1845,9 @@ export class Board {
     for (const premove of this.premoves) {
       const { action } = premove;
       if (action.type === 'place') {
-        const color = swapPending(this.options!.state, this.settings, premove.actor) ? opposite(premove.actor) : premove.actor;
+        const color = swapPending(this.options!.state, this.settings, premove.actor)
+          ? opposite(premove.actor)
+          : premove.actor;
         const group = this.ghostGroup(layer);
         this.drawGhost(layer, group, action.at, [{ color, kind: action.kind }]);
         if (action.duck) this.put(group, this.piece('duck'), this.point(action.duck), 0, 1);
@@ -1540,7 +1856,8 @@ export class Board {
         if (this.draft && same(this.draft.from, action.from)) continue;
         let from = action.from;
         action.drops.forEach((drop, i) => {
-          const a = this.point(from), delta = this.flightDelta({ actor: premove.actor, from, to: drop.at });
+          const a = this.point(from),
+            delta = this.flightDelta({ actor: premove.actor, from, to: drop.at });
           const end = { x: a.x + delta.x, y: a.y + delta.y };
           const b = this.point(drop.at);
           const wraps = end.x !== b.x || end.y !== b.y;
@@ -1558,7 +1875,8 @@ export class Board {
     const layer = this.flightLayer;
     if (!layer) return;
     layer.replaceChildren();
-    const flights = this.pendingDuck && this.options!.runtime?.at !== undefined ? [] : (this.options!.runtime?.flights ?? []);
+    const flights =
+      this.pendingDuck && this.options!.runtime?.at !== undefined ? [] : (this.options!.runtime?.flights ?? []);
     this.moving = [];
     flights.forEach(flight => {
       // An animated torus crossing exits one edge and enters the opposite edge.
@@ -1583,10 +1901,11 @@ export class Board {
   }
 
   private flightDelta(flight: Pick<Flight, 'actor' | 'from' | 'to'>): Pos {
-    const a = this.point(flight.from), b = this.point(flight.to);
+    const a = this.point(flight.from),
+      b = this.point(flight.to);
     const n = this.settings.size;
     const { torus } = this.settings.sides[flight.actor];
-    const wrap = (d: number) => torus && Math.abs(d) > n / 2 ? d - Math.sign(d) * n : d;
+    const wrap = (d: number) => (torus && Math.abs(d) > n / 2 ? d - Math.sign(d) * n : d);
     return { x: wrap(b.x - a.x), y: wrap(b.y - a.y) };
   }
 
@@ -1602,7 +1921,7 @@ export class Board {
     this.cooldowns.clear();
     if (!runtime) return;
     // A frozen replay keeps the cooldowns as they stood at that moment instead of following the clock.
-    const now = runtime.at ?? (this.options!.now?.() ?? Date.now());
+    const now = runtime.at ?? this.options!.now?.() ?? Date.now();
     const start = (host: HTMLElement | undefined, until: number, duration: number) => {
       if (!host || until <= now) return;
       const meter = host.querySelector<HTMLElement>('.tak-cd');
@@ -1614,7 +1933,8 @@ export class Board {
       const owner = top(this.options!.state.board[id] ?? [])?.color ?? this.actor;
       start(this.cells.get(id), until, this.settings.sides[owner].movementMs);
     }
-    for (const [color, card] of this.reserveCards) start(card, runtime.placements[color] ?? 0, this.settings.sides[color].placementMs);
+    for (const [color, card] of this.reserveCards)
+      start(card, runtime.placements[color] ?? 0, this.settings.sides[color].placementMs);
     this.tick();
   }
 
@@ -1656,4 +1976,6 @@ export class Board {
   };
 }
 
-function sameOptional(a: Pos | undefined, b: Pos | undefined): boolean { return a && b ? same(a, b) : a === b; }
+function sameOptional(a: Pos | undefined, b: Pos | undefined): boolean {
+  return a && b ? same(a, b) : a === b;
+}

@@ -4,13 +4,19 @@ const probeTimeout = 4000;
 
 export function summarizePings(samples: readonly (number | null)[]) {
   const recent = samples.slice(-sampleLimit);
-  let total = 0, successes = 0, variation = 0, pairs = 0;
+  let total = 0,
+    successes = 0,
+    variation = 0,
+    pairs = 0;
   let previous: number | null = null;
   for (const sample of recent) {
     if (sample !== null) {
       total += sample;
       successes++;
-      if (previous !== null) { variation += Math.abs(sample - previous); pairs++; }
+      if (previous !== null) {
+        variation += Math.abs(sample - previous);
+        pairs++;
+      }
     }
     previous = sample;
   }
@@ -32,15 +38,18 @@ export function monitorPing(onChange: (stats: PingStats) => void) {
   let active: AbortController | undefined;
 
   async function probe() {
-    const request = active = new AbortController();
+    const request = (active = new AbortController());
     const timeout = setTimeout(() => request.abort(), probeTimeout);
     const sent = performance.now();
     let ping: number | null = null;
     try {
       const response = await fetch('/api/ping', { cache: 'no-store', credentials: 'omit', signal: request.signal });
       if (response.status === 204) ping = performance.now() - sent;
-    } catch { /* A failed/expired probe does not report a latency. */ }
-    finally { clearTimeout(timeout); }
+    } catch {
+      /* A failed/expired probe does not report a latency. */
+    } finally {
+      clearTimeout(timeout);
+    }
     if (active !== request) return; // A hidden/offline tab discarded this probe.
     active = undefined;
     samples.push(ping);

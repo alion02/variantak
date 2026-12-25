@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { coalesceRefresh, readRoom, refreshTargets, type HistoryPage } from '../refresh.js';
+import { coalesceRefresh, type HistoryPage, readRoom, refreshTargets } from '../refresh.js';
 
 test('lobby refresh applies each response even when more updates arrive in flight', async () => {
   const requests: (() => void)[] = [];
   const applied: number[] = [];
   const refresh = coalesceRefresh(async () => {
-    await new Promise<void>(resolve => { requests.push(resolve); });
+    await new Promise<void>(resolve => {
+      requests.push(resolve);
+    });
     applied.push(applied.length + 1);
   });
   const first = refresh();
@@ -52,10 +54,13 @@ test('reset responses replace history; an unexpected suffix triggers a clean roo
   const archive: HistoryPage<string> = { history: ['start', 'takeoff', 'land'], historyKey: 'finished' };
   assert.equal(await readRoom(async () => archive, previous), archive);
   const queries: string[] = [];
-  assert.equal(await readRoom(async query => {
-    queries.push(query);
-    return query ? { ...previous, historyFrom: 2, history: [] } : archive;
-  }, previous), archive);
+  assert.equal(
+    await readRoom(async query => {
+      queries.push(query);
+      return query ? { ...previous, historyFrom: 2, history: [] } : archive;
+    }, previous),
+    archive,
+  );
   assert.deepEqual(queries, ['?historyKey=live&historyFrom=1', '']);
 });
 

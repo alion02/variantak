@@ -3,18 +3,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createApp } from '../server.js';
-import { defaultSettings, settleFlights } from '../rules.js';
 import type { Action, Color, FlightView, Settings, State } from '../rules.js';
+import { defaultSettings, settleFlights } from '../rules.js';
+import { createApp } from '../server.js';
 import type { GameVisibility, Setup } from '../store.js';
 
 function settings(overrides: Partial<Settings> = {}): Settings {
   const out = defaultSettings(5);
   for (const side of Object.values(out.sides)) {
-    side.base = 0; side.road = 'off'; side.fill = side.flatOut = false;
+    side.base = 0;
+    side.road = 'off';
+    side.fill = side.flatOut = false;
   }
   return { ...out, opening: 'none', ...overrides };
 }
@@ -24,7 +26,7 @@ async function fixture(t: TestContext) {
   let server: ReturnType<typeof createApp> | undefined;
   let origin: string;
   async function stop() {
-    if (server) await new Promise<void>((done, fail) => server!.close(error => error ? fail(error) : done()));
+    if (server) await new Promise<void>((done, fail) => server!.close(error => (error ? fail(error) : done())));
     server = undefined;
   }
   async function start() {
@@ -35,12 +37,18 @@ async function fixture(t: TestContext) {
     origin = `http://127.0.0.1:${address.port}`;
   }
   await start();
-  t.after(async () => { await stop(); await rm(path, { recursive: true, force: true }); });
+  t.after(async () => {
+    await stop();
+    await rm(path, { recursive: true, force: true });
+  });
   function browser() {
     let cookie: string | undefined;
     return async function req<T>(path: string, method = 'GET', payload?: object, expected = 200): Promise<T> {
-      const res = await fetch(`${origin}${path}`, { method, headers: { ...(cookie ? { Cookie: cookie } : {}),
-        ...(payload ? { 'Content-Type': 'application/json' } : {}) }, body: payload ? JSON.stringify(payload) : undefined });
+      const res = await fetch(`${origin}${path}`, {
+        method,
+        headers: { ...(cookie ? { Cookie: cookie } : {}), ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
       cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
       const body = await res.json();
       assert.equal(res.status, expected, JSON.stringify(body));
@@ -48,14 +56,65 @@ async function fixture(t: TestContext) {
       return body as T;
     };
   }
-  return { file, browser, restart: async () => { await stop(); await start(); }, origin: () => origin };
+  return {
+    file,
+    browser,
+    restart: async () => {
+      await stop();
+      await start();
+    },
+    origin: () => origin,
+  };
 }
-type Account = { name: string; prefs: Record<string, unknown>; presets: { name: string }[]; transfer?: { code: string; claimed: boolean } };
-type Bootstrap = { account: Account; open: { id: string; settings: Settings }[]; active: { id: string; mine: boolean }[]; finished: { id: string }[] };
-type View = { role: string; visibility: GameVisibility; historyKey?: string; historyFrom?: number; actor?: Color; ready: boolean; submitted: boolean; status: string; settings: Settings; state: State;
-  clocks?: Record<Color, number>; clockAt?: number; undo?: { token: string; request?: { by: Color; id: string } };
-  running: Color[]; banned?: Action[]; visible?: string[]; fog?: Color; runtime?: { startAt: number; flights: FlightView[] };
-  history: { action?: Action; spread?: { id: number; from: { x: number; y: number }; drops: { at: { x: number; y: number }; count: number }[]; to?: { x: number; y: number }; carry: number }; actor?: Color; label?: string; state: State; visible?: string[]; at?: number; flights?: FlightView[]; clocks?: Record<Color, number> }[] };
+type Account = {
+  name: string;
+  prefs: Record<string, unknown>;
+  presets: { name: string }[];
+  transfer?: { code: string; claimed: boolean };
+};
+type Bootstrap = {
+  account: Account;
+  open: { id: string; settings: Settings }[];
+  active: { id: string; mine: boolean }[];
+  finished: { id: string }[];
+};
+type View = {
+  role: string;
+  visibility: GameVisibility;
+  historyKey?: string;
+  historyFrom?: number;
+  actor?: Color;
+  ready: boolean;
+  submitted: boolean;
+  status: string;
+  settings: Settings;
+  state: State;
+  clocks?: Record<Color, number>;
+  clockAt?: number;
+  undo?: { token: string; request?: { by: Color; id: string } };
+  running: Color[];
+  banned?: Action[];
+  visible?: string[];
+  fog?: Color;
+  runtime?: { startAt: number; flights: FlightView[] };
+  history: {
+    action?: Action;
+    spread?: {
+      id: number;
+      from: { x: number; y: number };
+      drops: { at: { x: number; y: number }; count: number }[];
+      to?: { x: number; y: number };
+      carry: number;
+    };
+    actor?: Color;
+    label?: string;
+    state: State;
+    visible?: string[];
+    at?: number;
+    flights?: FlightView[];
+    clocks?: Record<Color, number>;
+  }[];
+};
 const flat = (x: number, y = 0): Action => ({ type: 'place', at: { x, y }, kind: 'F' });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -73,7 +132,8 @@ function pending(view: View, by: Color) {
   return { token, requestId };
 }
 async function undoRoom(f: Fixture, setup: Settings, local = false) {
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: setup, color: 'W', local }, 201);
   const game = `/api/games/${id}`;
   if (!local) await b(`${game}/join`, 'POST', {});
@@ -81,8 +141,12 @@ async function undoRoom(f: Fixture, setup: Settings, local = false) {
     const view = () => req<View>(game);
     const post = (operation: string, args: object, status = 200) =>
       req(`${game}/undo`, 'POST', { operation, ...args }, status);
-    return { view, post, request: async () => post('request', target(await view())),
-      move: (action: Action, status = 200) => req(`${game}/action`, 'POST', { action }, status) };
+    return {
+      view,
+      post,
+      request: async () => post('request', target(await view())),
+      move: (action: Action, status = 200) => req(`${game}/action`, 'POST', { action }, status),
+    };
   }
   return { white: client(a), black: client(b), spectator: client(f.browser()) };
 }
@@ -143,7 +207,11 @@ test('online undo needs the opposite seat and the current request ID; neither sp
   await black.post('accept', first, 403);
   await black.post('decline', first, 403);
   await white.post('cancel', first, 403);
-  for (const [seat, op] of [[white, 'accept'], [white, 'decline'], [black, 'cancel']] as const) {
+  for (const [seat, op] of [
+    [white, 'accept'],
+    [white, 'decline'],
+    [black, 'cancel'],
+  ] as const) {
     await seat.post(op, { token: first.token }, 409);
     await seat.post(op, { ...first, requestId: 'wrong' }, 409);
   }
@@ -335,13 +403,19 @@ test('automatic Simultak passes are not private submissions and are restored on 
   assert.equal(start.actor, 'B');
   await local.move(flat(0));
   const round = await local.view();
-  assert.deepEqual(round.history.slice(1).map(h => h.action), [{ type: 'pass' }, flat(0)]);
+  assert.deepEqual(
+    round.history.slice(1).map(h => h.action),
+    [{ type: 'pass' }, flat(0)],
+  );
   await local.post('undo', target(round));
   const restored = await local.view();
   assert.equal(restored.actor, 'B');
   assert.deepEqual(restored.history, start.history);
   await local.move(flat(1));
-  assert.deepEqual((await local.view()).history.slice(1).map(h => h.action), [{ type: 'pass' }, flat(1)]);
+  assert.deepEqual(
+    (await local.view()).history.slice(1).map(h => h.action),
+    [{ type: 'pass' }, flat(1)],
+  );
 });
 
 test('undo cannot revive a timed-out game or take back a real-time action', async t => {
@@ -389,11 +463,11 @@ test('authenticated requests reissue the session cookie to slide its expiry', as
   assert.ok(issued);
   assert.match(issued, /Max-Age=31536000/);
   const session = issued.split(';')[0];
-  const { account } = await first.json() as Bootstrap;
+  const { account } = (await first.json()) as Bootstrap;
 
   const again = await fetch(`${f.origin()}/api/bootstrap`, { headers: { Cookie: session } });
   assert.equal(again.headers.get('set-cookie'), issued);
-  assert.equal((await again.json() as Bootstrap).account.name, account.name);
+  assert.equal(((await again.json()) as Bootstrap).account.name, account.name);
 
   const secure = await fetch(`${f.origin()}/api/bootstrap`, {
     headers: { Cookie: session, 'X-Forwarded-Proto': 'https' },
@@ -403,12 +477,23 @@ test('authenticated requests reissue the session cookie to slide its expiry', as
 
 test('private challenge, account confirmation, persistence, and archive position', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), stranger = f.browser();
-  await a('/api/account', 'PATCH', { name: 'Alice', prefs: { coords: false }, presets: [{ name: 'Classic', settings: settings() }] });
+  const a = f.browser(),
+    b = f.browser(),
+    stranger = f.browser();
+  await a('/api/account', 'PATCH', {
+    name: 'Alice',
+    prefs: { coords: false },
+    presets: [{ name: 'Classic', settings: settings() }],
+  });
   await a('/api/account', 'PATCH', { prefs: { networkStats: true } });
   await b('/api/account', 'PATCH', { name: 'Bob' });
   await stranger('/api/account', 'PATCH', { name: 'ALICE' }, 409);
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W' }, 201);
+  const { id } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: settings(), opponent: 'Bob', color: 'W' },
+    201,
+  );
   const game = `/api/games/${id}`;
   assert.equal((await b<Bootstrap>('/api/bootstrap')).open[0].id, id);
   assert.equal((await stranger<Bootstrap>('/api/bootstrap')).open.length, 0);
@@ -429,15 +514,27 @@ test('private challenge, account confirmation, persistence, and archive position
   assert.equal((await stranger<View>(game)).role, 'W');
   await b(`${game}/resign`, 'POST', {});
   assert.equal((await a<View>(game)).state.result?.winner, 'W');
-  const fork = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), source: { id, index: 1 }, local: true }, 201);
+  const fork = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: settings(), source: { id, index: 1 }, local: true },
+    201,
+  );
   assert.equal((await a<View>(`/api/games/${fork.id}`)).state.board['0,0'][0].color, 'W');
 });
 
 test('a named challenge is private until accepted, then defaults to full visibility', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   await b('/api/account', 'PATCH', { name: 'Bob' });
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), opponent: 'Bob', color: 'W' }, 201);
+  const { id } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: settings(), opponent: 'Bob', color: 'W' },
+    201,
+  );
   const room = `/api/games/${id}`;
   assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).open, []);
   await observer(room, 'GET', undefined, 404);
@@ -445,7 +542,10 @@ test('a named challenge is private until accepted, then defaults to full visibil
   await b(`${room}/join`, 'POST', {});
   const lobby = await observer<Bootstrap>('/api/bootstrap');
   assert.deepEqual(lobby.open, []);
-  assert.deepEqual(lobby.active.map(g => [g.id, g.mine]), [[id, false]]);
+  assert.deepEqual(
+    lobby.active.map(g => [g.id, g.mine]),
+    [[id, false]],
+  );
   const watching = await observer<View>(room);
   assert.equal(watching.role, 'spectator');
   assert.equal(watching.visibility, 'full');
@@ -456,13 +556,18 @@ test('a named challenge is private until accepted, then defaults to full visibil
   await b(`${room}/resign`, 'POST', {});
   const history = await observer<Bootstrap>('/api/bootstrap');
   assert.deepEqual(history.active, []);
-  assert.deepEqual(history.finished.map(g => g.id), [id]);
+  assert.deepEqual(
+    history.finished.map(g => g.id),
+    [id],
+  );
   assert.equal((await observer<View>(room)).status, 'finished');
 });
 
 test('a private game is joinable while open, then only the players can see it', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), visibility: 'private' }, 201);
   const room = `/api/games/${id}`;
   assert.equal((await observer<Bootstrap>('/api/bootstrap')).open[0].id, id);
@@ -482,7 +587,9 @@ test('a private game is joinable while open, then only the players can see it', 
 
 test('review visibility hides a live game, then publishes the replay and a History update', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   await b('/api/account', 'PATCH', { name: 'Bob' });
   const options = { settings: settings(), color: 'W', opponent: 'Bob', visibility: 'review' };
   const { id } = await a<{ id: string }>('/api/games', 'POST', options, 201);
@@ -510,14 +617,25 @@ test('review visibility hides a live game, then publishes the replay and a Histo
       assert.equal(done, false);
       log += decoder.decode(value, { stream: true });
     }
-    assert.deepEqual([...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])), [{}, { games: [id] }, {}]);
-  } finally { await reader.cancel(); }
+    assert.deepEqual(
+      [...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])),
+      [{}, { games: [id] }, {}],
+    );
+  } finally {
+    await reader.cancel();
+  }
 
   await f.restart();
   const archive = await history();
   assert.equal(archive.total, 1);
-  assert.deepEqual(archive.games.map(g => g.id), [id]);
-  assert.deepEqual((await observer<Bootstrap>('/api/bootstrap')).finished.map(g => g.id), [id]);
+  assert.deepEqual(
+    archive.games.map(g => g.id),
+    [id],
+  );
+  assert.deepEqual(
+    (await observer<Bootstrap>('/api/bootstrap')).finished.map(g => g.id),
+    [id],
+  );
   const replay = await observer<View>(room);
   assert.equal(replay.status, 'finished');
   assert.equal(replay.role, 'spectator');
@@ -528,8 +646,14 @@ test('review visibility hides a live game, then publishes the replay and a Histo
 
 test('local games stay private even if full visibility is requested', async t => {
   const f = await fixture(t);
-  const a = f.browser(), observer = f.browser();
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), local: true, visibility: 'full' }, 201);
+  const a = f.browser(),
+    observer = f.browser();
+  const { id } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: settings(), local: true, visibility: 'full' },
+    201,
+  );
   const room = `/api/games/${id}`;
   const view = await a<View>(room);
   assert.equal(view.role, 'local');
@@ -543,7 +667,9 @@ test('local games stay private even if full visibility is requested', async t =>
 
 test('fog strips the start TPS, hidden stack and history move from players, but not from spectators', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ tps: '2,x4/x5/x5/x5/x5 1 2' });
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -564,16 +690,21 @@ test('fog strips the start TPS, hidden stack and history move from players, but 
   assert.deepEqual(Object.keys(watching.state.board).sort(), ['0,4', '1,4']);
   assert.ok(watching.state.reserves);
   assert.deepEqual(watching.history.at(-1)?.action, flat(1, 4));
-  assert.equal(watching.history.every(entry => entry.visible === undefined && entry.state.reserves), true);
+  assert.equal(
+    watching.history.every(entry => entry.visible === undefined && entry.state.reserves),
+    true,
+  );
   await a('/api/games', 'POST', { settings: s, source: { id, index: 0 } }, 400);
   await a(`${game}/resign`, 'POST', {});
   assert.equal((await observer<View>(game)).settings.tps, s.tps);
   assert.equal(Object.keys((await observer<View>(game)).state.board).length, 2);
 });
 
-test('a spectator can watch a live fog game through either side\'s fog', async t => {
+test("a spectator can watch a live fog game through either side's fog", async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -626,7 +757,9 @@ test('a spectator can watch a live fog game through either side\'s fog', async t
 
 test('finished fog review follows the chosen colour across a pie swap and ignores fog-off sides', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ opening: 'pie' });
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -647,7 +780,10 @@ test('finished fog review follows the chosen colour across a pie swap and ignore
   assert.equal(black.fog, 'B');
   assert.deepEqual(black.state.board, {});
   assert.equal(black.history[1].state.board['0,0'], undefined);
-  assert.equal(black.history.every(entry => !entry.visible?.includes('0,0')), true);
+  assert.equal(
+    black.history.every(entry => !entry.visible?.includes('0,0')),
+    true,
+  );
 
   // A colour with fog turned off cannot be selected as a fog view.
   const single = settings();
@@ -666,11 +802,15 @@ test('finished kung-fu fog review masks every view and never reuses another fog 
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const ks = settings({ order: 'kung-fu' });
   for (const side of Object.values(ks.sides)) {
     side.fog = 'on';
-    side.placementMs = 40; side.movementMs = 40; side.travelMs = 100;
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 100;
   }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: ks, color: 'W' }, 201);
   const game = `/api/games/${id}`;
@@ -690,27 +830,44 @@ test('finished kung-fu fog review masks every view and never reuses another fog 
   assert.ok(white.state.board['0,0']);
   assert.equal(white.state.board['4,4'], undefined);
   assert.equal(white.state.reserves, undefined);
-  assert.equal(white.history.every(entry => entry.visible && !entry.visible.includes('4,4')), true);
-  assert.equal(white.history.some(entry => entry.visible?.includes('0,0')), true);
+  assert.equal(
+    white.history.every(entry => entry.visible && !entry.visible.includes('4,4')),
+    true,
+  );
+  assert.equal(
+    white.history.some(entry => entry.visible?.includes('0,0')),
+    true,
+  );
 
   const black = await observer<View>(`${game}?fog=B`);
   assert.equal(black.fog, 'B');
   assert.ok(black.state.board['4,4']);
   assert.equal(black.state.board['0,0'], undefined);
-  assert.equal(black.history.every(entry => entry.visible && !entry.visible.includes('0,0')), true);
+  assert.equal(
+    black.history.every(entry => entry.visible && !entry.visible.includes('0,0')),
+    true,
+  );
 
   // A clear read after masked views still has the whole archive, with no hidden-state leftovers.
   const clear = await observer<View>(game);
   assert.equal(clear.fog, undefined);
   assert.ok(clear.state.board['0,0']);
   assert.ok(clear.state.board['4,4']);
-  assert.equal(clear.history.every(entry => entry.visible === undefined), true);
-  assert.equal(clear.history.some(entry => entry.action?.type === 'place' && entry.action.at.x === 4), true);
+  assert.equal(
+    clear.history.every(entry => entry.visible === undefined),
+    true,
+  );
+  assert.equal(
+    clear.history.some(entry => entry.action?.type === 'place' && entry.action.at.x === 4),
+    true,
+  );
 
   // Each fog view has its own history key; an incremental request from another view resets cleanly.
   assert.notEqual(white.historyKey, black.historyKey);
   assert.notEqual(white.historyKey, clear.historyKey);
-  const crossed = await observer<View>(`${game}?fog=B&historyKey=${encodeURIComponent(white.historyKey!)}&historyFrom=${white.history.length}`);
+  const crossed = await observer<View>(
+    `${game}?fog=B&historyKey=${encodeURIComponent(white.historyKey!)}&historyFrom=${white.history.length}`,
+  );
   assert.equal(crossed.fog, 'B');
   assert.equal(crossed.historyFrom, undefined);
   assert.deepEqual(crossed.history, black.history);
@@ -718,7 +875,8 @@ test('finished kung-fu fog review masks every view and never reuses another fog 
 
 test('fog withholds reserve counts and wastes the turn an empty reserve cannot pay for', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ size: 3 });
   s.sides.W.fog = s.sides.B.fog = 'on';
   s.sides.W.stones = 1;
@@ -731,7 +889,8 @@ test('fog withholds reserve counts and wastes the turn an empty reserve cannot p
 
   // White's one stone went to a1, so this placement is accepted and wastes the turn like a blind probe.
   await a(`${game}/action`, 'POST', { action: flat(1, 0) });
-  const white = await a<View>(game), black = await b<View>(game);
+  const white = await a<View>(game),
+    black = await b<View>(game);
   assert.equal(white.state.turn, 'B'); // the turn was consumed
   assert.equal(white.state.board['1,0'], undefined); // and no piece was placed
   assert.ok(black.state.board['2,2']); // Black's own flat is on the board, just outside White's view
@@ -739,7 +898,9 @@ test('fog withholds reserve counts and wastes the turn an empty reserve cannot p
 
 test('fog reveals the full board, history, and road result when a game ends by road', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ size: 3 });
   s.sides.W.fog = s.sides.B.fog = 'on';
   s.sides.W.road = s.sides.B.road = 'on';
@@ -763,13 +924,18 @@ test('fog reveals the full board, history, and road result when a game ends by r
     assert.deepEqual(end.state.result, { winner: 'W', reason: 'road' });
     assert.equal(end.visible, undefined);
     assert.deepEqual(Object.keys(end.state.board).sort(), ['0,0', '1,0', '2,0', '2,1', '2,2']);
-    assert.equal(end.history.slice(1).every(entry => entry.action !== undefined), true);
+    assert.equal(
+      end.history.slice(1).every(entry => entry.action !== undefined),
+      true,
+    );
   }
 });
 
 test('fog hides failed opponent blind probes onto your piece or duck in history', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings();
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -798,7 +964,10 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   assert.deepEqual((await b<View>(simGame)).history.at(-1)?.action, failedProbe);
   // Also check duck: Black places on a square White sees, with a duck onto White's hidden stone.
   const duckS = settings();
-  for (const side of Object.values(duckS.sides)) { side.fog = 'on'; side.duck = true; }
+  for (const side of Object.values(duckS.sides)) {
+    side.fog = 'on';
+    side.duck = true;
+  }
   const { id: duckId } = await a<{ id: string }>('/api/games', 'POST', { settings: duckS, color: 'W' }, 201);
   const duckGame = `/api/games/${duckId}`;
   await b(`${duckGame}/join`, 'POST', {});
@@ -807,9 +976,11 @@ test('fog hides failed opponent blind probes onto your piece or duck in history'
   assert.equal((await a<View>(duckGame)).history.at(-1)?.action, undefined);
 });
 
-test('fog sends each history position\'s own visibility while live and clears it when finished', async t => {
+test("fog sends each history position's own visibility while live and clears it when finished", async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings();
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -818,7 +989,9 @@ test('fog sends each history position\'s own visibility while live and clears it
   await a(`${game}/action`, 'POST', { action: flat(0, 0) });
   await b(`${game}/action`, 'POST', { action: flat(1, 0) });
   // White spreads off a1 to a2, changing White's visible squares.
-  await a(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] } });
+  await a(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] },
+  });
   const white = await a<View>(game);
   assert.deepEqual(white.history[0].visible, []);
   assert.deepEqual([...white.history[1].visible!].sort(), ['0,0', '0,1', '1,0']);
@@ -828,17 +1001,24 @@ test('fog sends each history position\'s own visibility while live and clears it
   // Fog covers nothing for a spectator, at the live position or any earlier one.
   const spec = await observer<View>(game);
   assert.equal(spec.visible, undefined);
-  assert.equal(spec.history.every(entry => entry.visible === undefined), true);
+  assert.equal(
+    spec.history.every(entry => entry.visible === undefined),
+    true,
+  );
   assert.deepEqual(Object.keys(spec.state.board).sort(), ['0,1', '1,0']);
   await a(`${game}/resign`, 'POST', {});
   const done = await a<View>(game);
   assert.equal(done.visible, undefined);
-  assert.equal(done.history.every(entry => entry.visible === undefined), true);
+  assert.equal(
+    done.history.every(entry => entry.visible === undefined),
+    true,
+  );
 });
 
 test('fog rejects spreading into fogged squares instead of forfeiting the turn', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   // White has a 2-stack on a1; Black has a wall on b1 (so b1 is in White's fog).
   const s = settings({ tps: 'x5/x5/x5/x5/11,2S,x3 1 2' });
   s.sides.W.fog = s.sides.B.fog = 'on';
@@ -848,9 +1028,14 @@ test('fog rejects spreading into fogged squares instead of forfeiting the turn',
   const before = await a<View>(game);
   assert.equal(before.visible?.includes('1,0'), false);
   // Attempting to spread into fogged b1 is rejected with 400 and keeps White's turn.
-  await a(`${game}/action`, 'POST', {
-    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }] },
-  }, 400);
+  await a(
+    `${game}/action`,
+    'POST',
+    {
+      action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }] },
+    },
+    400,
+  );
   const after = await a<View>(game);
   assert.equal(after.state.turn, 'W');
   assert.equal(after.history.length, before.history.length);
@@ -863,7 +1048,8 @@ test('fog rejects spreading into fogged squares instead of forfeiting the turn',
 
 test('simultak fog blind probes do not dodge the swap opening', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ order: 'simultak', opening: 'swap', tps: 'x5/x5/x2,1,x2/x5/x5 1 1' });
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -876,7 +1062,12 @@ test('simultak fog blind probes do not dodge the swap opening', async t => {
   const blackView = await b<View>(game);
   assert.deepEqual(blackView.state.swap, ['B']);
   await b(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 4, y: 4 }, kind: 'S' } }, 400);
-  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] } }, 400);
+  await b(
+    `${game}/action`,
+    'POST',
+    { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }] } },
+    400,
+  );
   await a(`${game}/action`, 'POST', { action: { type: 'place', at: { x: 1, y: 1 }, kind: 'S' } });
   await b(`${game}/action`, 'POST', { action: flat(4, 4) });
   const after = await a<View>(game);
@@ -887,9 +1078,13 @@ test('simultak fog blind probes do not dodge the swap opening', async t => {
 
 test('fogged doubled actions spend a blind probe without moving or revealing the duck', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ order: 'doubled' });
-  for (const side of Object.values(s.sides)) { side.fog = 'on'; side.duck = true; }
+  for (const side of Object.values(s.sides)) {
+    side.fog = 'on';
+    side.duck = true;
+  }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -917,7 +1112,9 @@ test('free fog probing rejects hidden failures without turn, history, clock or r
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
   s.sides.W.fog = 'free';
   Object.assign(s.sides.W, { base: 60, increment: 5 });
@@ -947,17 +1144,26 @@ test('free fog probing rejects hidden failures without turn, history, clock or r
 
   // A hidden duck refuses with the same message as a hidden stack.
   const duckS = settings({ tps: 'x5/x5/x5/x5/1,x3,D 1 1' });
-  for (const side of Object.values(duckS.sides)) { side.fog = 'free'; side.duck = true; }
+  for (const side of Object.values(duckS.sides)) {
+    side.fog = 'free';
+    side.duck = true;
+  }
   const { id: duckId } = await a<{ id: string }>('/api/games', 'POST', { settings: duckS, color: 'W' }, 201);
   const duckGame = `/api/games/${duckId}`;
   await b(`${duckGame}/join`, 'POST', {});
-  const hiddenDuck = await a<{ error: string }>(`${duckGame}/action`, 'POST', { action: { ...flat(4), duck: { x: 3, y: 3 } } }, 400);
+  const hiddenDuck = await a<{ error: string }>(
+    `${duckGame}/action`,
+    'POST',
+    { action: { ...flat(4), duck: { x: 3, y: 3 } } },
+    400,
+  );
   assert.equal(hiddenDuck.error, hiddenStack.error);
 });
 
 test('simultak free fog probing does not lock in a failed blind probe', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ order: 'simultak', tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
   s.sides.W.fog = 'free';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -978,11 +1184,15 @@ test('kung-fu free fog probing fails free while a real placement still lands', a
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ order: 'kung-fu', tps: 'x4,2/x5/x5/x5/1,x4 1 1' });
   s.sides.W.fog = 'free';
   for (const side of Object.values(s.sides)) {
-    side.placementMs = 40; side.movementMs = 40; side.travelMs = 100;
+    side.placementMs = 40;
+    side.movementMs = 40;
+    side.travelMs = 100;
   }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
@@ -1004,9 +1214,14 @@ test('kung-fu free fog probing fails free while a real placement still lands', a
 
 test('fog hides the duck from players who neither see it nor moved it', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
   const s = settings({ tps: 'x5/x5/x5/x5/1,x3,D 1 1' });
-  for (const side of Object.values(s.sides)) { side.fog = 'on'; side.duck = true; }
+  for (const side of Object.values(s.sides)) {
+    side.fog = 'on';
+    side.duck = true;
+  }
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const game = `/api/games/${id}`;
   await b(`${game}/join`, 'POST', {});
@@ -1034,7 +1249,12 @@ test('fog hides the duck from players who neither see it nor moved it', async t 
 test('local simultak alternates secret submissions, then bans and clears collisions', async t => {
   const f = await fixture(t);
   const a = f.browser();
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings({ order: 'simultak' }), local: true }, 201);
+  const { id } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: settings({ order: 'simultak' }), local: true },
+    201,
+  );
   const game = `/api/games/${id}`;
   assert.equal((await a<View>(game)).actor, 'W');
   await a(`${game}/action`, 'POST', { action: flat(0), actor: 'W' });
@@ -1062,7 +1282,8 @@ test('a mixed tick names only visible rooms; move updates skip lists but finishe
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ order: 'kung-fu' });
   const publicGame = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   await b(`/api/games/${publicGame.id}/join`, 'POST', {});
@@ -1087,10 +1308,13 @@ test('a mixed tick names only visible rooms; move updates skip lists but finishe
       assert.equal(done, false);
       log += decoder.decode(value, { stream: true });
     }
-    assert.deepEqual([...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])), [
-      {}, { games: [publicGame.id], lists: false }, { games: [publicGame.id] }, {},
-    ]);
-  } finally { await reader.cancel(); }
+    assert.deepEqual(
+      [...log.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1])),
+      [{}, { games: [publicGame.id], lists: false }, { games: [publicGame.id] }, {}],
+    );
+  } finally {
+    await reader.cancel();
+  }
 });
 
 test('long live kung-fu history, queue and in-flight position survive incremental saves and restart', async t => {
@@ -1104,8 +1328,10 @@ test('long live kung-fu history, queue and in-flight position survive incrementa
   const game = `/api/games/${id}`;
   for (let i = 0; i <= 16; i++) {
     now += 5000;
-    await a(`${game}/action`, 'POST', { actor: 'W', action: { type: 'spread', from: { x: i % 2, y: 0 },
-      drops: [{ at: { x: 1 - i % 2, y: 0 }, count: 1 }] } });
+    await a(`${game}/action`, 'POST', {
+      actor: 'W',
+      action: { type: 'spread', from: { x: i % 2, y: 0 }, drops: [{ at: { x: 1 - (i % 2), y: 0 }, count: 1 }] },
+    });
   }
   const queued = await a<View>(game);
   assert.equal(queued.history.length, 33);
@@ -1164,8 +1390,18 @@ test('the built page references only current hashed assets and keeps the templat
   const legacy = await request('/dist/client.js');
   assert.equal(legacy.headers.get('location'), pathFor('.js'));
   assert.equal(legacy.headers.get('cache-control'), 'no-store');
-  for (const path of ['/assets/missing.js', '/assets/missing', '/dist/server.js', '/dist/rules.js', '/src/client.ts',
-    '/styles.css', '/manifest.json', '/embed-font.json', '/server.js', '/assets/..%2fserver.js']) {
+  for (const path of [
+    '/assets/missing.js',
+    '/assets/missing',
+    '/dist/server.js',
+    '/dist/rules.js',
+    '/src/client.ts',
+    '/styles.css',
+    '/manifest.json',
+    '/embed-font.json',
+    '/server.js',
+    '/assets/..%2fserver.js',
+  ]) {
     assert.equal((await request(path)).status, 404, path);
   }
   const api = await request('/api');
@@ -1176,7 +1412,8 @@ test('the built page references only current hashed assets and keeps the templat
 
 test('resolves clocks without a client move', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const api = await fetch(`${f.origin()}/api/bootstrap`);
   assert.match(api.headers.get('server-timing') ?? '', /^app;dur=\d+\.\d$/);
   await api.json();
@@ -1190,8 +1427,11 @@ test('resolves clocks without a client move', async t => {
   await delay(320);
   // The autonomous timer persists the result, even without a read to trigger catch-up.
   const db = new DatabaseSync(f.file, { readOnly: true });
-  try { assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(id)?.status, 'finished'); }
-  finally { db.close(); }
+  try {
+    assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(id)?.status, 'finished');
+  } finally {
+    db.close();
+  }
   const ended = await f.browser()<View>(game); // Review-only replay is public after a timeout.
   assert.deepEqual(ended.state.result, { winner: 'B', reason: 'time' });
   assert.equal(ended.status, 'finished');
@@ -1199,7 +1439,8 @@ test('resolves clocks without a client move', async t => {
 
 test('link embeds describe public games and show their board without leaking private ones', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   await a('/api/account', 'PATCH', { name: 'Ann "<b>" $&' });
   await b('/api/account', 'PATCH', { name: 'Bob' });
   async function embed(path: string) {
@@ -1212,7 +1453,10 @@ test('link embeds describe public games and show their board without leaking pri
     const png = await fetch(`${f.origin()}${image.pathname}${image.search}`);
     assert.equal(png.headers.get('content-type'), 'image/png');
     const bytes = Buffer.from(await png.arrayBuffer());
-    assert.deepEqual([bytes.toString('latin1', 1, 4), bytes.readUInt32BE(16), bytes.readUInt32BE(20)], ['PNG', 1200, 1200]);
+    assert.deepEqual(
+      [bytes.toString('latin1', 1, 4), bytes.readUInt32BE(16), bytes.readUInt32BE(20)],
+      ['PNG', 1200, 1200],
+    );
     return { title: tag('og:title'), description: tag('og:description'), image: image.pathname + image.search };
   }
   async function room(setup: Settings, options: object = {}) {
@@ -1265,14 +1509,29 @@ test('crawlers are not given accounts', async t => {
   const { id } = await f.browser()<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
   const accounts = () => {
     const db = new DatabaseSync(f.file, { readOnly: true });
-    try { return Number(db.prepare('SELECT count(*) AS n FROM accounts').get()?.n); }
-    finally { db.close(); }
+    try {
+      return Number(db.prepare('SELECT count(*) AS n FROM accounts').get()?.n);
+    } finally {
+      db.close();
+    }
   };
   // Accounts are made only for the API that the page's own script calls, never for what a crawler reads.
   const before = accounts();
-  const visits = [['GET', '/'], ['HEAD', '/'], ['GET', '/new'], ['GET', `/game/${id}`], ['HEAD', `/game/${id}`], ['GET', '/nope'],
-    ['GET', '/robots.txt'], ['GET', '/favicon.ico'], ['GET', '/embed.png'], ['HEAD', '/embed.png'], ['GET', `/embed/${id}.png`],
-    ['GET', `/embed/${'A'.repeat(24)}.png`], ['GET', '/api/ping']] as const;
+  const visits = [
+    ['GET', '/'],
+    ['HEAD', '/'],
+    ['GET', '/new'],
+    ['GET', `/game/${id}`],
+    ['HEAD', `/game/${id}`],
+    ['GET', '/nope'],
+    ['GET', '/robots.txt'],
+    ['GET', '/favicon.ico'],
+    ['GET', '/embed.png'],
+    ['HEAD', '/embed.png'],
+    ['GET', `/embed/${id}.png`],
+    ['GET', `/embed/${'A'.repeat(24)}.png`],
+    ['GET', '/api/ping'],
+  ] as const;
   for (const [method, path] of visits) {
     const res = await fetch(`${f.origin()}${path}`, { method, headers: { 'User-Agent': 'crawler' } });
     await res.arrayBuffer();
@@ -1281,43 +1540,76 @@ test('crawlers are not given accounts', async t => {
   }
 });
 
-test('remembers the last setup per account and marks a player\'s own and invited games', async t => {
+test("remembers the last setup per account and marks a player's own and invited games", async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser(), c = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    c = f.browser();
   await a('/api/account', 'PATCH', { name: 'Alice' });
   await b('/api/account', 'PATCH', { name: 'Bob' });
-  type Lists = { account: { setup?: Setup }; open: { id: string; mine: boolean; invited: boolean }[]; active: { id: string; mine: boolean }[] };
+  type Lists = {
+    account: { setup?: Setup };
+    open: { id: string; mine: boolean; invited: boolean }[];
+    active: { id: string; mine: boolean }[];
+  };
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
-  await a('/api/account', 'PATCH', { setup: { settings: { ...settings(), order: 'kung-fu', opening: 'double' }, color: 'W' } }, 400);
+  await a(
+    '/api/account',
+    'PATCH',
+    { setup: { settings: { ...settings(), order: 'kung-fu', opening: 'double' }, color: 'W' } },
+    400,
+  );
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup, undefined);
   const chosen = settings({ size: 6, komi: 2, order: 'kung-fu', opening: 'swap', tps: 'x6/x6/x6/x6/x6/x6 1 1' });
   await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', visibility: null } }, 400);
   await a('/api/account', 'PATCH', { setup: { settings: chosen, color: 'B', visibility: 'review', local: false } });
-  const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: chosen, opponent: 'Bob', color: 'B', visibility: 'review' }, 201);
+  const { id } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    { settings: chosen, opponent: 'Bob', color: 'B', visibility: 'review' },
+    201,
+  );
   await f.restart();
   const mine = await a<Lists>('/api/bootstrap');
-  assert.deepEqual(mine.account.setup, { settings: (await a<View>(`/api/games/${id}`)).settings, color: 'B', visibility: 'review', local: false });
+  assert.deepEqual(mine.account.setup, {
+    settings: (await a<View>(`/api/games/${id}`)).settings,
+    color: 'B',
+    visibility: 'review',
+    local: false,
+  });
   assert.equal(mine.account.setup?.settings.size, 6);
   assert.equal(mine.account.setup?.settings.tps, chosen.tps);
-  assert.deepEqual(mine.open.map(g => [g.id, g.mine, g.invited]), [[id, true, false]]);
-  assert.deepEqual((await b<Lists>('/api/bootstrap')).open.map(g => [g.id, g.mine, g.invited]), [[id, false, true]]);
+  assert.deepEqual(
+    mine.open.map(g => [g.id, g.mine, g.invited]),
+    [[id, true, false]],
+  );
+  assert.deepEqual(
+    (await b<Lists>('/api/bootstrap')).open.map(g => [g.id, g.mine, g.invited]),
+    [[id, false, true]],
+  );
   assert.equal((await b<Lists>('/api/bootstrap')).account.setup, undefined);
   await b(`/api/games/${id}/join`, 'POST', {});
-  assert.deepEqual((await b<Lists>('/api/bootstrap')).active.map(g => [g.id, g.mine]), [[id, true]]);
+  assert.deepEqual(
+    (await b<Lists>('/api/bootstrap')).active.map(g => [g.id, g.mine]),
+    [[id, true]],
+  );
   assert.deepEqual((await c<Lists>('/api/bootstrap')).active, []);
   await c(`/api/games/${id}`, 'GET', undefined, 404);
   assert.deepEqual((await b<View>(`/api/games/${id}`)).state.swap, ['W', 'B']);
   // Creating a game does not touch the remembered setup; the next edit replaces it.
   await a('/api/games', 'POST', { settings: settings(), local: true }, 201);
   assert.equal((await a<Lists>('/api/bootstrap')).account.setup?.settings.size, 6);
-  await a('/api/account', 'PATCH', { setup: { settings: settings(), color: 'random', visibility: 'full', local: true } });
+  await a('/api/account', 'PATCH', {
+    setup: { settings: settings(), color: 'random', visibility: 'full', local: true },
+  });
   const next = (await a<Lists>('/api/bootstrap')).account.setup;
   assert.deepEqual([next?.settings.size, next?.color, next?.local, next?.visibility], [5, 'random', true, 'private']);
 });
 
 test('a creator can remove an open room, but not a started one', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), color: 'W' }, 201);
   assert.equal((await a<View>(`/api/games/${id}`)).undo, undefined);
   await a(`/api/games/${id}/undo`, 'POST', { operation: 'request', token: 'not-started' }, 409);
@@ -1332,7 +1624,8 @@ test('a creator can remove an open room, but not a started one', async t => {
 
 test('simultak records single-move intermediate history and reveals adjacent simultaneous fog moves', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const s = settings({ order: 'simultak' });
   s.sides.W.fog = s.sides.B.fog = 'on';
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
@@ -1357,7 +1650,8 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/111C,x4 1 2' });
   for (const side of Object.values(ks.sides)) {
     side.fog = 'on';
@@ -1372,7 +1666,15 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
 
   // White launches 3a1>111 across rank 1 (legs at +280ms, +560ms, +840ms), unseen by Black on an empty fog board.
   await a(`${game}/action`, 'POST', {
-    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
+    action: {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [
+        { at: { x: 1, y: 0 }, count: 1 },
+        { at: { x: 2, y: 0 }, count: 1 },
+        { at: { x: 3, y: 0 }, count: 1 },
+      ],
+    },
   });
   now += 380; // Leg 1 landed on b1; [WF, WC] is mid-air between b1 and c1!
   // Black places a flat far away on e5 while White is in flight.
@@ -1380,14 +1682,28 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   now++; // Flush Black's placement at its submitted time; leg 2 does not land until +560.
   const blackMid = await b<View>(game);
   // Black cannot see rank 1 while live, so White's silent takeoff/leg frames and flights stay hidden from Black.
-  assert.equal(blackMid.history.every(h => !h.flights?.length && !h.spread), true);
+  assert.equal(
+    blackMid.history.every(h => !h.flights?.length && !h.spread),
+    true,
+  );
   const whiteMid = await a<View>(game);
-  assert.equal(whiteMid.history.some(h => h.flights?.length === 1), true);
+  assert.equal(
+    whiteMid.history.some(h => h.flights?.length === 1),
+    true,
+  );
   assert.deepEqual(whiteMid.history[1].spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [],
+    to: { x: 1, y: 0 },
+    carry: 3,
   });
   assert.deepEqual(whiteMid.history[2].spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 3,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [{ at: { x: 1, y: 0 }, count: 1 }],
+    to: { x: 2, y: 0 },
+    carry: 3,
   });
 
   // Resign while [WF, WC] is still airborne (before +560ms).
@@ -1402,32 +1718,57 @@ test('kung-fu history records timestamped flights, filters hidden takeoffs while
   for (const h of finished.history) {
     assert.equal(typeof h.at, 'number');
     const settled = settleFlights(h.state, ks, h.flights);
-    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
-    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
+    const whiteStones =
+      Object.values(settled.board)
+        .flat()
+        .filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
+    const whiteCaps =
+      Object.values(settled.board)
+        .flat()
+        .filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
     assert.equal(whiteStones, 21);
     assert.equal(whiteCaps, 1);
   }
 
   // Starting a new game from the mid-flight history entry settles [WF, WC] onto c1 without losing pieces.
-  const { id: forkId } = await a<{ id: string }>('/api/games', 'POST', {
-    settings: { ...ks, tps: '' }, source: { id, index: midPlaceIdx }, local: true,
-  }, 201);
+  const { id: forkId } = await a<{ id: string }>(
+    '/api/games',
+    'POST',
+    {
+      settings: { ...ks, tps: '' },
+      source: { id, index: midPlaceIdx },
+      local: true,
+    },
+    201,
+  );
   const forked = await a<View>(`/api/games/${forkId}`);
-  const forkStones = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + forked.state.reserves!.W.stones;
-  const forkCaps = Object.values(forked.state.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + forked.state.reserves!.W.caps;
+  const forkStones =
+    Object.values(forked.state.board)
+      .flat()
+      .filter(p => p.color === 'W' && p.kind !== 'C').length + forked.state.reserves!.W.stones;
+  const forkCaps =
+    Object.values(forked.state.board)
+      .flat()
+      .filter(p => p.color === 'W' && p.kind === 'C').length + forked.state.reserves!.W.caps;
   assert.equal(forkStones, 21);
   assert.equal(forkCaps, 1);
-  assert.deepEqual(forked.state.board['2,0'], [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }]);
+  assert.deepEqual(forked.state.board['2,0'], [
+    { color: 'W', kind: 'F' },
+    { color: 'W', kind: 'C' },
+  ]);
 });
 
 test('kung-fu refresh cursors count visible replay entries and reset on role, finish or restart', async t => {
   const f = await fixture(t);
-  const white = f.browser(), black = f.browser(), spectator = f.browser();
+  const white = f.browser(),
+    black = f.browser(),
+    spectator = f.browser();
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const s = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
   // White and the spectator get the unmasked fast path; fogged Black cannot see the takeoff.
-  s.sides.B.fog = 'on'; s.sides.W.travelMs = 100;
+  s.sides.B.fog = 'on';
+  s.sides.W.travelMs = 100;
   const { id } = await white<{ id: string }>('/api/games', 'POST', { settings: s, color: 'W' }, 201);
   const room = `/api/games/${id}`;
   await black(`${room}/join`, 'POST', {});
@@ -1435,12 +1776,23 @@ test('kung-fu refresh cursors count visible replay entries and reset on role, fi
   const clients = [white, black, spectator];
   const starts = await Promise.all(clients.map(c => c<View>(room)));
   now += 3001;
-  await white(`${room}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] } });
+  await white(`${room}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] },
+  });
   now++;
   const launches = await Promise.all(clients.map((c, i) => c<View>(cursor(starts[i]))));
-  assert.deepEqual(launches.map(v => v.historyFrom), [1, 1, 1]);
-  assert.deepEqual(launches.map(v => v.history.length), [1, 0, 1]);
-  assert.deepEqual(launches.map(v => v.runtime?.flights.length), [1, 0, 1]);
+  assert.deepEqual(
+    launches.map(v => v.historyFrom),
+    [1, 1, 1],
+  );
+  assert.deepEqual(
+    launches.map(v => v.history.length),
+    [1, 0, 1],
+  );
+  assert.deepEqual(
+    launches.map(v => v.runtime?.flights.length),
+    [1, 0, 1],
+  );
   assert.equal((await black<View>(cursor(starts[0]))).historyFrom, undefined); // wrong role: full, still masked
   now += 101;
   for (const [i, client] of clients.entries()) {
@@ -1467,17 +1819,30 @@ test('kung-fu refresh cursors count visible replay entries and reset on role, fi
 
 test('simultak and presets support split torus and split kung-fu timing', async t => {
   const f = await fixture(t);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   const split = settings({ order: 'simultak', size: 3, tps: 'x3/2,x2/x3 1 2' });
   Object.assign(split.sides.W, { torus: true, placementMs: 250, movementMs: 400, travelMs: 60 });
   Object.assign(split.sides.B, { torus: false, void: 'remove', placementMs: 750, movementMs: 900, travelMs: 180 });
   await a('/api/account', 'PATCH', {
-    presets: [{ name: 'Split', settings: split }, { name: 'Legacy', settings: { size: 3, torus: true, placementMs: 333 } }],
+    presets: [
+      { name: 'Split', settings: split },
+      { name: 'Legacy', settings: { size: 3, torus: true, placementMs: 333 } },
+    ],
   });
   const saved = await a<{ account: { presets: { name: string; settings: Settings }[] } }>('/api/bootstrap');
-  assert.deepEqual([saved.account.presets[0].settings.sides.W.torus, saved.account.presets[0].settings.sides.B.torus], [true, false]);
-  assert.deepEqual([saved.account.presets[0].settings.sides.W.placementMs, saved.account.presets[0].settings.sides.B.placementMs], [250, 750]);
-  assert.deepEqual([saved.account.presets[1].settings.sides.W.torus, saved.account.presets[1].settings.sides.B.torus], [true, true]);
+  assert.deepEqual(
+    [saved.account.presets[0].settings.sides.W.torus, saved.account.presets[0].settings.sides.B.torus],
+    [true, false],
+  );
+  assert.deepEqual(
+    [saved.account.presets[0].settings.sides.W.placementMs, saved.account.presets[0].settings.sides.B.placementMs],
+    [250, 750],
+  );
+  assert.deepEqual(
+    [saved.account.presets[1].settings.sides.W.torus, saved.account.presets[1].settings.sides.B.torus],
+    [true, true],
+  );
   assert.equal(saved.account.presets[1].settings.sides.W.placementMs, 333);
 
   const { id } = await a<{ id: string }>('/api/games', 'POST', { settings: split, color: 'W' }, 201);
@@ -1491,7 +1856,9 @@ test('simultak and presets support split torus and split kung-fu timing', async 
 
   // Next attempt: B spreads off-board from (0,1)->(-1,1) (void) while W places on (2,1): no torus collision!
   await a(`${game}/action`, 'POST', { action: flat(5, 1) }); // wraps to (2,1) for W
-  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: { x: 0, y: 1 }, drops: [{ at: { x: -1, y: 1 }, count: 1 }] } });
+  await b(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: { x: 0, y: 1 }, drops: [{ at: { x: -1, y: 1 }, count: 1 }] },
+  });
   const resolved = await a<View>(game);
   assert.deepEqual(resolved.state.board['2,1'], [{ color: 'W', kind: 'F' }]);
   assert.equal(resolved.state.board['0,1'], undefined);
@@ -1514,7 +1881,14 @@ test('server ends a kung-fu game immediately when a partially completed spread f
   // Queue 2a1>11 during countdown; leg 1 arrives at b1 at startAt + 250ms and completes the b-file road before leg 2 (+500ms).
   await a(`${game}/action`, 'POST', {
     actor: 'W',
-    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+    action: {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [
+        { at: { x: 1, y: 0 }, count: 1 },
+        { at: { x: 2, y: 0 }, count: 1 },
+      ],
+    },
   });
   now += 3320;
   const finished = await a<View>(game);
@@ -1522,7 +1896,11 @@ test('server ends a kung-fu game immediately when a partially completed spread f
   assert.deepEqual(finished.state.result, { winner: 'W', reason: 'road' });
   const last = finished.history.at(-1)!;
   assert.deepEqual(last.spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [{ at: { x: 1, y: 0 }, count: 1 }],
+    to: { x: 2, y: 0 },
+    carry: 2,
   });
   assert.equal(last.flights?.length, 1);
   // Settled game.state put the remaining airborne stone down on c1 and cleared active flights.
@@ -1535,7 +1913,8 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   // Black on a2 and b2 (height 1) sees a1 and b1, but not c1 or d1.
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/2,2,x3/111,x4 1 2' });
   for (const side of Object.values(ks.sides)) {
@@ -1551,13 +1930,25 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   const cursor = (v: View, from: number) => `${game}?historyKey=${v.historyKey}&historyFrom=${from}`;
   const start = await b<View>(game);
   await a(`${game}/action`, 'POST', {
-    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }] },
+    action: {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [
+        { at: { x: 1, y: 0 }, count: 1 },
+        { at: { x: 2, y: 0 }, count: 1 },
+        { at: { x: 3, y: 0 }, count: 1 },
+      ],
+    },
   });
 
   now += 3100; // Leg 1 airborne from a1 -> b1 (both visible to Black)
   const blackLeg1 = await b<View>(cursor(start, start.history.length));
   assert.deepEqual(blackLeg1.history.at(-1)?.spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [],
+    to: { x: 1, y: 0 },
+    carry: 3,
   });
 
   now += 260; // Leg 2 airborne from b1 -> c1 (c1 is in fog for Black)
@@ -1572,7 +1963,11 @@ test('fog kung-fu shows visible spread takeoff then hides unseen legs without du
   assert.equal(blackAfter.historyFrom, known3);
   assert.equal(blackAfter.history.at(-1)?.action, undefined);
   assert.deepEqual(blackAfter.history.at(-1)?.spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 1, y: 0 }, carry: 3,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [],
+    to: { x: 1, y: 0 },
+    carry: 3,
   });
   // Incremental pages must match a full scan, including the remembered takeoff prefix.
   const paged = start.history.concat(blackLeg1.history, blackLeg2.history, blackAfter.history);
@@ -1584,7 +1979,8 @@ test('fog kung-fu shows opponent legs entering or leaving sight and follows chan
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser();
+  const a = f.browser(),
+    b = f.browser();
   // Black's flat on c2 sees c1 but not a1, b1 or d1.
   const ks = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x2,2,x2/111,x4 1 2' });
   ks.sides.B.fog = 'on';
@@ -1600,24 +1996,47 @@ test('fog kung-fu shows opponent legs entering or leaving sight and follows chan
   const t0 = now + 3000;
   const sq = (x: number, y: number) => ({ x, y });
   const legs = (v: View) => v.runtime!.flights.map(fl => `${fl.actor}:${fl.from.x},${fl.from.y}>${fl.to.x},${fl.to.y}`);
-  const at = async (time: number) => { now = time; return b<View>(game); };
+  const at = async (time: number) => {
+    now = time;
+    return b<View>(game);
+  };
   await a(`${game}/action`, 'POST', {
-    action: { type: 'spread', from: sq(0, 0), drops: [{ at: sq(1, 0), count: 1 }, { at: sq(2, 0), count: 1 }, { at: sq(3, 0), count: 1 }] },
+    action: {
+      type: 'spread',
+      from: sq(0, 0),
+      drops: [
+        { at: sq(1, 0), count: 1 },
+        { at: sq(2, 0), count: 1 },
+        { at: sq(3, 0), count: 1 },
+      ],
+    },
   });
 
   assert.deepEqual(legs(await at(t0 + 10)), []); // a1 -> b1, both unseen
   await b(`${game}/action`, 'POST', { action: flat(1, 1) });
   const revealed = await at(t0 + 11); // b2 reveals b1: the leg entering it shows up
   assert.deepEqual(legs(revealed), ['W:0,0>1,0']);
-  assert.deepEqual(revealed.runtime!.flights[0].pieces, [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }, { color: 'W', kind: 'F' }]);
+  assert.deepEqual(revealed.runtime!.flights[0].pieces, [
+    { color: 'W', kind: 'F' },
+    { color: 'W', kind: 'F' },
+    { color: 'W', kind: 'F' },
+  ]);
   // White's unseen takeoff is not replayed; Black's placement carries the newly seen leg.
-  assert.deepEqual(revealed.history.slice(1).map(h => [h.actor, h.flights?.length ?? 0]), [['B', 1]]);
+  assert.deepEqual(
+    revealed.history.slice(1).map(h => [h.actor, h.flights?.length ?? 0]),
+    [['B', 1]],
+  );
 
   now = t0 + 100;
-  await b(`${game}/action`, 'POST', { action: { type: 'spread', from: sq(1, 1), drops: [{ at: sq(1, 2), count: 1 }] } });
+  await b(`${game}/action`, 'POST', {
+    action: { type: 'spread', from: sq(1, 1), drops: [{ at: sq(1, 2), count: 1 }] },
+  });
   const lost = await at(t0 + 101); // b2 left: b1 is out of sight again, Black's own hand stays
   assert.deepEqual(legs(lost), ['B:1,1>1,2']);
-  assert.deepEqual(lost.history.at(-1)?.flights?.map(fl => fl.actor), ['B']);
+  assert.deepEqual(
+    lost.history.at(-1)?.flights?.map(fl => fl.actor),
+    ['B'],
+  );
 
   assert.deepEqual(legs(await at(t0 + 210)), []); // Black landed on b3; a1 -> b1 is still unseen
   assert.deepEqual(legs(await at(t0 + 260)), ['W:1,0>2,0']); // entering c1
@@ -1626,22 +2045,30 @@ test('fog kung-fu shows opponent legs entering or leaving sight and follows chan
   assert.deepEqual(legs(done), []);
   assert.equal(done.state.board['3,0'], undefined);
   // Every replayed frame shows exactly the legs Black could see at that moment.
-  assert.deepEqual(done.history.slice(1).map(h => (h.flights ?? []).map(fl => `${fl.actor}:${fl.from.x},${fl.from.y}>${fl.to.x},${fl.to.y}`)), [
-    ['W:0,0>1,0'], ['B:1,1>1,2'], [], ['W:1,0>2,0'], ['W:2,0>3,0'], [],
-  ]);
+  assert.deepEqual(
+    done.history
+      .slice(1)
+      .map(h => (h.flights ?? []).map(fl => `${fl.actor}:${fl.from.x},${fl.from.y}>${fl.to.x},${fl.to.y}`)),
+    [['W:0,0>1,0'], ['B:1,1>1,2'], [], ['W:1,0>2,0'], ['W:2,0>3,0'], []],
+  );
 });
 
 test('records per-entry clocks across turn-based play, pie swap, fog, simultak, kung-fu, and adjudications', async t => {
   const f = await fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  const a = f.browser(), b = f.browser(), observer = f.browser();
+  const a = f.browser(),
+    b = f.browser(),
+    observer = f.browser();
 
   // Untimed games omit clocks on every history entry.
   const untimed = await a<{ id: string }>('/api/games', 'POST', { settings: settings(), local: true }, 201);
   await a(`/api/games/${untimed.id}/action`, 'POST', { action: flat(0, 0), actor: 'W' });
   const untimedView = await a<View>(`/api/games/${untimed.id}`);
-  assert.equal(untimedView.history.every(h => h.clocks === undefined), true);
+  assert.equal(
+    untimedView.history.every(h => h.clocks === undefined),
+    true,
+  );
 
   // Online timed game with pie and fog: Start clocks appear on join, survive pie swap and restart.
   const pie = settings({ opening: 'pie' });
@@ -1654,10 +2081,13 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
   now += 1500;
   await a(`${pieRoom}/action`, 'POST', { action: flat(0, 0) });
   // Fogged opponent also receives recorded clocks on history entries while live.
-  assert.deepEqual((await b<View>(pieRoom)).history.map(h => h.clocks), [
-    { W: 60_000, B: 30_000 },
-    { W: 61_500, B: 30_000 },
-  ]);
+  assert.deepEqual(
+    (await b<View>(pieRoom)).history.map(h => h.clocks),
+    [
+      { W: 60_000, B: 30_000 },
+      { W: 61_500, B: 30_000 },
+    ],
+  );
   now += 2000;
   await b(`${pieRoom}/action`, 'POST', { action: { type: 'pie' } });
   now += 4000;
@@ -1672,7 +2102,10 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
     { W: 28_000, B: 64_500 },
     { W: 25_500, B: 64_500 },
   ];
-  assert.deepEqual((await observer<View>(pieRoom)).history.map(h => h.clocks), pieExpected);
+  assert.deepEqual(
+    (await observer<View>(pieRoom)).history.map(h => h.clocks),
+    pieExpected,
+  );
 
   // Local timed undo preserves earlier recorded clocks and records post-undo replacement clocks accurately.
   const localTimed = settings();
@@ -1689,11 +2122,14 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
   await a(`${localRoom}/undo`, 'POST', { operation: 'undo', token: beforeUndo.undo!.token });
   now += 3000;
   await a(`${localRoom}/action`, 'POST', { action: flat(2, 0), actor: 'B' });
-  assert.deepEqual((await a<View>(localRoom)).history.map(h => h.clocks), [
-    { W: 60_000, B: 60_000 },
-    { W: 61_000, B: 60_000 },
-    { W: 61_000, B: 55_000 },
-  ]);
+  assert.deepEqual(
+    (await a<View>(localRoom)).history.map(h => h.clocks),
+    [
+      { W: 60_000, B: 60_000 },
+      { W: 61_000, B: 60_000 },
+      { W: 61_000, B: 55_000 },
+    ],
+  );
 
   // Timed Simultak: conflicts deduct thinking time without increment; resolved rounds add increments; timeout hits 0.
   const sim = settings({ order: 'simultak' });
@@ -1713,14 +2149,17 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
   now += 37_501; // Black flags at +37,500 while both clocks run
   const simDone = await observer<View>(simRoom);
   assert.equal(simDone.status, 'finished');
-  assert.deepEqual(simDone.history.map(h => h.clocks), [
-    { W: 60_000, B: 40_000 },
-    { W: 59_000, B: 36_500 },
-    { W: 59_000, B: 36_500 },
-    { W: 60_500, B: 37_500 },
-    { W: 60_500, B: 37_500 },
-    { W: 23_000, B: 0 },
-  ]);
+  assert.deepEqual(
+    simDone.history.map(h => h.clocks),
+    [
+      { W: 60_000, B: 40_000 },
+      { W: 59_000, B: 36_500 },
+      { W: 59_000, B: 36_500 },
+      { W: 60_500, B: 37_500 },
+      { W: 60_500, B: 37_500 },
+      { W: 23_000, B: 0 },
+    ],
+  );
 
   // Timed Kung-fu: intermediate flight legs record running clocks without premature increment; final landing increments.
   const kf = settings({ order: 'kung-fu', tps: 'x5/x5/x5/x5/11,x4 1 2' });
@@ -1732,7 +2171,14 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
   now += 3000; // countdown ends at startAt
   now += 1000;
   await a(`${kfRoom}/action`, 'POST', {
-    action: { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+    action: {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [
+        { at: { x: 1, y: 0 }, count: 1 },
+        { at: { x: 2, y: 0 }, count: 1 },
+      ],
+    },
   });
   now += 100;
   await b(`${kfRoom}/action`, 'POST', { action: flat(4, 4) });
@@ -1742,12 +2188,15 @@ test('records per-entry clocks across turn-based play, pie swap, fog, simultak, 
   now += 1;
   const kfDone = await observer<View>(kfRoom);
   assert.equal(kfDone.status, 'finished');
-  assert.deepEqual(kfDone.history.map(h => h.clocks), [
-    { W: 20_000, B: 15_000 }, // Start at startAt
-    { W: 19_000, B: 14_000 }, // W spread takeoff (+1000, no increment)
-    { W: 18_900, B: 15_900 }, // B placement (+1100, +2s increment)
-    { W: 18_800, B: 15_800 }, // W spread leg 1 (+1200, no increment)
-    { W: 21_600, B: 15_600 }, // W spread leg 2 (+1400, +3s increment)
-    { W: 6_000, B: 0 },       // B timeout (+17000)
-  ]);
+  assert.deepEqual(
+    kfDone.history.map(h => h.clocks),
+    [
+      { W: 20_000, B: 15_000 }, // Start at startAt
+      { W: 19_000, B: 14_000 }, // W spread takeoff (+1000, no increment)
+      { W: 18_900, B: 15_900 }, // B placement (+1100, +2s increment)
+      { W: 18_800, B: 15_800 }, // W spread leg 1 (+1200, no increment)
+      { W: 21_600, B: 15_600 }, // W spread leg 2 (+1400, +3s increment)
+      { W: 6_000, B: 0 }, // B timeout (+17000)
+    ],
+  );
 });

@@ -14,7 +14,7 @@ test('embed artwork versions change when the rules renderer changes', async t =>
   let revision = 0;
 
   async function imageVersion() {
-    const { createApp } = await import(`${entry}?revision=${++revision}`) as typeof import('../server.js');
+    const { createApp } = (await import(`${entry}?revision=${++revision}`)) as typeof import('../server.js');
     const server = createApp(join(dir, 'store.sqlite'));
     await new Promise<void>((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
     try {
@@ -28,7 +28,7 @@ test('embed artwork versions change when the rules renderer changes', async t =>
       const url = new URL(image);
       return url.pathname + url.search;
     } finally {
-      await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done()));
+      await new Promise<void>((done, fail) => server.close(error => (error ? fail(error) : done())));
     }
   }
 

@@ -7,13 +7,33 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { boardImage, type Scene } from './board-image.js';
 import { clockDisplay } from './clock.js';
 import { embedTags, gameEmbed, pageEmbed, showcase } from './embed.js';
-import { cancelKungFu, createKungFu, filterFlights, kungFuAt, kungFuView, runKungFu, sameFlights, settleKungFu, submitKungFu } from './kungfu.js';
+import {
+  cancelKungFu,
+  createKungFu,
+  filterFlights,
+  kungFuAt,
+  kungFuView,
+  runKungFu,
+  sameFlights,
+  settleKungFu,
+  submitKungFu,
+} from './kungfu.js';
 import type { Action, Color, Pos, Settings, SpreadView, State } from './rules.js';
 import {
-  actionId, applyAction,
+  actionId,
+  applyAction,
   duckKnown,
-  finish, flatCount, hasLegalAction, impacted, initialState, key,
-  normalizeSettings, opposite, settleFlights, visibleSquares, withOpeningDebt,
+  finish,
+  flatCount,
+  hasLegalAction,
+  impacted,
+  initialState,
+  key,
+  normalizeSettings,
+  opposite,
+  settleFlights,
+  visibleSquares,
+  withOpeningDebt,
 } from './rules.js';
 import type { Account, Game, GameSummaryRow, GameUpdate, GameVisibility, History, Input, Setup } from './store.js';
 import { legacyVisibility, normalizeName, Store } from './store.js';
@@ -27,13 +47,21 @@ type Access = Color | 'spectator' | 'local';
 type GameAccess = Pick<Game, 'local' | 'seats' | 'status' | 'invite' | 'visibility'>;
 
 class RequestError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
 }
-const invalid = (message: string): never => { throw new RequestError(message); };
+const invalid = (message: string): never => {
+  throw new RequestError(message);
+};
 const id = () => randomBytes(18).toString('base64url');
 const byName = normalizeName;
 const isGameId = (v: string) => /^[A-Za-z0-9_-]{24}$/.test(v);
-const isSecure = (req: IncomingMessage) => req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
+const isSecure = (req: IncomingMessage) =>
+  req.headers['x-forwarded-proto']?.toString().split(',')[0].trim() === 'https' || 'encrypted' in req.socket;
 const isColor = (v: unknown): v is Color => v === 'W' || v === 'B';
 const isFog = (s: Settings) => s.sides.W.fog !== 'off' || s.sides.B.fog !== 'off';
 
@@ -54,14 +82,23 @@ function yesNo(value: unknown, fallback: boolean, field: string): boolean {
 }
 function inputVisibility(input: Input, local: boolean): GameVisibility {
   const { visibility } = input;
-  if (visibility === undefined) return local ? 'private' : legacyVisibility(yesNo(input.spectators, true, 'spectators'));
-  if (visibility !== 'full' && visibility !== 'review' && visibility !== 'private') return invalid('Invalid game visibility');
+  if (visibility === undefined)
+    return local ? 'private' : legacyVisibility(yesNo(input.spectators, true, 'spectators'));
+  if (visibility !== 'full' && visibility !== 'review' && visibility !== 'private')
+    return invalid('Invalid game visibility');
   return local ? 'private' : visibility;
 }
 function inputPos(value: unknown): Pos {
   const { x, y } = object(value, 'square');
-  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
-    Math.abs(x) > 100 || Math.abs(y) > 100) return invalid('Invalid square');
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    !Number.isSafeInteger(x) ||
+    !Number.isSafeInteger(y) ||
+    Math.abs(x) > 100 ||
+    Math.abs(y) > 100
+  )
+    return invalid('Invalid square');
   return { x, y };
 }
 function inputAction(value: unknown): Action {
@@ -75,7 +112,8 @@ function inputAction(value: unknown): Action {
     if (!Array.isArray(raw.drops) || !raw.drops.length || raw.drops.length > 9) return invalid('Invalid spread');
     const drops = raw.drops.map(value => {
       const { at, count } = object(value, 'drop');
-      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 9) return invalid('Invalid drop');
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 9)
+        return invalid('Invalid drop');
       return { at: inputPos(at), count };
     });
     return { type: 'spread', from: inputPos(raw.from), drops, ...duck };
@@ -88,7 +126,12 @@ function inputSetup(value: unknown): Setup {
   const raw = object(value, 'setup');
   if (raw.color !== 'random' && !isColor(raw.color)) return invalid('Invalid color');
   const local = yesNo(raw.local, false, 'local play');
-  return { settings: normalizeSettings(raw.settings), color: raw.color, visibility: inputVisibility(raw, local), local };
+  return {
+    settings: normalizeSettings(raw.settings),
+    color: raw.color,
+    visibility: inputVisibility(raw, local),
+    local,
+  };
 }
 async function body(req: IncomingMessage): Promise<Input> {
   const chunks: Buffer[] = [];
@@ -104,16 +147,22 @@ async function body(req: IncomingMessage): Promise<Input> {
   }
   if (!size) return {};
   let data: unknown;
-  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { return invalid('Invalid JSON'); }
+  try {
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return invalid('Invalid JSON');
+  }
   return object(data);
 }
 function checkOrigin(req: IncomingMessage): void {
   if (req.headers['sec-fetch-site'] === 'cross-site') throw new RequestError('Cross-site requests are blocked', 403);
   if (!req.headers.origin) return;
   let origin: URL;
-  try { origin = new URL(req.headers.origin); }
-  catch { throw new RequestError('Invalid request origin', 403); }
+  try {
+    origin = new URL(req.headers.origin);
+  } catch {
+    throw new RequestError('Invalid request origin', 403);
+  }
   if (origin.host !== req.headers.host || !['https:', 'http:'].includes(origin.protocol)) {
     throw new RequestError('Cross-site requests are blocked', 403);
   }
@@ -126,8 +175,14 @@ function localActor(game: Pick<Game, 'settings' | 'state' | 'status' | 'choices'
 }
 function running(game: Pick<Game, 'settings' | 'state' | 'status' | 'local' | 'choices' | 'clocks'>): Color[] {
   if (!game.clocks || game.status !== 'live') return [];
-  const active = game.settings.order === 'simultak' ? (game.local ? [localActor(game)] : colors.filter(c => !game.choices?.[c]))
-    : game.settings.order === 'kung-fu' ? colors : [game.state.turn];
+  const active =
+    game.settings.order === 'simultak'
+      ? game.local
+        ? [localActor(game)]
+        : colors.filter(c => !game.choices?.[c])
+      : game.settings.order === 'kung-fu'
+        ? colors
+        : [game.state.turn];
   return active.filter((c): c is Color => c !== undefined && game.settings.sides[c].base > 0);
 }
 function clockExpiry(game: Game): number {
@@ -142,7 +197,8 @@ function updateClock(game: Game, time: number): void {
 }
 function increment(game: Game, actor: Color): void {
   const side = game.settings.sides[actor];
-  if (game.clocks && side.base > 0) game.clocks[actor] = Math.min(Number.MAX_SAFE_INTEGER, game.clocks[actor] + Math.round(side.increment * 1000));
+  if (game.clocks && side.base > 0)
+    game.clocks[actor] = Math.min(Number.MAX_SAFE_INTEGER, game.clocks[actor] + Math.round(side.increment * 1000));
 }
 function endGame(game: Game): void {
   if (!game.state.result) return;
@@ -205,8 +261,9 @@ function validateMove(state: State, settings: Settings, action: Action, actor: C
   const apparent = maskState(state, squares);
   // Spreading into fog is always illegal (known information), while blind placements and blind ducks forfeit the turn.
   const candidate = applyAction(apparent, settings, action, actor, { ...options, visible: squares });
-  try { return applyAction(state, settings, action, actor, options); }
-  catch {
+  try {
+    return applyAction(state, settings, action, actor, options);
+  } catch {
     // Consume the turn just like a placement into an occupied fog square.
     return { ...state, ply: candidate.ply, turn: candidate.turn, last: [] };
   }
@@ -275,16 +332,23 @@ function handleUndo(game: Game, actor: Color, input: Input, now: number): boolea
       game.undoRequest = { by: actor, id: id() };
       return false;
     }
-    if (input.operation !== 'cancel' && input.operation !== 'accept' && input.operation !== 'decline') return invalid('Undo requires both players');
-    if (!request || request.id !== input.requestId) throw new RequestError('This undo request is no longer pending', 409);
-    if ((input.operation === 'cancel') !== (request.by === actor)) throw new RequestError('Cannot respond for the other player', 403);
-    if (input.operation !== 'accept') { delete game.undoRequest; return false; }
+    if (input.operation !== 'cancel' && input.operation !== 'accept' && input.operation !== 'decline')
+      return invalid('Undo requires both players');
+    if (!request || request.id !== input.requestId)
+      throw new RequestError('This undo request is no longer pending', 409);
+    if ((input.operation === 'cancel') !== (request.by === actor))
+      throw new RequestError('Cannot respond for the other player', 403);
+    if (input.operation !== 'accept') {
+      delete game.undoRequest;
+      return false;
+    }
   }
   rewind(game, target, now);
   return true;
 }
 function resolveRound(game: Game): void {
-  const W = game.choices?.W, B = game.choices?.B;
+  const W = game.choices?.W,
+    B = game.choices?.B;
   if (!W || !B) return;
   delete game.undoRequest;
   const undo = checkpoint(game);
@@ -304,7 +368,10 @@ function resolveRound(game: Game): void {
   const white = validateMove(snapshot, game.settings, W, 'W', true);
   const blackState = validateMove(snapshot, game.settings, B, 'B', true);
   const board = { ...snapshot.board };
-  for (const [actor, action, next] of [['W', W, white], ['B', B, blackState]] as const) {
+  for (const [actor, action, next] of [
+    ['W', W, white],
+    ['B', B, blackState],
+  ] as const) {
     for (const square of impacted(action, game.settings, actor)) {
       if (next.board[square]) board[square] = next.board[square];
       else delete board[square];
@@ -312,14 +379,24 @@ function resolveRound(game: Game): void {
   }
   const stock = snapshot.reserves!;
   const reserves = { W: { ...stock.W }, B: { ...stock.B } };
-  for (const c of colors) for (const k of ['stones', 'caps'] as const) {
-    reserves[c][k] = white.reserves![c][k] + blackState.reserves![c][k] - stock[c][k];
-  }
+  for (const c of colors)
+    for (const k of ['stones', 'caps'] as const) {
+      reserves[c][k] = white.reserves![c][k] + blackState.reserves![c][k] - stock[c][k];
+    }
   const last = [...white.last, ...blackState.last];
   const moved = white.duck !== snapshot.duck ? white : blackState;
   const swap = snapshot.swap?.filter(c => (c === 'W' ? white : blackState).swap?.includes(c));
   const { swap: _, ...base } = snapshot;
-  game.state = { ...base, ...(swap?.length ? { swap } : {}), board, reserves, duck: moved.duck, duckBy: moved.duckBy, last, ply: snapshot.ply + 2 };
+  game.state = {
+    ...base,
+    ...(swap?.length ? { swap } : {}),
+    board,
+    reserves,
+    duck: moved.duck,
+    duckBy: moved.duckBy,
+    last,
+    ply: snapshot.ply + 2,
+  };
   const firstActor = W.type === 'pass' ? 'B' : 'W';
   const secondActor = opposite(firstActor);
   game.state = finish(finish(game.state, game.settings, firstActor), game.settings, secondActor);
@@ -383,24 +460,37 @@ function isPublic(game: GameAccess): boolean {
   return game.visibility === 'full' || (game.visibility === 'review' && game.status === 'finished');
 }
 function canView(game: GameAccess, account: Account): boolean {
-  return isPublic(game) || gameRole(game, account) !== 'spectator' ||
-    (game.status === 'open' && game.invite === account.id);
+  return (
+    isPublic(game) || gameRole(game, account) !== 'spectator' || (game.status === 'open' && game.invite === account.id)
+  );
 }
 
 function initialFrom(game: Pick<Game, 'settings'>, entry: History | undefined, settings: Settings): State {
   if (!entry) return invalid('Unknown history position');
   if (game.settings.size !== settings.size) return invalid('Starting position requires the same board size');
   const snapshot = settleFlights(entry.state, game.settings, entry.flights);
-  if ([...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k => settings.holes.includes(k))) {
+  if (
+    [...Object.keys(snapshot.board), ...(snapshot.duck ? [key(snapshot.duck)] : [])].some(k =>
+      settings.holes.includes(k),
+    )
+  ) {
     return invalid('A starting piece or duck is on a hole');
   }
   const stock = snapshot.reserves!;
   const reserves = { W: { ...stock.W }, B: { ...stock.B } };
-  for (const c of colors) for (const k of ['stones', 'caps'] as const) {
-    reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
-    if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
-  }
-  const base: State = { board: snapshot.board, duck: snapshot.duck, turn: snapshot.turn, ply: snapshot.ply, reserves, last: [] };
+  for (const c of colors)
+    for (const k of ['stones', 'caps'] as const) {
+      reserves[c][k] += settings.sides[c][k] - game.settings.sides[c][k];
+      if (reserves[c][k] < 0) return invalid('Starting position exceeds the reserves');
+    }
+  const base: State = {
+    board: snapshot.board,
+    duck: snapshot.duck,
+    turn: snapshot.turn,
+    ply: snapshot.ply,
+    reserves,
+    last: [],
+  };
   if (settings.opening === game.settings.opening && snapshot.ply <= 1) {
     return snapshot.swap?.length ? { ...base, swap: [...snapshot.swap] } : base;
   }
@@ -408,18 +498,25 @@ function initialFrom(game: Pick<Game, 'settings'>, entry: History | undefined, s
 }
 
 const mime: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 // Load one complete release at startup. Only the assets named by Vite are public;
 // never resolve a request against the directory containing server code and tests.
 const template = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-const manifest: Record<string, { file: string; css?: string[]; assets?: string[] }> =
-  JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+const manifest: Record<string, { file: string; css?: string[]; assets?: string[] }> = JSON.parse(
+  readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'),
+);
 const assets = new Map<string, Buffer>();
 for (const { file, css = [], assets: files = [] } of Object.values(manifest)) {
   for (const name of [file, ...css, ...files]) {
-    if (name.startsWith('assets/') && !assets.has('/' + name)) assets.set('/' + name, readFileSync(new URL(name, import.meta.url)));
+    if (name.startsWith('assets/') && !assets.has('/' + name))
+      assets.set('/' + name, readFileSync(new URL(name, import.meta.url)));
   }
 }
 
@@ -432,11 +529,15 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string,
     return;
   }
   const asset = assets.get(pathname);
-  if (!asset && (/^\/(assets|dist)(\/|$)/.test(pathname) ||
-    (extname(pathname) && pathname !== '/index.html' && !/^\/games?\//.test(pathname)))) throw new RequestError('Not found', 404);
+  if (
+    !asset &&
+    (/^\/(assets|dist)(\/|$)/.test(pathname) ||
+      (extname(pathname) && pathname !== '/index.html' && !/^\/games?\//.test(pathname)))
+  )
+    throw new RequestError('Not found', 404);
   const content = asset ?? Buffer.from(template.replace('<!-- head -->', head));
   res.writeHead(200, {
-    'Content-Type': asset ? mime[extname(pathname)] ?? 'application/octet-stream' : mime['.html'],
+    'Content-Type': asset ? (mime[extname(pathname)] ?? 'application/octet-stream') : mime['.html'],
     'Cache-Control': asset ? 'public, max-age=31536000, immutable' : 'no-store',
     'Content-Length': content.length,
   });
@@ -467,9 +568,9 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     }
   }
   function gameAudience(game: GameAccess): Set<string> | undefined {
-    return isPublic(game) ? undefined : new Set([
-      ...Object.values(game.seats), ...(game.status === 'open' && game.invite ? [game.invite] : [])
-    ]);
+    return isPublic(game)
+      ? undefined
+      : new Set([...Object.values(game.seats), ...(game.status === 'open' && game.invite ? [game.invite] : [])]);
   }
   // No timer work for archived rooms or live games without a clock, queue or flight.
   // Reads only compare against the earliest deadline; they don't rebuild the timer.
@@ -478,7 +579,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function track(game: Game): boolean {
     if (game.status === 'live') liveGames.set(game.id, game);
     else liveGames.delete(game.id);
-    const at = game.status === 'live' ? Math.min(clockExpiry(game), game.runtime ? kungFuAt(game.runtime) : Infinity) : Infinity;
+    const at =
+      game.status === 'live' ? Math.min(clockExpiry(game), game.runtime ? kungFuAt(game.runtime) : Infinity) : Infinity;
     if (at === (deadlines.get(game) ?? Infinity)) return false;
     if (Number.isFinite(at)) deadlines.set(game, at);
     else deadlines.delete(game);
@@ -491,13 +593,22 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (event === nextAt && (timer || event === Infinity)) return;
     clearTimeout(timer);
     nextAt = event;
-    if (event === Infinity) { timer = undefined; return; }
-    timer = setTimeout(() => {
+    if (event === Infinity) {
       timer = undefined;
-      try { tick(Date.now()); }
-      catch (err) { console.error('Could not persist game events:', err); }
-      if (!timer && nextAt !== Infinity) schedule(); // Very distant deadlines hit the timer delay limit.
-    }, Math.min(2_147_483_647, Math.max(1, event + 1 - Date.now())));
+      return;
+    }
+    timer = setTimeout(
+      () => {
+        timer = undefined;
+        try {
+          tick(Date.now());
+        } catch (err) {
+          console.error('Could not persist game events:', err);
+        }
+        if (!timer && nextAt !== Infinity) schedule(); // Very distant deadlines hit the timer delay limit.
+      },
+      Math.min(2_147_483_647, Math.max(1, event + 1 - Date.now())),
+    );
     timer.unref();
   }
   function reschedule(game: Game): void {
@@ -540,18 +651,29 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     for (const b of batches.values()) notify(b.recipients, b.games, b.roomOnly);
   }
   function accountFor(req: IncomingMessage, res: ServerResponse): { account: Account; token: string } {
-    const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+    const cookie = req.headers.cookie
+      ?.split(';')
+      .map(v => v.trim())
+      .find(v => v.startsWith(`${cookieName}=`))
+      ?.slice(cookieName.length + 1);
     const previous = cookie && /^[A-Za-z0-9_-]{24}$/.test(cookie) ? store.accountBySession(cookie) : undefined;
     const secure = isSecure(req);
     // Reissue on every authenticated request so an active session slides its expiry forward.
     const setSession = (token: string): void => {
-      res.setHeader('Set-Cookie', `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+      res.setHeader(
+        'Set-Cookie',
+        `${cookieName}=${token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`,
+      );
     };
-    if (cookie && previous) { setSession(cookie); return { account: previous, token: cookie }; }
+    if (cookie && previous) {
+      setSession(cookie);
+      return { account: previous, token: cookie };
+    }
     const token = id();
     let name: string;
-    do { name = `Guest-${randomBytes(4).toString('hex')}`; }
-    while (store.accountIdByName(byName(name)) !== undefined);
+    do {
+      name = `Guest-${randomBytes(4).toString('hex')}`;
+    } while (store.accountIdByName(byName(name)) !== undefined);
     const account: Account = { id: id(), name, prefs: {}, presets: [] };
     store.createGuest(account, token);
     setSession(token);
@@ -560,15 +682,25 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function accountView(account: Account, token: string) {
     const transfer = store.activeTransferForStarter(token, Date.now());
     return {
-      name: account.name, prefs: account.prefs, presets: account.presets, setup: account.setup,
-      transfer
+      name: account.name,
+      prefs: account.prefs,
+      presets: account.presets,
+      setup: account.setup,
+      transfer,
     };
   }
   function summaryFromRow(row: GameSummaryRow, account?: Account) {
     const settings = row.status !== 'finished' && isFog(row.settings) ? { ...row.settings, tps: '' } : row.settings;
     return {
-      id: row.id, players: row.players, settings, status: row.status, result: row.result, created: row.created, local: row.local,
-      mine: !!account && gameRole(row, account) !== 'spectator', invited: !!account && row.invite === account.id
+      id: row.id,
+      players: row.players,
+      settings,
+      status: row.status,
+      result: row.result,
+      created: row.created,
+      local: row.local,
+      mine: !!account && gameRole(row, account) !== 'spectator',
+      invited: !!account && row.invite === account.id,
     };
   }
   function playersOf(game: Pick<Game, 'seats'>): Partial<Record<Color, string>> {
@@ -585,8 +717,15 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   function summary(game: Omit<Game, 'history'>, account?: Account) {
     const settings = game.status !== 'finished' && isFog(game.settings) ? { ...game.settings, tps: '' } : game.settings;
     return {
-      id: game.id, players: playersOf(game), settings, status: game.status, result: game.state.result, created: game.created, local: game.local,
-      mine: !!account && gameRole(game, account) !== 'spectator', invited: !!account && game.invite === account.id
+      id: game.id,
+      players: playersOf(game),
+      settings,
+      status: game.status,
+      result: game.state.result,
+      created: game.created,
+      local: game.local,
+      mine: !!account && gameRole(game, account) !== 'spectator',
+      invited: !!account && game.invite === account.id,
     };
   }
   // A cursor counts entries that this viewer was actually sent, never hidden flight frames.
@@ -602,15 +741,20 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const finished = game.status === 'finished';
     const canChooseFog = role === 'spectator' || finished;
     const requestedFog = canChooseFog ? query.get('fog') : null;
-    const chosenFog = isColor(requestedFog) && game.settings.sides[requestedFog].fog !== 'off' ? requestedFog : undefined;
+    const chosenFog =
+      isColor(requestedFog) && game.settings.sides[requestedFog].fog !== 'off' ? requestedFog : undefined;
     const seatFog = !finished && actor && game.settings.sides[actor].fog !== 'off' ? actor : undefined;
     const fogged = seatFog ?? (canChooseFog ? chosenFog : undefined);
     const visible = fogged && publicSquares(game.state, game.settings, fogged);
-    const runtime = game.runtime && kungFuView(game.runtime, visible, fogged ?? actor, role === 'local' ? colors : isColor(role) ? [role] : []);
+    const runtime =
+      game.runtime &&
+      kungFuView(game.runtime, visible, fogged ?? actor, role === 'local' ? colors : isColor(role) ? [role] : []);
     const state = visible ? maskState(game.state, visible) : game.state;
     // Kung-fu history is append-only within a role and status. Finishing a fog game
     // must replace the masked prefix with the revealed archive, not just append to it.
-    const historyKey = game.runtime ? `${historyEpoch}.${game.id}.${role}.${game.status}${fogged && !seatFog ? `.fog.${fogged}` : ''}` : undefined;
+    const historyKey = game.runtime
+      ? `${historyEpoch}.${game.id}.${role}.${game.status}${fogged && !seatFog ? `.fog.${fogged}` : ''}`
+      : undefined;
     if (finished && !fogged) fogIndices.delete(game);
     let fogIndex: FogIndex | undefined;
     if (historyKey && fogged) {
@@ -631,67 +775,118 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const index = Number(from);
       if (index <= (fogIndex?.visible.length ?? game.history.length)) historyFrom = index;
     }
-    const rawFrom = historyFrom === undefined ? 0 : fogIndex
-      ? (fogIndex.visible[historyFrom] ?? fogIndex.scanned) : historyFrom;
+    const rawFrom =
+      historyFrom === undefined ? 0 : fogIndex ? (fogIndex.visible[historyFrom] ?? fogIndex.scanned) : historyFrom;
     const suffix = rawFrom ? game.history.slice(rawFrom) : game.history;
     // Remember the last spread frame each viewer saw across pages, so a final entry
     // that finished in fog still resolves in place when only a suffix is scanned.
     const knownSpreads = fogIndex?.spreads ?? new Map<number, SpreadView>();
-    const history = fogged ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights, clocks }, offset) => {
-      const index = rawFrom + offset;
-      const seat = pieAt !== undefined && index < pieAt ? opposite(fogged) : fogged;
-      const seen = publicSquares(state, game.settings, seat);
-      const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
-      const paired = game.settings.order === 'simultak' && moved === 'W' && !label && game.history[index + 1]?.actor === 'B'
-        ? game.history[index + 1] : undefined;
-      const after = paired ? publicSquares(paired.state, game.settings, seat) : undefined;
-      const shownFlights = flights ? filterFlights(flights, seen, seat) : undefined;
-      // Legs entering or leaving sight come and go with the vision itself: an entry is
-      // worth sending when the airborne hands this viewer can see differ from the last ones.
-      const prev = index > 0 ? game.history[index - 1] : undefined;
-      const prevSeat = pieAt !== undefined && index - 1 < pieAt ? opposite(fogged) : fogged;
-      const shownBefore = prev?.flights
-        ? filterFlights(prev.flights, prevSeat === seat ? before : publicSquares(prev.state, game.settings, prevSeat), prevSeat) : undefined;
-      if (index > 0 && !action && !label && moved !== seat && sameFlights(shownFlights, shownBefore) &&
-          !state.last.some(p => seen.has(key(p)) || before.has(key(p)))) {
-        return [];
-      }
-      // Where an unseen duck went stays hidden even when the rest of the move was seen.
-      const mover = moved ?? 'W';
-      const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings, mover)[0];
-      const shown = action && moved !== seat && duck && !seen.has(duck) && !after?.has(duck) ? { ...action, duck: undefined } : action;
-      const primary = shown?.type === 'place' ? impacted({ ...shown, duck: undefined }, game.settings, mover)[0]
-        : shown?.type === 'spread' ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings, mover)[0] : undefined;
-      // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
-      const applied = !primary || state.last.some(p => key(p) === primary);
-      const known = shown && (moved === seat || (applied && impacted(shown, game.settings, mover).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
-      const spreadSquares = spread && [spread.from, ...spread.drops.map(d => d.at), ...(spread.to ? [spread.to] : [])];
-      const spreadKnown = !!(spread && (moved === seat || spreadSquares!.every(p => seen.has(key(p)) || before.has(key(p)))));
-      if (spread && spreadKnown) knownSpreads.set(spread.id, spread);
-      const shownSpread = spreadKnown ? spread : (spread && !spread.to ? knownSpreads.get(spread.id) : undefined);
-      if (fogIndex && index >= fogIndex.scanned) fogIndex.visible.push(index);
-      return [{
-        state: maskState(state, seen),
-        action: known ? shown : undefined,
-        ...(shownSpread ? { spread: shownSpread } : {}),
-        actor: moved,
-        label: label === 'Spread stopped' && !known ? undefined : label,
-        ...(at !== undefined ? { at } : {}),
-        ...(shownFlights?.length ? { flights: shownFlights } : {}),
-        ...(clocks ? { clocks } : {}),
-        visible: [...seen],
-      }];
-    }) : game.runtime ? suffix : suffix.map(({ undo: _, ...entry }) => entry);
+    const history = fogged
+      ? suffix.flatMap(({ state, action, spread, actor: moved, label, at, flights, clocks }, offset) => {
+          const index = rawFrom + offset;
+          const seat = pieAt !== undefined && index < pieAt ? opposite(fogged) : fogged;
+          const seen = publicSquares(state, game.settings, seat);
+          const before = index > 0 ? publicSquares(game.history[index - 1].state, game.settings, seat) : seen;
+          const paired =
+            game.settings.order === 'simultak' && moved === 'W' && !label && game.history[index + 1]?.actor === 'B'
+              ? game.history[index + 1]
+              : undefined;
+          const after = paired ? publicSquares(paired.state, game.settings, seat) : undefined;
+          const shownFlights = flights ? filterFlights(flights, seen, seat) : undefined;
+          // Legs entering or leaving sight come and go with the vision itself: an entry is
+          // worth sending when the airborne hands this viewer can see differ from the last ones.
+          const prev = index > 0 ? game.history[index - 1] : undefined;
+          const prevSeat = pieAt !== undefined && index - 1 < pieAt ? opposite(fogged) : fogged;
+          const shownBefore = prev?.flights
+            ? filterFlights(
+                prev.flights,
+                prevSeat === seat ? before : publicSquares(prev.state, game.settings, prevSeat),
+                prevSeat,
+              )
+            : undefined;
+          if (
+            index > 0 &&
+            !action &&
+            !label &&
+            moved !== seat &&
+            sameFlights(shownFlights, shownBefore) &&
+            !state.last.some(p => seen.has(key(p)) || before.has(key(p)))
+          ) {
+            return [];
+          }
+          // Where an unseen duck went stays hidden even when the rest of the move was seen.
+          const mover = moved ?? 'W';
+          const duck = action?.duck && impacted({ type: 'pass', duck: action.duck }, game.settings, mover)[0];
+          const shown =
+            action && moved !== seat && duck && !seen.has(duck) && !after?.has(duck)
+              ? { ...action, duck: undefined }
+              : action;
+          const primary =
+            shown?.type === 'place'
+              ? impacted({ ...shown, duck: undefined }, game.settings, mover)[0]
+              : shown?.type === 'spread'
+                ? impacted({ type: 'place', at: shown.from, kind: 'F' }, game.settings, mover)[0]
+                : undefined;
+          // A failed blind probe leaves the board untouched, so only its mover knows what was attempted.
+          const applied = !primary || state.last.some(p => key(p) === primary);
+          const known =
+            shown &&
+            (moved === seat ||
+              (applied &&
+                impacted(shown, game.settings, mover).every(k => seen.has(k) || before.has(k) || !!after?.has(k))));
+          const spreadSquares = spread && [
+            spread.from,
+            ...spread.drops.map(d => d.at),
+            ...(spread.to ? [spread.to] : []),
+          ];
+          const spreadKnown = !!(
+            spread &&
+            (moved === seat || spreadSquares!.every(p => seen.has(key(p)) || before.has(key(p))))
+          );
+          if (spread && spreadKnown) knownSpreads.set(spread.id, spread);
+          const shownSpread = spreadKnown ? spread : spread && !spread.to ? knownSpreads.get(spread.id) : undefined;
+          if (fogIndex && index >= fogIndex.scanned) fogIndex.visible.push(index);
+          return [
+            {
+              state: maskState(state, seen),
+              action: known ? shown : undefined,
+              ...(shownSpread ? { spread: shownSpread } : {}),
+              actor: moved,
+              label: label === 'Spread stopped' && !known ? undefined : label,
+              ...(at !== undefined ? { at } : {}),
+              ...(shownFlights?.length ? { flights: shownFlights } : {}),
+              ...(clocks ? { clocks } : {}),
+              visible: [...seen],
+            },
+          ];
+        })
+      : game.runtime
+        ? suffix
+        : suffix.map(({ undo: _, ...entry }) => entry);
     if (fogIndex) fogIndex.scanned = game.history.length;
     const target = role !== 'spectator' && undoTarget(game);
     const submitted = !!actor && !!game.choices?.[actor];
     return {
-      ...summary(game, account), state, role, history, historyKey, historyFrom, clocks: game.clocks, clockAt: game.clockAt,
-      running: running(game), actor, ready: game.status === 'live' && role !== 'spectator' && !submitted,
-      submitted, banned: actor && game.bans?.[actor], visible: visible && [...visible], fog: fogged,
-      runtime, visibility: game.visibility, undo: target ? { token: target.token, request: game.undoRequest } : undefined,
+      ...summary(game, account),
+      state,
+      role,
+      history,
+      historyKey,
+      historyFrom,
+      clocks: game.clocks,
+      clockAt: game.clockAt,
+      running: running(game),
+      actor,
+      ready: game.status === 'live' && role !== 'spectator' && !submitted,
+      submitted,
+      banned: actor && game.bans?.[actor],
+      visible: visible && [...visible],
+      fog: fogged,
+      runtime,
+      visibility: game.visibility,
+      undo: target ? { token: target.token, request: game.undoRequest } : undefined,
       // Real time animations run on the server clock; the browser estimates its offset from this.
-      now: Date.now()
+      now: Date.now(),
     };
   }
   function gameFor(gameId: string, account: Account): Game {
@@ -699,7 +894,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (!game || !canView(game, account)) throw new RequestError('Game not found', 404);
     return game;
   }
-  function gameMetaFor(gameId: string, account: Account): { game: Omit<Game, 'history'>; historyLength: number; live?: Game } {
+  function gameMetaFor(
+    gameId: string,
+    account: Account,
+  ): { game: Omit<Game, 'history'>; historyLength: number; live?: Game } {
     if (!isGameId(gameId)) throw new RequestError('Game not found', 404);
     const live = liveGames.get(gameId);
     if (live) {
@@ -712,20 +910,27 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
   }
   /** Link embeds are for whoever has the link, so they show only games anyone may open. */
   function linkedGame(gameId: string): Omit<Game, 'history'> | undefined {
-    const game = isGameId(gameId) ? liveGames.get(gameId) ?? store.getGameMeta(gameId)?.game : undefined;
+    const game = isGameId(gameId) ? (liveGames.get(gameId) ?? store.getGameMeta(gameId)?.game) : undefined;
     return game && isPublic(game) ? game : undefined;
   }
   /** The whole position, as a spectator sees it, with the clocks as they stand right now. */
   function embedScene(game: Omit<Game, 'history'>): Scene {
     const { settings, state, runtime, clocks, clockAt } = game;
-    const now = Date.now(), busy = running(game);
+    const now = Date.now(),
+      busy = running(game);
     // Only visible digits belong in the image key, not heartbeat phase or time to the next tick.
-    const display = clocks && Object.fromEntries(colors.map(c => {
-      const { secs, tenth } = clockDisplay(clocks[c], clockAt, now, busy.includes(c));
-      return [c, { secs, tenth }];
-    }));
+    const display =
+      clocks &&
+      Object.fromEntries(
+        colors.map(c => {
+          const { secs, tenth } = clockDisplay(clocks[c], clockAt, now, busy.includes(c));
+          return [c, { secs, tenth }];
+        }),
+      );
     return {
-      settings, names: playersOf(game), state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state,
+      settings,
+      names: playersOf(game),
+      state: runtime ? settleFlights(state, settings, kungFuView(runtime).flights) : state,
       clocks: display,
     };
   }
@@ -747,8 +952,11 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const info = game && summary(game);
     // Sites keep the image they saw at an address, so each position gets its own.
     const image = info ? `/embed/${info.id}.png?v=${sceneKey(embedScene(game))}` : defaultImage;
-    return embedTags({ imageAlt: 'A Tak board', ...(info ? gameEmbed(info) : pageEmbed(path.replace(/\/+$/, ''))), image },
-      `${isSecure(req) ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`, path);
+    return embedTags(
+      { imageAlt: 'A Tak board', ...(info ? gameEmbed(info) : pageEmbed(path.replace(/\/+$/, ''))), image },
+      `${isSecure(req) ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`,
+      path,
+    );
   }
   function create(input: Input, account: Account, now: number): Game {
     const settings = normalizeSettings(input.settings);
@@ -769,15 +977,25 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       if (settings.tps) return invalid('Choose either a source game or TPS');
       const source = object(input.source, 'source');
       const meta = gameMetaFor(String(source.id), account);
-      if (meta.game.status !== 'finished' && (isFog(meta.game.settings) || meta.game.runtime)) return invalid('This position is available after the game ends');
+      if (meta.game.status !== 'finished' && (isFog(meta.game.settings) || meta.game.runtime))
+        return invalid('This position is available after the game ends');
       if (typeof source.index !== 'number') return invalid('Invalid history position');
-      if (!Number.isInteger(source.index) || source.index < 0 || source.index >= meta.historyLength) return invalid('Unknown history position');
+      if (!Number.isInteger(source.index) || source.index < 0 || source.index >= meta.historyLength)
+        return invalid('Unknown history position');
       const entry = meta.live ? meta.live.history[source.index] : store.getHistoryEntry(meta.game.id, source.index);
       state = initialFrom(meta.game, entry, settings);
     }
     const game: Game = {
-      id: id(), seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
-      settings, status: 'open', visibility, local, invite, state, history: [{ state, label: 'Start' }], created: now
+      id: id(),
+      seats: local ? { W: account.id, B: account.id } : { [color]: account.id },
+      settings,
+      status: 'open',
+      visibility,
+      local,
+      invite,
+      state,
+      history: [{ state, label: 'Start' }],
+      created: now,
     };
     if (local) startGame(game, now);
     return game;
@@ -787,15 +1005,25 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     if (role === 'spectator') throw new RequestError('You are not playing in this game', 403);
     if (input.actor !== undefined && !isColor(input.actor)) return invalid('Invalid color');
     const actor = role === 'local' ? (input.actor ?? localActor(game) ?? game.state.turn) : role;
-    if (input.actor !== undefined && input.actor !== actor) throw new RequestError('Cannot act for the other player', 403);
+    if (input.actor !== undefined && input.actor !== actor)
+      throw new RequestError('Cannot act for the other player', 403);
     return actor;
   }
-  function transfer(operation: string, input: Input, token: string, account: Account, req: IncomingMessage, now: number): unknown {
+  function transfer(
+    operation: string,
+    input: Input,
+    token: string,
+    account: Account,
+    req: IncomingMessage,
+    now: number,
+  ): unknown {
     store.pruneTransfers(now);
     if (operation === 'start') {
       const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
       let code: string;
-      do { code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (store.hasTransfer(code));
+      do {
+        code = Array.from({ length: 4 }, () => alphabet[randomInt(alphabet.length)]).join('');
+      } while (store.hasTransfer(code));
       store.replaceStarterTransfer(token, code, { owner: account.id, starter: token, expires: now + transferLife });
       notify(new Set([account.id]));
       return { code };
@@ -803,7 +1031,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const code = text(input.code, 4, 'transfer code').toUpperCase();
     if (!/^[A-Z0-9]{4}$/.test(code)) return invalid('Invalid transfer code');
     if (operation === 'claim') {
-      const peer = (req.headers['cf-connecting-ip'] as string | undefined)?.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? token;
+      const peer =
+        (req.headers['cf-connecting-ip'] as string | undefined)?.split(',')[0]?.trim() ??
+        req.socket.remoteAddress ??
+        token;
       for (const [ip, entry] of rate) if (entry.until <= now) rate.delete(ip);
       const entry = rate.get(peer) ?? { count: 0, until: now + 60_000 };
       if (++entry.count > 30) throw new RequestError('Too many attempts; try again later', 429);
@@ -818,7 +1049,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       notify(new Set([t.owner]));
       return { ok: true };
     }
-    if (t.starter !== token || t.owner !== account.id) throw new RequestError('Confirm the claim on the device that created the code', 403);
+    if (t.starter !== token || t.owner !== account.id)
+      throw new RequestError('Confirm the claim on the device that created the code', 403);
     if (!t.claimant) return invalid('No claim to confirm');
     store.confirmTransfer(code, t.claimant, account.id);
     for (const listener of listeners.values()) {
@@ -832,28 +1064,42 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
     const started = performance.now();
     function json(data: unknown, status = 200): void {
       const payload = JSON.stringify(data);
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
-        'Server-Timing': `app;dur=${(performance.now() - started).toFixed(1)}` });
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Server-Timing': `app;dur=${(performance.now() - started).toFixed(1)}`,
+      });
       res.end(payload);
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     try {
       let url: URL, path: string;
-      try { url = new URL(req.url ?? '/', 'http://localhost'); path = decodeURIComponent(url.pathname); }
-      catch { return invalid('Invalid request path'); }
+      try {
+        url = new URL(req.url ?? '/', 'http://localhost');
+        path = decodeURIComponent(url.pathname);
+      } catch {
+        return invalid('Invalid request path');
+      }
       const method = req.method;
       const imagePath = /^\/embed(?:\/([^/]+))?\.png$/.exec(path);
       if (imagePath && (method === 'GET' || method === 'HEAD')) {
         const game = imagePath[1] ? linkedGame(imagePath[1]) : undefined;
         if (imagePath[1] && !game) throw new RequestError('Not found', 404);
         const image = await embedImage(game ? embedScene(game) : defaultScene);
-        res.writeHead(200, { 'Content-Type': mime['.png'], 'Cache-Control': 'public, max-age=300', 'Content-Length': image.length });
+        res.writeHead(200, {
+          'Content-Type': mime['.png'],
+          'Cache-Control': 'public, max-age=300',
+          'Content-Length': image.length,
+        });
         res.end(method === 'HEAD' ? undefined : image);
         return;
       }
       if (path === '/api') throw new RequestError('Not found', 404);
-      if (!path.startsWith('/api/')) { staticFile(req, res, path, () => pageHead(req, path)); return; }
+      if (!path.startsWith('/api/')) {
+        staticFile(req, res, path, () => pageHead(req, path));
+        return;
+      }
       // Keep latency probes independent of sessions, database reads and game ticks.
       if (method === 'GET' && path === '/api/ping') {
         res.writeHead(204, { 'Cache-Control': 'no-store' });
@@ -867,14 +1113,21 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       const { account, token } = accountFor(req, res);
       if (method === 'GET' && path === '/api/events') {
         res.writeHead(200, {
-          'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
-          'X-Accel-Buffering': 'no', Connection: 'keep-alive'
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+          Connection: 'keep-alive',
         });
         res.write('retry: 1000\n\nevent: update\ndata: {}\n\n');
         listeners.set(res, { token, accountId: account.id });
-        const heartbeat = setInterval(() => { if (res.writableLength < 8192) res.write(': ping\n\n'); }, 15000);
+        const heartbeat = setInterval(() => {
+          if (res.writableLength < 8192) res.write(': ping\n\n');
+        }, 15000);
         heartbeat.unref();
-        res.on('close', () => { clearInterval(heartbeat); listeners.delete(res); });
+        res.on('close', () => {
+          clearInterval(heartbeat);
+          listeners.delete(res);
+        });
         return;
       }
       if (method === 'GET' && path === '/api/bootstrap') {
@@ -905,7 +1158,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         if (byName(name) !== byName(account.name) && store.accountIdByName(byName(name), account.id) !== undefined) {
           throw new RequestError('This name is taken', 409);
         }
-        const prefs = input.prefs === undefined ? account.prefs : { ...account.prefs, ...object(input.prefs, 'preferences') };
+        const prefs =
+          input.prefs === undefined ? account.prefs : { ...account.prefs, ...object(input.prefs, 'preferences') };
         let presets = account.presets;
         if (input.presets !== undefined) {
           if (!Array.isArray(input.presets) || input.presets.length > 50) return invalid('Invalid presets');
@@ -913,7 +1167,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
             const p = object(value, 'preset');
             return { name: text(p.name, 40, 'preset name'), settings: normalizeSettings(p.settings) };
           });
-          if (new Set(presets.map(p => byName(p.name))).size !== presets.length) return invalid('Preset names must be unique');
+          if (new Set(presets.map(p => byName(p.name))).size !== presets.length)
+            return invalid('Preset names must be unique');
         }
         const renamed = name !== account.name;
         const setup = input.setup === undefined ? account.setup : inputSetup(input.setup);
@@ -924,7 +1179,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         return;
       }
       const transferPath = /^\/api\/transfer\/(start|claim|confirm)$/.exec(path);
-      if (method === 'POST' && transferPath) { json(transfer(transferPath[1], input, token, account, req, now)); return; }
+      if (method === 'POST' && transferPath) {
+        json(transfer(transferPath[1], input, token, account, req, now));
+        return;
+      }
       if (method === 'POST' && path === '/api/games') {
         const game = create(input, account, now);
         store.insertGame(game);
@@ -939,7 +1197,8 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
         if (method === 'DELETE' && !actionPath) {
           const { game } = gameMetaFor(gamePath[1], account);
           // An open room can be withdrawn by its creator until somebody joins.
-          if (gameRole(game, account) === 'spectator') throw new RequestError('Only the creator can remove this room', 403);
+          if (gameRole(game, account) === 'spectator')
+            throw new RequestError('Only the creator can remove this room', 403);
           if (game.status !== 'open') throw new RequestError('Only open rooms can be removed', 409);
           const audience = gameAudience(game);
           store.deleteGame(game.id);
@@ -948,10 +1207,16 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           return;
         }
         const game = gameFor(gamePath[1], account);
-        if (method === 'GET' && !actionPath) { json(view(game, account, url.searchParams)); return; }
+        if (method === 'GET' && !actionPath) {
+          json(view(game, account, url.searchParams));
+          return;
+        }
         if (method === 'POST' && actionPath) {
           if (actionPath === 'join') {
-            if (gameRole(game, account) !== 'spectator') { json({ id: game.id }); return; }
+            if (gameRole(game, account) !== 'spectator') {
+              json({ id: game.id });
+              return;
+            }
             if (game.status !== 'open') throw new RequestError('Game is not open', 409);
             const seat = colors.find(c => !game.seats[c]);
             if (!seat) throw new RequestError('Room is full', 409);
@@ -986,7 +1251,10 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
           } else if (actionPath === 'cancel') {
             if (!game.runtime) return invalid('Only queued real time moves can be canceled');
             // A move that already started cannot be taken back; then there is nothing to do.
-            if (!cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor)) { json({ id: game.id }); return; }
+            if (!cancelKungFu(game.runtime, game.settings, inputAction(input.action), actor)) {
+              json({ id: game.id });
+              return;
+            }
             audience = new Set([account.id]);
           } else {
             const action = inputAction(input.action);
@@ -997,7 +1265,12 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
               if (game.local && actor !== localActor(game)) return invalid('Choose the next local player');
               if (game.choices[actor]) throw new RequestError('Action already submitted for this round', 409);
               if (action.type === 'pass') return invalid('Passing is automatic when no action is available');
-              if (game.bans![actor].some(a => actionId(a, game.settings, actor) === actionId(action, game.settings, actor))) return invalid('Action was banned by a conflict');
+              if (
+                game.bans![actor].some(
+                  a => actionId(a, game.settings, actor) === actionId(action, game.settings, actor),
+                )
+              )
+                return invalid('Action was banned by a conflict');
               validateMove(game.state, game.settings, action, actor, true);
               updateClock(game, now);
               game.choices[actor] = action;
@@ -1029,14 +1302,24 @@ export function createApp(dataFile = resolve(process.env.DATA_DIR || resolve(roo
       }
       throw new RequestError('Not found', 404);
     } catch (error) {
-      if (res.headersSent) { res.end(); return; }
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
       if (error instanceof RequestError) json({ error: error.message }, error.status);
       else if (error instanceof Error && !('code' in error)) json({ error: error.message }, 400);
-      else { console.error(error); json({ error: 'Server error' }, 500); }
+      else {
+        console.error(error);
+        json({ error: 'Server error' }, 500);
+      }
     }
   });
   server.requestTimeout = 30_000;
-  server.on('close', () => { closed = true; clearTimeout(timer); store.close(); });
+  server.on('close', () => {
+    closed = true;
+    clearTimeout(timer);
+    store.close();
+  });
   for (const game of store.loadLiveGames()) track(game);
   schedule();
   return server;

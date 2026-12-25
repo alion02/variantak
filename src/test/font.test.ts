@@ -9,7 +9,9 @@ test('the embed font renders board labels, names and clocks with their own glyph
     return result;
   }
   for (const [weight, chars] of [
-    ['regular', 'abcdefghi0123456789'], ['semibold', 'ÉéБ…0123456789.'], ['bold', '0123456789.:+/—'],
+    ['regular', 'abcdefghi0123456789'],
+    ['semibold', 'ÉéБ…0123456789.'],
+    ['bold', '0123456789.:+/—'],
   ] as const) {
     const missing = pixels('\uFFFE', weight);
     for (const char of chars) {

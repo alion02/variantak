@@ -1,12 +1,30 @@
-import { actionId, applyAction, duckKnown, finish, forcedPlacement, key, settleFlights, visibleSquares } from './rules.js';
 import type { Action, Color, FlightView, Piece, Pos, Settings, SpreadView, State } from './rules.js';
+import {
+  actionId,
+  applyAction,
+  duckKnown,
+  finish,
+  forcedPlacement,
+  key,
+  settleFlights,
+  visibleSquares,
+} from './rules.js';
 
 type Play = Extract<Action, { type: 'place' | 'spread' }>;
 type Spread = Extract<Action, { type: 'spread' }>;
 /** A queued move; a spread keeps the origin stack it was planned for. */
 type Pending = { actor: Color; action: Play; submitted: number; serial: number; stack?: Piece[] };
-type Flight = { actor: Color; from: Pos; to: Pos; depart: number; arrive: number; pieces: Piece[];
-  serial: number; action: Spread; landed: number };
+type Flight = {
+  actor: Color;
+  from: Pos;
+  to: Pos;
+  depart: number;
+  arrive: number;
+  pieces: Piece[];
+  serial: number;
+  action: Spread;
+  landed: number;
+};
 
 export type KungFu = {
   startAt: number;
@@ -27,13 +45,18 @@ export function createKungFu(now: number): KungFu {
   return { startAt: now + 3000, placements: {}, squares: {}, flights: [], pending: [], serial: 0 };
 }
 
-const order = (a: {actor: Color; serial: number}, b: {actor: Color; serial: number}) =>
+const order = (a: { actor: Color; serial: number }, b: { actor: Color; serial: number }) =>
   a.actor === b.actor ? a.serial - b.serial : a.actor === 'W' ? -1 : 1;
 const arrivalOrder = (a: Flight, b: Flight) => a.arrive - b.arrive || order(a, b);
-const playable = (p: Pos, s: Settings) => p.x >= 0 && p.x < s.size && p.y >= 0 && p.y < s.size && !s.holes.includes(key(p));
-const normalize = (p: Pos, s: Settings, actor: Color): Pos => s.sides[actor].torus ? {
-  x: ((p.x % s.size) + s.size) % s.size, y: ((p.y % s.size) + s.size) % s.size,
-} : p;
+const playable = (p: Pos, s: Settings) =>
+  p.x >= 0 && p.x < s.size && p.y >= 0 && p.y < s.size && !s.holes.includes(key(p));
+const normalize = (p: Pos, s: Settings, actor: Color): Pos =>
+  s.sides[actor].torus
+    ? {
+        x: ((p.x % s.size) + s.size) % s.size,
+        y: ((p.y % s.size) + s.size) % s.size,
+      }
+    : p;
 const timeAdd = (time: number, delay: number) => Math.min(Number.MAX_SAFE_INTEGER, time + delay);
 const options = { ignoreTurn: true, deferEnd: true };
 
@@ -57,24 +80,46 @@ function checkSpread(state: State, s: Settings, action: Spread, actor: Color): v
   applyAction({ ...state, board: { [key(action.from)]: stack }, duck: undefined }, s, action, actor, options);
 }
 
-export function submitKungFu(run: KungFu, state: State, settings: Settings, input: Action, actor: Color, now: number): void {
+export function submitKungFu(
+  run: KungFu,
+  state: State,
+  settings: Settings,
+  input: Action,
+  actor: Color,
+  now: number,
+): void {
   let action: Play;
   if (input.type === 'place') {
-    action = { ...input, at: normalize(input.at, settings, actor), duck: input.duck && normalize(input.duck, settings, actor) };
+    action = {
+      ...input,
+      at: normalize(input.at, settings, actor),
+      duck: input.duck && normalize(input.duck, settings, actor),
+    };
     if (!playable(action.at, settings)) throw new Error('Cannot place on this square');
     if (action.kind === 'S' && !settings.sides[actor].walls) throw new Error('Walls are disabled');
     if (action.kind !== 'F' && forcedPlacement(state, settings, actor)) throw new Error('The opening requires a flat');
-    if (action.duck && (!settings.sides[actor].duck || !playable(action.duck, settings) || key(action.at) === key(action.duck))) {
+    if (
+      action.duck &&
+      (!settings.sides[actor].duck || !playable(action.duck, settings) || key(action.at) === key(action.duck))
+    ) {
       throw new Error('The duck needs a new empty square');
     }
   } else if (input.type === 'spread') {
-    action = { ...input, from: normalize(input.from, settings, actor), drops: input.drops.map(d => ({ ...d, at: normalize(d.at, settings, actor) })) };
+    action = {
+      ...input,
+      from: normalize(input.from, settings, actor),
+      drops: input.drops.map(d => ({ ...d, at: normalize(d.at, settings, actor) })),
+    };
     checkSpread(state, settings, action, actor);
   } else throw new Error('Choose a placement or spread');
 
   // A player may have one placement premove and one spread premove for each origin.
-  run.pending = run.pending.filter(p => p.actor !== actor || p.action.type !== action.type ||
-    (p.action.type === 'spread' && action.type === 'spread' && key(p.action.from) !== key(action.from)));
+  run.pending = run.pending.filter(
+    p =>
+      p.actor !== actor ||
+      p.action.type !== action.type ||
+      (p.action.type === 'spread' && action.type === 'spread' && key(p.action.from) !== key(action.from)),
+  );
   const stack = action.type === 'spread' ? state.board[key(action.from)] : undefined;
   run.pending.push({ actor, action, submitted: now, serial: ++run.serial, ...(stack ? { stack } : {}) });
 }
@@ -84,7 +129,9 @@ const sameStack = (a: Piece[] = [], b: Piece[] = []) =>
 
 /** A queued spread is withdrawn once its origin stack changes: it was planned for other stones. */
 function dropStale(run: KungFu, state: State): void {
-  run.pending = run.pending.filter(p => p.action.type !== 'spread' || !p.stack || sameStack(p.stack, state.board[key(p.action.from)]));
+  run.pending = run.pending.filter(
+    p => p.action.type !== 'spread' || !p.stack || sameStack(p.stack, state.board[key(p.action.from)]),
+  );
 }
 
 /** Withdraw a queued move that has not started yet. Returns whether one was found. */
@@ -143,7 +190,8 @@ function land(state: State, s: Settings, actor: Color, at: Pos, pieces: Piece[])
 }
 
 function flightViews(run: KungFu): FlightView[] {
-  return [...run.flights].sort(arrivalOrder)
+  return [...run.flights]
+    .sort(arrivalOrder)
     .map(({ actor, from, to, depart, arrive, pieces }) => ({ actor, from, to, depart, arrive, pieces }));
 }
 
@@ -158,11 +206,26 @@ export function filterFlights(flights: readonly FlightView[], visible?: Set<stri
 
 /** Whether two published snapshots show the same legs (snapshots keep arrival order). */
 export function sameFlights(a: readonly FlightView[] = [], b: readonly FlightView[] = []): boolean {
-  return a.length === b.length && a.every((f, i) => f.actor === b[i].actor && f.depart === b[i].depart &&
-    f.arrive === b[i].arrive && key(f.from) === key(b[i].from) && key(f.to) === key(b[i].to));
+  return (
+    a.length === b.length &&
+    a.every(
+      (f, i) =>
+        f.actor === b[i].actor &&
+        f.depart === b[i].depart &&
+        f.arrive === b[i].arrive &&
+        key(f.from) === key(b[i].from) &&
+        key(f.to) === key(b[i].to),
+    )
+  );
 }
 
-function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: number): Omit<KungFuChange, 'flights'> | undefined {
+function takeoff(
+  run: KungFu,
+  state: State,
+  s: Settings,
+  cmd: Pending,
+  time: number,
+): Omit<KungFuChange, 'flights'> | undefined {
   const { actor, action } = cmd;
   if (action.type === 'place') {
     const fog = s.sides[actor].fog;
@@ -181,22 +244,26 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
       const duck = duckKnown(state, s, actor, visible) ? state.duck : undefined;
       // Validate public information first, even on an unsuccessful blind probe.
       apparent = applyAction({ ...state, board, duck }, s, action, actor, options);
-      try { next = applyAction(state, s, action, actor, options); }
-      catch { next = { ...state, ply: apparent.ply, last: [] }; }
+      try {
+        next = applyAction(state, s, action, actor, options);
+      } catch {
+        next = { ...state, ply: apparent.ply, last: [] };
+      }
     } else next = applyAction(state, s, action, actor, options);
     const hit = key(action.at);
     if (next.board !== state.board) {
       const reserved = run.flights.filter(f => key(f.to) === hit);
-      const blocked = reserved.length > 0 &&
+      const blocked =
+        reserved.length > 0 &&
         !canDrop(action.kind, planned(reserved.sort(arrivalOrder)[0]), reserved[0].pieces.length === 1);
-      const duckBlocked = next.duck !== state.duck && !!next.duck &&
-        run.flights.some(f => key(f.to) === key(next.duck!));
+      const duckBlocked =
+        next.duck !== state.duck && !!next.duck && run.flights.some(f => key(f.to) === key(next.duck!));
       if (blocked || duckBlocked) {
         // Fog hides the reservation that refuses this move, so the attempt is blind:
         // record and charge it exactly like any other failed probe. A rejection on
         // information the player can see stays free, as it does without fog.
-        const blind = !!apparent && ((blocked && !visible!.has(hit)) ||
-          (duckBlocked && !visible!.has(key(next.duck!))));
+        const blind =
+          !!apparent && ((blocked && !visible!.has(hit)) || (duckBlocked && !visible!.has(key(next.duck!))));
         if (!apparent || !blind) return;
         next = { ...state, ply: apparent.ply, last: [] };
       } else {
@@ -215,7 +282,8 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   // Submission already simulated all drops against this exact immutable origin and
   // the game's fixed geometry. Opening debt can change as voided pieces return.
   // Restored premoves have no shared object identity: validate those normally.
-  if (!cmd.stack || cmd.stack !== state.board[k] || forcedPlacement(state, s, actor)) checkSpread(state, s, action, actor);
+  if (!cmd.stack || cmd.stack !== state.board[k] || forcedPlacement(state, s, actor))
+    checkSpread(state, s, action, actor);
   const pieces = state.board[k].slice(-action.drops.reduce((n, drop) => n + drop.count, 0));
   const board = { ...state.board };
   const left = board[k].slice(0, -pieces.length);
@@ -223,8 +291,17 @@ function takeoff(run: KungFu, state: State, s: Settings, cmd: Pending, time: num
   else delete board[k];
   const next = { ...state, board, last: [action.from] };
   const to = action.drops[0].at;
-  const flight: Flight = { actor, action, serial: cmd.serial, from: action.from, to,
-    depart: time, arrive: timeAdd(time, s.sides[actor].travelMs), pieces, landed: 0 };
+  const flight: Flight = {
+    actor,
+    action,
+    serial: cmd.serial,
+    from: action.from,
+    to,
+    depart: time,
+    arrive: timeAdd(time, s.sides[actor].travelMs),
+    pieces,
+    landed: 0,
+  };
   if (!canReserve(run, next, s, flight)) return;
   cooldown(run, s, next, action.from, time);
   run.flights.push(flight);
@@ -246,8 +323,15 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
   const last = [action.from, ...action.drops.slice(0, landed + 1).map(d => d.at)].filter(p => playable(p, s));
   if (remaining.length) {
     const nextTo = action.drops[landed + 1].at;
-    const leg: Flight = { ...flight, from: to, to: nextTo, depart: time,
-      arrive: timeAdd(time, s.sides[actor].travelMs), pieces: remaining, landed: landed + 1 };
+    const leg: Flight = {
+      ...flight,
+      from: to,
+      to: nextTo,
+      depart: time,
+      arrive: timeAdd(time, s.sides[actor].travelMs),
+      pieces: remaining,
+      landed: landed + 1,
+    };
     if (canReserve(run, next, s, leg)) {
       cooldown(run, s, next, to, time);
       run.flights.push(leg);
@@ -262,7 +346,9 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
     next = land(next, s, actor, to, remaining);
   }
   cooldown(run, s, next, to, time);
-  const drops = remaining.length ? action.drops.slice(0, landed).concat({ at: to, count: flight.pieces.length }) : action.drops;
+  const drops = remaining.length
+    ? action.drops.slice(0, landed).concat({ at: to, count: flight.pieces.length })
+    : action.drops;
   const executed: Spread = remaining.length ? { ...action, drops } : action;
   return {
     state: finish({ ...next, ply: state.ply + 1, last }, s, actor),
@@ -275,8 +361,12 @@ function arrive(run: KungFu, state: State, s: Settings, flight: Flight, time: nu
 /** Apply one timestamp's due work in player priority order, including arrivals. */
 export function runKungFu(run: KungFu, state: State, settings: Settings, time: number): KungFuChange[] {
   const due = [
-    ...run.pending.filter(cmd => pendingTime(run, cmd) <= time).map(cmd => ({ cmd, actor: cmd.actor, serial: cmd.serial })),
-    ...run.flights.filter(flight => flight.arrive <= time).map(flight => ({ flight, actor: flight.actor, serial: flight.serial })),
+    ...run.pending
+      .filter(cmd => pendingTime(run, cmd) <= time)
+      .map(cmd => ({ cmd, actor: cmd.actor, serial: cmd.serial })),
+    ...run.flights
+      .filter(flight => flight.arrive <= time)
+      .map(flight => ({ flight, actor: flight.actor, serial: flight.serial })),
   ].sort(order);
   const events: KungFuChange[] = [];
   const whitePlaced = new Set<string>();
@@ -290,10 +380,17 @@ export function runKungFu(run: KungFu, state: State, settings: Settings, time: n
       run.pending.splice(run.pending.indexOf(cmd), 1);
       // Fog normally charges a blind probe. White's higher-priority placement
       // at this same timestamp is an exception: Black never earns a cooldown.
-      if (cmd.actor === 'B' && cmd.action.type === 'place' &&
-          (whitePlaced.has(key(cmd.action.at)) || (cmd.action.duck && whitePlaced.has(key(cmd.action.duck))))) continue;
-      try { changed = takeoff(run, state, settings, cmd, time); }
-      catch { /* An expired premove must not hold the queue or charge a cooldown. */ }
+      if (
+        cmd.actor === 'B' &&
+        cmd.action.type === 'place' &&
+        (whitePlaced.has(key(cmd.action.at)) || (cmd.action.duck && whitePlaced.has(key(cmd.action.duck))))
+      )
+        continue;
+      try {
+        changed = takeoff(run, state, settings, cmd, time);
+      } catch {
+        /* An expired premove must not hold the queue or charge a cooldown. */
+      }
       if (cmd.actor === 'W' && cmd.action.type === 'place' && changed && changed.state.board !== state.board) {
         whitePlaced.add(key(cmd.action.at));
         if (changed.state.duck && changed.state.duck !== state.duck) whitePlaced.add(key(changed.state.duck));
@@ -316,7 +413,12 @@ export function settleKungFu(run: KungFu, state: State, settings: Settings): Sta
   return state;
 }
 
-export function kungFuView(run: KungFu, visible?: Set<string>, own?: Color, mine: readonly Color[] = own ? [own] : []): KungFuView {
+export function kungFuView(
+  run: KungFu,
+  visible?: Set<string>,
+  own?: Color,
+  mine: readonly Color[] = own ? [own] : [],
+): KungFuView {
   return {
     pending: run.pending.filter(p => mine.includes(p.actor)).map(({ actor, action }) => ({ actor, action })),
     startAt: run.startAt,

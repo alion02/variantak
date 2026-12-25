@@ -2,15 +2,27 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Board, type BoardOptions } from '../board.js';
-import { applyAction, defaultSettings, initialState } from '../rules.js';
 import type { Action, Piece, Pos } from '../rules.js';
+import { applyAction, defaultSettings, initialState } from '../rules.js';
 
 class FakeClassList {
   constructor(private el: FakeElement) {}
-  private set() { return new Set(this.el.className.split(/\s+/).filter(Boolean)); }
-  private write(values: Set<string>) { this.el.className = [...values].join(' '); }
-  add(...names: string[]) { const s = this.set(); for (const n of names) s.add(n); this.write(s); }
-  remove(...names: string[]) { const s = this.set(); for (const n of names) s.delete(n); this.write(s); }
+  private set() {
+    return new Set(this.el.className.split(/\s+/).filter(Boolean));
+  }
+  private write(values: Set<string>) {
+    this.el.className = [...values].join(' ');
+  }
+  add(...names: string[]) {
+    const s = this.set();
+    for (const n of names) s.add(n);
+    this.write(s);
+  }
+  remove(...names: string[]) {
+    const s = this.set();
+    for (const n of names) s.delete(n);
+    this.write(s);
+  }
   toggle(name: string, force?: boolean) {
     const s = this.set();
     const on = force ?? !s.has(name);
@@ -19,7 +31,9 @@ class FakeClassList {
     this.write(s);
     return on;
   }
-  contains(name: string) { return this.set().has(name); }
+  contains(name: string) {
+    return this.set().has(name);
+  }
 }
 
 class FakeElement {
@@ -29,7 +43,11 @@ class FakeElement {
   attrs = new Map<string, string>();
   style: Record<string, string> & { setProperty(k: string, v: string): void } = Object.assign(
     {} as Record<string, string>,
-    { setProperty(this: Record<string, string>, k: string, v: string) { this[k] = v; } },
+    {
+      setProperty(this: Record<string, string>, k: string, v: string) {
+        this[k] = v;
+      },
+    },
   );
   children: FakeElement[] = [];
   parentElement: FakeElement | null = null;
@@ -44,8 +62,12 @@ class FakeElement {
   listeners = new Map<string, ((event: unknown) => void)[]>();
 
   constructor(public tagName: string) {}
-  get childElementCount() { return this.children.length; }
-  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+  get childElementCount() {
+    return this.children.length;
+  }
+  setAttribute(name: string, value: string) {
+    this.attrs.set(name, value);
+  }
   append(...nodes: FakeElement[]) {
     for (const node of nodes) {
       node.remove();
@@ -78,10 +100,13 @@ class FakeElement {
     return this.children.some(child => child.contains(node));
   }
   matches(selector: string): boolean {
-    return selector.split(',').map(s => s.trim()).some(part => {
-      if (part.startsWith('.')) return this.classList.contains(part.slice(1));
-      return false;
-    });
+    return selector
+      .split(',')
+      .map(s => s.trim())
+      .some(part => {
+        if (part.startsWith('.')) return this.classList.contains(part.slice(1));
+        return false;
+      });
   }
   closest(selector: string): FakeElement | null {
     let cur: FakeElement | null = this;
@@ -102,7 +127,9 @@ class FakeElement {
     walk(this);
     return out;
   }
-  querySelector(selector: string): FakeElement | null { return this.querySelectorAll(selector)[0] ?? null; }
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
   addEventListener(type: string, fn: (event: unknown) => void) {
     const list = this.listeners.get(type) ?? [];
     list.push(fn);
@@ -159,18 +186,38 @@ function withFakeDom(fn: (ctx: FakeDom) => void) {
     Element: FakeElement,
     HTMLElement: FakeElement,
     HTMLButtonElement: FakeElement,
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
     getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' }),
-    requestAnimationFrame: (fn: () => void) => { frame = fn; return 1; },
-    cancelAnimationFrame: () => { frame = undefined; },
+    requestAnimationFrame: (fn: () => void) => {
+      frame = fn;
+      return 1;
+    },
+    cancelAnimationFrame: () => {
+      frame = undefined;
+    },
   };
   for (const [k, v] of Object.entries(patches)) {
     saved[k] = globals[k];
     globals[k] = v;
   }
   try {
-    fn({ root: new FakeElement('div'), docListeners, setPointTarget: el => { pointTarget = el; },
-      framePending: () => !!frame, stepFrame: () => { const fn = frame; frame = undefined; assert.ok(fn); fn(); } });
+    fn({
+      root: new FakeElement('div'),
+      docListeners,
+      setPointTarget: el => {
+        pointTarget = el;
+      },
+      framePending: () => !!frame,
+      stepFrame: () => {
+        const fn = frame;
+        frame = undefined;
+        assert.ok(fn);
+        fn();
+      },
+    });
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete globals[k];
@@ -182,9 +229,20 @@ function withFakeDom(fn: (ctx: FakeDom) => void) {
 function renderedPieces(layer: FakeElement) {
   return layer.querySelectorAll('.tak-piece').map(box => {
     const stone = box.children[0];
-    const kind = stone.classList.contains('duck') ? 'duck' : stone.classList.contains('C') ? 'C' : stone.classList.contains('S') ? 'S' : 'F';
+    const kind = stone.classList.contains('duck')
+      ? 'duck'
+      : stone.classList.contains('C')
+        ? 'C'
+        : stone.classList.contains('S')
+          ? 'S'
+          : 'F';
     // A preview fades as a group: the pieces in it are opaque and carry no ghost class of their own.
-    return { left: box.style.left, top: box.style.top, kind, ghost: !!box.parentElement?.classList.contains('tak-ghost') };
+    return {
+      left: box.style.left,
+      top: box.style.top,
+      kind,
+      ghost: !!box.parentElement?.classList.contains('tak-ghost'),
+    };
   });
 }
 
@@ -198,10 +256,19 @@ function previewPieces(layer: FakeElement) {
   assert.equal(groups.length, 1);
   return groups[0].children.map(box => {
     const stone = box.children[0];
-    const kind = stone.classList.contains('duck') ? 'duck' : stone.classList.contains('C') ? 'C' : stone.classList.contains('S') ? 'S' : 'F';
+    const kind = stone.classList.contains('duck')
+      ? 'duck'
+      : stone.classList.contains('C')
+        ? 'C'
+        : stone.classList.contains('S')
+          ? 'S'
+          : 'F';
     return {
       color: stone.classList.contains('p1') ? 'W' : stone.classList.contains('p2') ? 'B' : undefined,
-      kind, left: box.style.left, top: box.style.top, rise: box.style.transform,
+      kind,
+      left: box.style.left,
+      top: box.style.top,
+      rise: box.style.transform,
       ownGhost: box.classList.contains('is-ghost'),
     };
   });
@@ -225,12 +292,18 @@ test('timed boards keep clock nodes and digits across moves and with the turn in
     board.setClock('W', { secs: 9, tenth: 4, heartbeat: 600, nextIn: 100 });
     board.setClock('B', { secs: 62, nextIn: Infinity });
     assert.equal(root.querySelector('.tak-square'), square);
-    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['9.', '4']);
+    assert.deepEqual(
+      white.children[0].children.map(n => n.textContent),
+      ['9.', '4'],
+    );
     assert.equal(white.children[0].children[1].tagName, 'small');
     assert.equal(white.classList.contains('is-heartbeat'), true);
     assert.equal(white.style['--tak-heartbeat-delay'], '-600ms');
     assert.equal(black.classList.contains('is-heartbeat'), false);
-    assert.deepEqual(black.children[0].children.map(n => n.textContent), ['1:02', '']);
+    assert.deepEqual(
+      black.children[0].children.map(n => n.textContent),
+      ['1:02', ''],
+    );
     // In-sync ticks keep the running CSS animation untouched.
     board.setClock('W', { secs: 9, tenth: 4, heartbeat: 605, nextIn: 95 });
     assert.equal(white.style['--tak-heartbeat-delay'], '-600ms');
@@ -248,12 +321,29 @@ test('timed boards keep clock nodes and digits across moves and with the turn in
     const kungFu = { ...defaultSettings(), order: 'kung-fu' as const };
     const kfState = initialState(kungFu);
     const kfRuntime = { startAt: 0, placements: {}, squares: {}, flights: [], pending: [] };
-    board.update({ state: kfState, settings: kungFu, interactive: true, actor: 'W', hasClocks: true, runtime: kfRuntime });
+    board.update({
+      state: kfState,
+      settings: kungFu,
+      interactive: true,
+      actor: 'W',
+      hasClocks: true,
+      runtime: kfRuntime,
+    });
     const kfTurn = root.querySelector('.tak-clocks')!.parentElement;
-    board.update({ state: applyAction(kfState, kungFu, { type: 'place', kind: 'F', at: { x: 0, y: 0 } }), settings: kungFu, interactive: true, actor: 'W', hasClocks: true, runtime: kfRuntime });
+    board.update({
+      state: applyAction(kfState, kungFu, { type: 'place', kind: 'F', at: { x: 0, y: 0 } }),
+      settings: kungFu,
+      interactive: true,
+      actor: 'W',
+      hasClocks: true,
+      runtime: kfRuntime,
+    });
     assert.equal(root.querySelector('.tak-clocks')!.parentElement, kfTurn);
     board.setClock('W', undefined);
-    assert.deepEqual(white.children[0].children.map(n => n.textContent), ['—', '']);
+    assert.deepEqual(
+      white.children[0].children.map(n => n.textContent),
+      ['—', ''],
+    );
     assert.equal(white.classList.contains('is-heartbeat'), false);
     assert.equal(white.style['--tak-heartbeat-delay'], '');
     board.destroy();
@@ -262,8 +352,14 @@ test('timed boards keep clock nodes and digits across moves and with the turn in
 
 test('board CSS animates the clock heartbeat from 120% back to 100% with ease-out every second', () => {
   const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
-  assert.match(css, /\.tak-clock\.is-heartbeat\s*\{[^}]*animation:\s*tak-clock-heartbeat\s+1s\s+ease-out\s+var\(--tak-heartbeat-delay,\s*0ms\)\s+infinite/);
-  assert.match(css, /@keyframes\s+tak-clock-heartbeat\s*\{\s*from\s*\{\s*transform:\s*scale\(1\.2\);\s*\}\s*to\s*\{\s*transform:\s*scale\(1\);\s*\}\s*\}/);
+  assert.match(
+    css,
+    /\.tak-clock\.is-heartbeat\s*\{[^}]*animation:\s*tak-clock-heartbeat\s+1s\s+ease-out\s+var\(--tak-heartbeat-delay,\s*0ms\)\s+infinite/,
+  );
+  assert.match(
+    css,
+    /@keyframes\s+tak-clock-heartbeat\s*\{\s*from\s*\{\s*transform:\s*scale\(1\.2\);\s*\}\s*to\s*\{\s*transform:\s*scale\(1\);\s*\}\s*\}/,
+  );
 });
 
 test('Thue-Morse turn strip shows 20 turns starting with the viewed turn, including an inverted TPS schedule', () => {
@@ -274,7 +370,11 @@ test('Thue-Morse turn strip shows 20 turns starting with the viewed turn, includ
     const update = (state = initialState(settings), prefs: BoardOptions['prefs'] = {}) =>
       board.update({ state, prefs, settings, interactive: false });
     const strip = () => root.querySelector('.tak-turn-order');
-    const colors = () => strip()?.children.filter(n => n.tagName === 'span').map(n => n.className === 'p1' ? 'W' : 'B').join('');
+    const colors = () =>
+      strip()
+        ?.children.filter(n => n.tagName === 'span')
+        .map(n => (n.className === 'p1' ? 'W' : 'B'))
+        .join('');
     update();
     assert.equal(colors(), 'WBBWBWWBBWWBWBBWBWWB');
     assert.match(strip()!.attrs.get('aria-label')!, /starting with the current turn: White, Black, Black, White/);
@@ -311,7 +411,12 @@ test('kung-fu placement premove stays visible while hover hides matching piece a
     settings.opening = 'none';
     const state = initialState(settings);
     const canceled: Action[] = [];
-    const board = new Board(root as unknown as HTMLElement, () => {}, undefined, action => canceled.push(action));
+    const board = new Board(
+      root as unknown as HTMLElement,
+      () => {},
+      undefined,
+      action => canceled.push(action),
+    );
 
     const c3: Pos = { x: 2, y: 2 };
     const a1: Pos = { x: 0, y: 0 };
@@ -355,26 +460,42 @@ test('kung-fu placement premove stays visible while hover hides matching piece a
 
     // Hovering the premove square with a different piece (Wall, then Capstone): premove stays visible, preview renders on top.
     board.toggleKind('S');
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [{ left: '40%', top: '40%', kind: 'F', ghost: true }]);
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [{ left: '40%', top: '40%', kind: 'S', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [
+      { left: '40%', top: '40%', kind: 'F', ghost: true },
+    ]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [
+      { left: '40%', top: '40%', kind: 'S', ghost: true },
+    ]);
 
     board.toggleKind('C');
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [{ left: '40%', top: '40%', kind: 'F', ghost: true }]);
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [{ left: '40%', top: '40%', kind: 'C', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [
+      { left: '40%', top: '40%', kind: 'F', ghost: true },
+    ]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [
+      { left: '40%', top: '40%', kind: 'C', ghost: true },
+    ]);
 
     // Switching back to no selection (Flat) hides the preview again while keeping the premove visible.
     board.cancel();
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [{ left: '40%', top: '40%', kind: 'F', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [
+      { left: '40%', top: '40%', kind: 'F', ghost: true },
+    ]);
     assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), []);
 
     // Premoved Wall while hovering c3 with default Flat: premoved Wall stays visible, preview Flat renders on top.
     board.update({ state, settings, actor: 'W', interactive: true, runtime: makeRuntime(placeWall), now: () => 4000 });
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [{ left: '40%', top: '40%', kind: 'S', ghost: true }]);
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [{ left: '40%', top: '40%', kind: 'F', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [
+      { left: '40%', top: '40%', kind: 'S', ghost: true },
+    ]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [
+      { left: '40%', top: '40%', kind: 'F', ghost: true },
+    ]);
 
     // Selecting Wall matches the premoved Wall: premove stays visible, preview is hidden.
     board.toggleKind('S');
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [{ left: '40%', top: '40%', kind: 'S', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), [
+      { left: '40%', top: '40%', kind: 'S', ghost: true },
+    ]);
     assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), []);
 
     // Clicking c3 with matching Wall cancels the premove and immediately reveals the Wall hover preview.
@@ -385,7 +506,9 @@ test('kung-fu placement premove stays visible while hover hides matching piece a
     for (const fn of docListeners.get('pointerup') ?? []) fn({ button: 0, pointerId: 1, clientX: 0, clientY: 0 });
     assert.deepEqual(canceled, [placeWall]);
     assert.deepEqual(renderedPieces(root.querySelector('.tak-premoves')!), []);
-    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [{ left: '40%', top: '40%', kind: 'S', ghost: true }]);
+    assert.deepEqual(renderedPieces(root.querySelector('.tak-hover')!), [
+      { left: '40%', top: '40%', kind: 'S', ghost: true },
+    ]);
 
     board.destroy();
   });
@@ -422,22 +545,38 @@ test('a wall hover sits at the final placement height, including on a stack at o
 test('live snapshots retain unaffected squares but update adjacent roads, last move, legality and press targets', () => {
   withFakeDom(({ root, docListeners, setPointTarget }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     const state = initialState(settings);
     const stone = { color: 'W', kind: 'F' } as const;
     state.board = { '0,0': [stone], '1,0': [stone] };
     state.last = [{ x: 0, y: 0 }];
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
     board.update(options);
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
-    const untouched = square('4,4'), reserves = root.querySelector('.tak-reserves');
+    const untouched = square('4,4'),
+      reserves = root.querySelector('.tak-reserves');
     assert.ok(square('0,0').querySelector('.e')); // east road link to b1
     const target = square('1,0');
     root.children[0].dispatch('pointerdown', { button: 0, pointerId: 1, target });
 
-    const next = { ...state, ply: state.ply + 1, board: { '0,0': [stone], '1,1': [stone] }, last: [{ x: 1, y: 0 }, { x: 1, y: 1 }] };
+    const next = {
+      ...state,
+      ply: state.ply + 1,
+      board: { '0,0': [stone], '1,1': [stone] },
+      last: [
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+      ],
+    };
     board.update({ ...options, state: next });
     assert.equal(square('4,4'), untouched);
     assert.equal(root.querySelector('.tak-reserves'), reserves);
@@ -466,23 +605,34 @@ test('live snapshots retain unaffected squares but update adjacent roads, last m
 test('board submits the first action of a pair immediately and previews a duck on the second', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings(5);
-    settings.opening = 'none'; settings.order = 'thue-morse';
+    settings.opening = 'none';
+    settings.order = 'thue-morse';
     settings.sides.B.duck = true;
     const start = applyAction(initialState(settings), settings, { type: 'place', at: { x: 0, y: 0 }, kind: 'F' });
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, action => actions.push(action));
-    const click = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!.dispatch('click', { detail: 0 });
+    const click = (id: string) =>
+      root
+        .querySelectorAll('.tak-square')
+        .find(el => el.dataset.key === id)!
+        .dispatch('click', { detail: 0 });
     board.update({ state: start, settings, interactive: true });
     click('1,0');
     const first: Action = { type: 'place', at: { x: 1, y: 0 }, kind: 'F' };
     assert.deepEqual(actions, [first]);
 
     board.update({ state: applyAction(start, settings, first), settings, interactive: true });
-    click('1,0'); click('1,1');
+    click('1,0');
+    click('1,1');
     assert.equal(root.children[0].dataset.phase, 'duck');
     assert.deepEqual(actions, [first]);
     click('1,0'); // The spread vacated the source, making it a valid duck target.
-    assert.deepEqual(actions[1], { type: 'spread', from: { x: 1, y: 0 }, drops: [{ at: { x: 1, y: 1 }, count: 1 }], duck: { x: 1, y: 0 } });
+    assert.deepEqual(actions[1], {
+      type: 'spread',
+      from: { x: 1, y: 0 },
+      drops: [{ at: { x: 1, y: 1 }, count: 1 }],
+      duck: { x: 1, y: 0 },
+    });
     board.destroy();
   });
 });
@@ -495,13 +645,24 @@ test('reports every change of the selected piece, so outside controls can follow
     const state = applyAction(start, settings, { type: 'place', at: { x: 4, y: 4 }, kind: 'F' });
     const seen: (string | undefined)[] = [];
     const actions: Action[] = [];
-    const board: Board = new Board(root as unknown as HTMLElement, action => actions.push(action), () => seen.push(board.selectedKind));
-    const click = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!.dispatch('click', { detail: 0 });
+    const board: Board = new Board(
+      root as unknown as HTMLElement,
+      action => actions.push(action),
+      () => seen.push(board.selectedKind),
+    );
+    const click = (id: string) =>
+      root
+        .querySelectorAll('.tak-square')
+        .find(el => el.dataset.key === id)!
+        .dispatch('click', { detail: 0 });
     board.update({ state, settings, interactive: true });
-    board.toggleKind('S'); board.toggleKind('S');
-    board.toggleKind('C'); click('1,1');
+    board.toggleKind('S');
+    board.toggleKind('S');
+    board.toggleKind('C');
+    click('1,1');
     assert.deepEqual(actions, [{ type: 'place', at: { x: 1, y: 1 }, kind: 'C' }]);
-    board.toggleKind('F'); board.update({ state, settings, interactive: false });
+    board.toggleKind('F');
+    board.update({ state, settings, interactive: false });
     assert.deepEqual(seen, ['S', undefined, 'C', undefined, 'F', undefined]);
     board.destroy();
   });
@@ -510,12 +671,21 @@ test('reports every change of the selected piece, so outside controls can follow
 test('a live draft keeps its hand through unrelated updates and clears highlights on submit', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     const state = initialState(settings);
     const flat = { color: 'W', kind: 'F' } as const;
-    const from = { x: 0, y: 0 }, first = { x: 1, y: 0 }, last = { x: 2, y: 0 };
+    const from = { x: 0, y: 0 },
+      first = { x: 1, y: 0 },
+      last = { x: 2, y: 0 };
     state.board = { '0,0': [flat, flat] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
@@ -532,12 +702,24 @@ test('a live draft keeps its hand through unrelated updates and clears highlight
     assert.ok(square('2,0').classList.contains('is-legal'));
     assert.equal(square('4,4'), unchanged);
     square('2,0').dispatch('click', { detail: 0 });
-    assert.deepEqual(actions, [{ type: 'spread', from, drops: [{ at: first, count: 1 }, { at: last, count: 1 }] }]);
+    assert.deepEqual(actions, [
+      {
+        type: 'spread',
+        from,
+        drops: [
+          { at: first, count: 1 },
+          { at: last, count: 1 },
+        ],
+      },
+    ]);
     assert.equal(root.querySelector('.is-selected'), null);
     assert.equal(root.querySelector('.is-current'), null);
 
     // Void-enabled input changes the number of squares; cancel restores the ordinary grid.
-    board.update({ ...options, settings: { ...settings, sides: { ...settings.sides, W: { ...settings.sides.W, void: 'return' } } } });
+    board.update({
+      ...options,
+      settings: { ...settings, sides: { ...settings.sides, W: { ...settings.sides.W, void: 'return' } } },
+    });
     square('0,0').dispatch('click', { detail: 0 });
     assert.ok(root.querySelector('.is-void'));
     board.cancel();
@@ -549,17 +731,35 @@ test('a live draft keeps its hand through unrelated updates and clears highlight
 function liveSpreadTable(ctx: FakeDom, stacks: Record<string, Piece[]>, overrides: Partial<BoardOptions> = {}) {
   const { root, docListeners, setPointTarget } = ctx;
   const settings = defaultSettings(5);
-  settings.order = 'kung-fu'; settings.opening = 'none';
+  settings.order = 'kung-fu';
+  settings.opening = 'none';
   const state = { ...initialState(settings), board: stacks };
-  let options: BoardOptions = { state, settings, actor: 'W', interactive: true,
-    runtime: { startAt: 0, placements: {}, squares: {}, flights: [] }, ...overrides };
-  const actions: Action[] = [], canceled: Action[] = [];
-  const board = new Board(root as unknown as HTMLElement, action => actions.push(action), undefined, action => canceled.push(action));
+  let options: BoardOptions = {
+    state,
+    settings,
+    actor: 'W',
+    interactive: true,
+    runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    ...overrides,
+  };
+  const actions: Action[] = [],
+    canceled: Action[] = [];
+  const board = new Board(
+    root as unknown as HTMLElement,
+    action => actions.push(action),
+    undefined,
+    action => canceled.push(action),
+  );
   board.update(options);
   const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
   return {
-    board, actions, canceled, square, state, runtime: options.runtime!,
-    update: (changes: Partial<BoardOptions>) => board.update(options = { ...options, ...changes }),
+    board,
+    actions,
+    canceled,
+    square,
+    state,
+    runtime: options.runtime!,
+    update: (changes: Partial<BoardOptions>) => board.update((options = { ...options, ...changes })),
     click: (id: string) => square(id).dispatch('click', { detail: 0 }),
     down: (id: string) => root.children[0].dispatch('pointerdown', { button: 0, pointerId: 1, target: square(id) }),
     up: (id: string) => {
@@ -587,11 +787,14 @@ test('a fogged view marks the counts it cannot know with a question mark', () =>
     const board = new Board(root as unknown as HTMLElement, () => {});
     const update = (changes: Partial<BoardOptions> = {}) =>
       board.update({ state, settings, actor: 'W' as const, interactive: true, ...changes });
-    const reserves = () => root.querySelectorAll('.tak-reserve')
-      .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
+    const reserves = () =>
+      root
+        .querySelectorAll('.tak-reserve')
+        .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
     const flats = () => root.querySelectorAll('.tak-bar-flats').map(el => el.textContent);
     const picks = () => root.querySelectorAll('.tak-reserve-pick').map(el => el.disabled);
-    const own = String(state.reserves!.W.stones), theirs = String(state.reserves!.B.stones);
+    const own = String(state.reserves!.W.stones),
+      theirs = String(state.reserves!.B.stones);
 
     update();
     assert.deepEqual(reserves(), [`W:${own}`, `B:${theirs}`]);
@@ -625,11 +828,21 @@ test('a chosen fog viewer controls reserve and flat hints even when reviewing as
     const state = { ...initialState(settings), board: { '0,0': [whiteFlat], '4,4': [blackFlat] } };
     const masked = { ...state, board: { '0,0': [whiteFlat] } };
     const board = new Board(root as unknown as HTMLElement, () => {});
-    const reserves = () => root.querySelectorAll('.tak-reserve')
-      .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
+    const reserves = () =>
+      root
+        .querySelectorAll('.tak-reserve')
+        .map(card => `${card.dataset.color}:${card.querySelector('.tak-reserve-count')!.textContent}`);
     const flats = () => root.querySelectorAll('.tak-bar-flats').map(el => el.textContent);
     // Black is the analysis actor, but White's fog is on display: White's counts are exact.
-    board.update({ state: masked, settings, actor: 'B', viewer: 'W', visible: ['0,0'], ownReserves: { stones: 20, caps: 1 }, interactive: false });
+    board.update({
+      state: masked,
+      settings,
+      actor: 'B',
+      viewer: 'W',
+      visible: ['0,0'],
+      ownReserves: { stones: 20, caps: 1 },
+      interactive: false,
+    });
     assert.deepEqual(reserves(), ['W:20', `B:${state.reserves!.B.stones}?`]);
     assert.deepEqual(flats(), ['1', '0?']);
     assert.match(root.querySelector('.tak-turn')!.attrs.get('aria-label')!, /White 1, Black 0\?/);
@@ -777,17 +990,28 @@ test('intentional cancels still work after a kung-fu update', () => {
 test('a click or key press along the row or column aims the drop beside the lifted stack', () => {
   withFakeDom(({ root, docListeners }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     const state = initialState(settings);
     const flat = { color: 'W', kind: 'F' } as const;
     state.board = { '0,0': [flat, flat] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
     const click = (id: string) => square(id).dispatch('click', { detail: 0 });
-    const press = (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); };
-    const moveTo = (target: FakeElement) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target }); };
+    const press = (key: string) => {
+      for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} });
+    };
+    const moveTo = (target: FakeElement) => {
+      for (const fn of docListeners.get('pointermove') ?? []) fn({ target });
+    };
     const hover = () => root.querySelector('.tak-hover')!;
     board.update(options);
 
@@ -821,7 +1045,14 @@ test('a click or key press along the row or column aims the drop beside the lift
     click('4,0');
     assert.deepEqual(actions, [
       { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] },
-      { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }, { at: { x: 2, y: 0 }, count: 1 }] },
+      {
+        type: 'spread',
+        from: { x: 0, y: 0 },
+        drops: [
+          { at: { x: 1, y: 0 }, count: 1 },
+          { at: { x: 2, y: 0 }, count: 1 },
+        ],
+      },
     ]);
     board.destroy();
   });
@@ -832,32 +1063,55 @@ test('a spread preview shows every remaining piece in one group, where the finis
     const settings = defaultSettings(5);
     settings.opening = 'none';
     const state = initialState(settings);
-    const hand: Piece[] = [{ color: 'W', kind: 'F' }, { color: 'B', kind: 'F' }, { color: 'W', kind: 'S' }];
+    const hand: Piece[] = [
+      { color: 'W', kind: 'F' },
+      { color: 'B', kind: 'F' },
+      { color: 'W', kind: 'S' },
+    ];
     state.board = { '0,0': hand, '1,0': [{ color: 'B', kind: 'F' }] };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, action => actions.push(action));
     board.update({ state, settings, actor: 'W', interactive: true });
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
-    const point = (id: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square(id) }); };
-    const press = (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); };
+    const point = (id: string) => {
+      for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square(id) });
+    };
+    const press = (key: string) => {
+      for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} });
+    };
 
     square('0,0').dispatch('click', { detail: 0 });
     point('2,0');
     const hover = root.querySelector('.tak-hover')!;
     const preview = previewPieces(hover);
     // The whole hand is previewed on the square the aim reaches, not just its bottommost stone.
-    assert.deepEqual(preview.map(p => [p.color, p.kind]), [['W', 'F'], ['B', 'F'], ['W', 'S']]);
+    assert.deepEqual(
+      preview.map(p => [p.color, p.kind]),
+      [
+        ['W', 'F'],
+        ['B', 'F'],
+        ['W', 'S'],
+      ],
+    );
     assert.ok(preview.every(p => p.left === '20%' && p.top === '80%'));
-    assert.ok(preview.every(p => !p.ownGhost), 'pieces in a preview are opaque on their own');
+    assert.ok(
+      preview.every(p => !p.ownGhost),
+      'pieces in a preview are opaque on their own',
+    );
 
     // Dropping the whole hand there puts those pieces exactly where the preview drew them.
     press('Enter');
     assert.deepEqual(actions, [{ type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 3 }] }]);
     board.update({ state: applyAction(state, settings, actions[0], 'W'), settings, actor: 'W', interactive: true });
-    const landed = root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece')
+    const landed = root
+      .querySelector('.tak-pieces')!
+      .querySelectorAll('.tak-piece')
       .filter(box => box.style.left === '20%' && box.style.top === '80%');
     assert.equal(landed.length, 4);
-    assert.deepEqual(landed.slice(-3).map(box => box.style.transform), preview.map(p => p.rise));
+    assert.deepEqual(
+      landed.slice(-3).map(box => box.style.transform),
+      preview.map(p => p.rise),
+    );
     board.destroy();
   });
 });
@@ -867,17 +1121,35 @@ test('a capstone aimed at a wall previews alone on a flattened wall, and hands t
     const settings = defaultSettings(5);
     settings.opening = 'none';
     const state = initialState(settings);
-    state.board = { '0,0': [{ color: 'W', kind: 'F' }, { color: 'W', kind: 'C' }], '1,0': [{ color: 'B', kind: 'S' }] };
+    state.board = {
+      '0,0': [
+        { color: 'W', kind: 'F' },
+        { color: 'W', kind: 'C' },
+      ],
+      '1,0': [{ color: 'B', kind: 'S' }],
+    };
     const board = new Board(root as unknown as HTMLElement, () => {});
     board.update({ state, settings, actor: 'W', interactive: true });
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
-    const point = (id?: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null }); };
-    const wall = () => root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece').find(box => box.children[0].classList.contains('S'))!;
+    const point = (id?: string) => {
+      for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null });
+    };
+    const wall = () =>
+      root
+        .querySelector('.tak-pieces')!
+        .querySelectorAll('.tak-piece')
+        .find(box => box.children[0].classList.contains('S'))!;
 
     square('0,0').dispatch('click', { detail: 0 });
     point('1,0');
     // The rules only let a lone capstone, as the final drop, cover a wall: the flat stays behind.
-    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['B', 'F'], ['W', 'C']]);
+    assert.deepEqual(
+      previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]),
+      [
+        ['B', 'F'],
+        ['W', 'C'],
+      ],
+    );
     assert.ok(wall().classList.contains('is-crushed'));
 
     // Moving the pointer away ends the preview and gives the wall back to the pieces layer.
@@ -898,11 +1170,21 @@ test('placing a capstone on a wall previews the flattened wall too', () => {
     const board = new Board(root as unknown as HTMLElement, () => {});
     board.update({ state, settings, actor: 'W', interactive: true });
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
-    const wall = () => root.querySelector('.tak-pieces')!.querySelectorAll('.tak-piece').find(box => box.children[0].classList.contains('S'))!;
+    const wall = () =>
+      root
+        .querySelector('.tak-pieces')!
+        .querySelectorAll('.tak-piece')
+        .find(box => box.children[0].classList.contains('S'))!;
 
     board.toggleKind('C');
     for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square('1,0') });
-    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['W', 'F'], ['W', 'C']]);
+    assert.deepEqual(
+      previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]),
+      [
+        ['W', 'F'],
+        ['W', 'C'],
+      ],
+    );
     assert.ok(wall().classList.contains('is-crushed'));
     board.destroy();
   });
@@ -924,7 +1206,13 @@ test('a void preview stops before a capstone the side may not drop there', () =>
     square('4,0').dispatch('click', { detail: 0 });
     for (const fn of docListeners.get('pointermove') ?? []) fn({ target: square('5,0') });
     assert.ok(square('5,0').classList.contains('is-aim'));
-    assert.deepEqual(previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]), [['W', 'F'], ['W', 'F']]);
+    assert.deepEqual(
+      previewPieces(root.querySelector('.tak-hover')!).map(p => [p.color, p.kind]),
+      [
+        ['W', 'F'],
+        ['W', 'F'],
+      ],
+    );
     board.destroy();
   });
 });
@@ -939,12 +1227,19 @@ test('board CSS fades a preview as one group, never piece by piece', () => {
 test('aiming along a row stops at the void instead of reaching across it', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     settings.holes = ['1,0'];
     const state = initialState(settings);
     const flat = { color: 'W', kind: 'F' } as const;
     state.board = { '0,0': [flat, flat] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
@@ -973,13 +1268,20 @@ test('aiming along a row stops at the void instead of reaching across it', () =>
 test('a spread standing in the void aims back along its row', () => {
   withFakeDom(({ root }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     settings.sides.W.void = 'return';
     settings.sides.W.snak = 'full';
     const state = initialState(settings);
     const flat = { color: 'W', kind: 'F' } as const;
     state.board = { '4,0': [flat, flat, flat] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime: { startAt: 0, placements: {}, squares: {}, flights: [] } };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime: { startAt: 0, placements: {}, squares: {}, flights: [] },
+    };
     const actions: Action[] = [];
     const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
     const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
@@ -998,10 +1300,17 @@ test('a spread standing in the void aims back along its row', () => {
     assert.ok(square('4,0').classList.contains('is-current'));
     assert.equal(square('4,0').querySelector('.tak-count')?.textContent, '1');
     click('3,0');
-    assert.deepEqual(actions, [{
-      type: 'spread', from: { x: 4, y: 0 },
-      drops: [{ at: { x: 5, y: 0 }, count: 1 }, { at: { x: 4, y: 0 }, count: 1 }, { at: { x: 3, y: 0 }, count: 1 }],
-    }]);
+    assert.deepEqual(actions, [
+      {
+        type: 'spread',
+        from: { x: 4, y: 0 },
+        drops: [
+          { at: { x: 5, y: 0 }, count: 1 },
+          { at: { x: 4, y: 0 }, count: 1 },
+          { at: { x: 3, y: 0 }, count: 1 },
+        ],
+      },
+    ]);
     board.destroy();
   });
 });
@@ -1009,24 +1318,36 @@ test('a spread standing in the void aims back along its row', () => {
 /** A turn-based table with White to move and one lifted-stack scenario, driven like a pointer and keyboard. */
 function spreadTable(
   ctx: { root: FakeElement; docListeners: Map<string, ((event: unknown) => void)[]> },
-  stacks: Record<string, number>, tweak: (side: ReturnType<typeof defaultSettings>['sides']['W']) => void = () => {},
+  stacks: Record<string, number>,
+  tweak: (side: ReturnType<typeof defaultSettings>['sides']['W']) => void = () => {},
 ) {
   const { root, docListeners } = ctx;
   const settings = defaultSettings(5);
   settings.opening = 'none';
   tweak(settings.sides.W);
   const state = initialState(settings);
-  state.board = Object.fromEntries(Object.entries(stacks).map(([id, n]) => [id, Array.from({ length: n }, () => ({ color: 'W', kind: 'F' } as const))]));
+  state.board = Object.fromEntries(
+    Object.entries(stacks).map(([id, n]) => [
+      id,
+      Array.from({ length: n }, () => ({ color: 'W', kind: 'F' }) as const),
+    ]),
+  );
   const actions: Action[] = [];
   const board = new Board(root as unknown as HTMLElement, a => actions.push(a));
   board.update({ state, settings, actor: 'W', interactive: true });
   const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
   return {
-    board, actions, square,
+    board,
+    actions,
+    square,
     click: (id: string) => square(id).dispatch('click', { detail: 0 }),
-    press: (key: string) => { for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} }); },
+    press: (key: string) => {
+      for (const fn of docListeners.get('keydown') ?? []) fn({ key, preventDefault() {} });
+    },
     /** Rest the pointer on a square, or take it off the board. */
-    point: (id?: string) => { for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null }); },
+    point: (id?: string) => {
+      for (const fn of docListeners.get('pointermove') ?? []) fn({ target: id ? square(id) : null });
+    },
     /** The square the hand is over and how many stones it still holds. */
     hand: () => {
       const cell = root.querySelector('.is-current');
@@ -1039,7 +1360,9 @@ function spreadTable(
 test('number keys follow the pointer the same way in every snak mode', () => {
   for (const snak of ['off', 'full', 'snake', 'unique', 'stutterstep'] as const) {
     withFakeDom(ctx => {
-      const t = spreadTable(ctx, { '0,0': 4 }, side => { side.snak = snak; });
+      const t = spreadTable(ctx, { '0,0': 4 }, side => {
+        side.snak = snak;
+      });
       t.click('0,0');
 
       // Far along the row: the step beside the stack.
@@ -1072,7 +1395,9 @@ test('number keys follow the pointer the same way in every snak mode', () => {
 
 test('the origin is a snak move only as a step, and a turned spread keeps its last heading', () => {
   withFakeDom(ctx => {
-    const t = spreadTable(ctx, { '0,0': 4 }, side => { side.snak = 'full'; });
+    const t = spreadTable(ctx, { '0,0': 4 }, side => {
+      side.snak = 'full';
+    });
     // Stepping straight back onto the origin is the move itself.
     t.click('0,0');
     t.click('1,0');
@@ -1092,7 +1417,9 @@ test('the origin is a snak move only as a step, and a turned spread keeps its la
 
 test('a torus row aims the pointer side first and carries a straight spread across the seam', () => {
   withFakeDom(ctx => {
-    const t = spreadTable(ctx, { '3,0': 3 }, side => { side.torus = true; });
+    const t = spreadTable(ctx, { '3,0': 3 }, side => {
+      side.torus = true;
+    });
     t.click('3,0');
     t.click('4,0');
     assert.equal(t.hand(), '4,0:2');
@@ -1106,7 +1433,10 @@ test('a torus row aims the pointer side first and carries a straight spread acro
     t.board.destroy();
   });
   withFakeDom(ctx => {
-    const t = spreadTable(ctx, { '4,0': 2 }, side => { side.torus = true; side.snak = 'full'; });
+    const t = spreadTable(ctx, { '4,0': 2 }, side => {
+      side.torus = true;
+      side.snak = 'full';
+    });
     // Both ways are open: pointing left of the stack steps left, not across the seam.
     t.click('4,0');
     t.click('1,0');
@@ -1118,16 +1448,39 @@ test('a torus row aims the pointer side first and carries a straight spread acro
 test('cooldowns expire or clear on snapshots; torus flights land, freeze and stop requesting frames', () => {
   withFakeDom(({ root, stepFrame, framePending }) => {
     const settings = defaultSettings(5);
-    settings.order = 'kung-fu'; settings.opening = 'none';
+    settings.order = 'kung-fu';
+    settings.opening = 'none';
     settings.sides.W.torus = true;
-    settings.sides.W.placementMs = 400; settings.sides.B.movementMs = 200;
+    settings.sides.W.placementMs = 400;
+    settings.sides.B.movementMs = 200;
     const state = initialState(settings);
     state.board['2,2'] = [{ color: 'B', kind: 'F' }];
     let now = 1060;
     const board = new Board(root as unknown as HTMLElement, () => {});
-    const runtime = { startAt: 1100, placements: { W: 1200 }, squares: { '2,2': 1100 },
-      flights: [{ actor: 'W' as const, from: { x: 4, y: 2 }, to: { x: 0, y: 2 }, depart: 1000, arrive: 1200, pieces: [{ color: 'W', kind: 'C' } as const] }] };
-    const options = { state, settings, actor: 'W' as const, interactive: true, runtime, now: () => now, flightNow: () => now - 60 };
+    const runtime = {
+      startAt: 1100,
+      placements: { W: 1200 },
+      squares: { '2,2': 1100 },
+      flights: [
+        {
+          actor: 'W' as const,
+          from: { x: 4, y: 2 },
+          to: { x: 0, y: 2 },
+          depart: 1000,
+          arrive: 1200,
+          pieces: [{ color: 'W', kind: 'C' } as const],
+        },
+      ],
+    };
+    const options = {
+      state,
+      settings,
+      actor: 'W' as const,
+      interactive: true,
+      runtime,
+      now: () => now,
+      flightNow: () => now - 60,
+    };
     board.update(options);
     const cell = root.querySelectorAll('.tak-square').find(el => el.dataset.key === '2,2')!;
     const reserve = root.querySelectorAll('.tak-reserve').find(el => el.dataset.color === 'W')!;
@@ -1135,21 +1488,33 @@ test('cooldowns expire or clear on snapshots; torus flights land, freeze and sto
     assert.equal(root.querySelector('.tak-countdown')!.textContent, '1');
     assert.equal(cell.querySelector('.tak-cd')!.style.height, '20%');
     assert.equal(reserve.querySelector('.tak-cd')!.style.height, '35%');
-    now = 1160; stepFrame();
+    now = 1160;
+    stepFrame();
     assert.ok(!cell.classList.contains('is-cooling'));
     assert.ok(root.querySelector('.tak-countdown')!.hidden);
     assert.equal(reserve.querySelector('.tak-cd')!.style.height, '10%');
-    assert.deepEqual(positions(), [['90%', '40%'], ['-10%', '40%']]);
+    assert.deepEqual(positions(), [
+      ['90%', '40%'],
+      ['-10%', '40%'],
+    ]);
 
     board.update({ ...options, runtime: { ...runtime, placements: {} } });
     assert.ok(!reserve.classList.contains('is-cooling'));
-    now = 1200; stepFrame(); // real-time timers are done; the hand still has 60 ms to travel
+    now = 1200;
+    stepFrame(); // real-time timers are done; the hand still has 60 ms to travel
     assert.ok(framePending());
-    now = 1260; stepFrame();
-    assert.deepEqual(positions(), [['100%', '40%'], ['0%', '40%']]);
+    now = 1260;
+    stepFrame();
+    assert.deepEqual(positions(), [
+      ['100%', '40%'],
+      ['0%', '40%'],
+    ]);
     assert.ok(!framePending());
     board.update({ ...options, runtime: { ...runtime, at: 1050 } });
-    assert.deepEqual(positions(), [['85%', '40%'], ['-15%', '40%']]);
+    assert.deepEqual(positions(), [
+      ['85%', '40%'],
+      ['-15%', '40%'],
+    ]);
     // A frozen review keeps the cooldowns as they stood at that moment, and asks for no frames.
     assert.equal(cell.querySelector('.tak-cd')!.style.height, '25%');
     assert.equal(reserve.querySelector('.tak-cd')!.style.height, '37.5%');
@@ -1166,7 +1531,9 @@ test('cooldowns expire or clear on snapshots; torus flights land, freeze and sto
 test('board CSS stacks void tiles above reserves and previews between premoves and cooldowns', () => {
   const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
   const zIndex = (selector: string) => {
-    const match = css.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{[^}]*z-index:\\s*(\\d+)`));
+    const match = css.match(
+      new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{[^}]*z-index:\\s*(\\d+)`),
+    );
     assert.ok(match, `missing z-index for ${selector}`);
     return Number(match[1]);
   };

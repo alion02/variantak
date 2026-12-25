@@ -1,6 +1,21 @@
 import {
-  actionId, applyAction, coord, defaultSettings, initialState, key, placementPieces, settleFlights,
-  type Action, type Color, type Drop, type FlightView, type Piece, type Pos, type Settings, type SpreadView, type State,
+  type Action,
+  actionId,
+  applyAction,
+  type Color,
+  coord,
+  type Drop,
+  defaultSettings,
+  type FlightView,
+  initialState,
+  key,
+  type Piece,
+  type Pos,
+  placementPieces,
+  type Settings,
+  type SpreadView,
+  type State,
+  settleFlights,
 } from './rules.js';
 
 export type Entry = {
@@ -29,7 +44,8 @@ export type Branch = {
 export type BranchSummary = Pick<Branch, 'id' | 'parentId' | 'forkIndex' | 'head'>;
 
 function stepDir(from: Pos, to: Pos, size: number, torus: boolean): string {
-  let x = to.x - from.x, y = to.y - from.y;
+  let x = to.x - from.x,
+    y = to.y - from.y;
   if (torus) {
     if (Math.abs(x) === size - 1) x = -Math.sign(x);
     if (Math.abs(y) === size - 1) y = -Math.sign(y);
@@ -37,7 +53,14 @@ function stepDir(from: Pos, to: Pos, size: number, torus: boolean): string {
   return x > 0 ? '>' : x < 0 ? '<' : y > 0 ? '+' : '-';
 }
 
-function formatSpread(from: Pos, drops: readonly Drop[], settings: Settings, actor?: Color, to?: Pos, carry?: number): string {
+function formatSpread(
+  from: Pos,
+  drops: readonly Drop[],
+  settings: Settings,
+  actor?: Color,
+  to?: Pos,
+  carry?: number,
+): string {
   const torus = actor ? settings.sides[actor].torus : settings.sides.W.torus || settings.sides.B.torus;
   const total = carry ?? drops.reduce((n, d) => n + d.count, 0);
   const prefix = (total > 1 ? total : '') + coord(from);
@@ -62,18 +85,28 @@ export function notation(action: Action | undefined, settings: Settings, actor?:
   if (!action) return 'Start';
   let ptn: string;
   switch (action.type) {
-    case 'place': ptn = (action.kind === 'F' ? '' : action.kind) + coord(action.at); break;
-    case 'pie': ptn = 'Swap colors'; break;
-    case 'pass': ptn = 'Pass'; break;
-    case 'spread': ptn = formatSpread(action.from, action.drops, settings, actor); break;
+    case 'place':
+      ptn = (action.kind === 'F' ? '' : action.kind) + coord(action.at);
+      break;
+    case 'pie':
+      ptn = 'Swap colors';
+      break;
+    case 'pass':
+      ptn = 'Pass';
+      break;
+    case 'spread':
+      ptn = formatSpread(action.from, action.drops, settings, actor);
+      break;
   }
   return ptn + (action.duck ? `@${coord(action.duck)}` : '');
 }
 
 export function entryLabel(entry: Entry, settings: Settings): string {
-  const move = entry.action ? notation(entry.action, settings, entry.actor)
-    : entry.spread ? formatSpread(entry.spread.from, entry.spread.drops, settings, entry.actor, entry.spread.to, entry.spread.carry)
-    : undefined;
+  const move = entry.action
+    ? notation(entry.action, settings, entry.actor)
+    : entry.spread
+      ? formatSpread(entry.spread.from, entry.spread.drops, settings, entry.actor, entry.spread.to, entry.spread.carry)
+      : undefined;
   if (!move) return entry.label ?? 'Hidden move';
   return entry.label === 'Conflict' ? `${move}#` : move;
 }
@@ -83,10 +116,14 @@ export function entryLabel(entry: Entry, settings: Settings): string {
  * spread can hand pieces back that the viewer never saw leave, which would make it a guess.
  */
 export function ownReserves(
-  settings: Settings, entries: readonly Entry[], upto: number, viewer: Color,
+  settings: Settings,
+  entries: readonly Entry[],
+  upto: number,
+  viewer: Color,
 ): { stones: number; caps: number } | undefined {
   if (settings.sides.W.void === 'return' || settings.sides.B.void === 'return') return undefined;
-  let stones = settings.sides[viewer].stones, caps = settings.sides[viewer].caps;
+  let stones = settings.sides[viewer].stones,
+    caps = settings.sides[viewer].caps;
   for (let i = 0; i <= upto && i < entries.length; i++) {
     const entry = entries[i];
     if (entry.action?.type !== 'place' || !entry.actor) continue;
@@ -102,14 +139,19 @@ export function ownReserves(
     if ((entry.state.board[id]?.length ?? 0) !== (before.board[id]?.length ?? 0) + pieces.length) continue;
     for (const placed of pieces) {
       if (placed.color !== viewer) continue;
-      if (placed.kind === 'C') caps--; else stones--;
+      if (placed.kind === 'C') caps--;
+      else stones--;
     }
   }
   return { stones: Math.max(0, stones), caps: Math.max(0, caps) };
 }
 
 const samePieces = (a: readonly Piece[] | undefined, b: readonly Piece[] | undefined): boolean =>
-  a === b || (!!a && !!b && a.length === b.length && a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind));
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.length === b.length &&
+    a.every((piece, i) => piece.color === b[i].color && piece.kind === b[i].kind));
 const timeAdd = (time: number, delay: number) => Math.min(Number.MAX_SAFE_INTEGER, time + delay);
 
 export type KungFuCooldowns = { placements: Partial<Record<Color, number>>; squares: Record<string, number> };
@@ -154,7 +196,10 @@ export class KungFuReplay {
   private step(entries: readonly Entry[], i: number, settings: Settings): void {
     const entry = entries[i];
     const before = i > 0 ? entries[i - 1] : undefined;
-    if (entry.visible) { this.masked = true; return; }
+    if (entry.visible) {
+      this.masked = true;
+      return;
+    }
     if (entry.at === undefined || !before) return;
     const time = entry.at;
     const charge = (k: string) => {
@@ -218,7 +263,10 @@ export function moveRows(entries: readonly Entry[], order: Settings['order'] = '
       step = i;
     }
     if (!entry.actor && entry.label) {
-      if (row) { rows.push(row); row = undefined; }
+      if (row) {
+        rows.push(row);
+        row = undefined;
+      }
       rows.push({ moveNum, span: step });
       continue;
     }
@@ -243,17 +291,37 @@ export function moveRows(entries: readonly Entry[], order: Settings['order'] = '
 const sameMove = (a: Entry | undefined, b: Entry): boolean =>
   !!a?.action && !!b.action && a.actor === b.actor && actionId(a.action) === actionId(b.action);
 const sameSpread = (a: Entry | undefined, b: Entry): boolean =>
-  !!a?.spread && !!b.spread && a.spread.id === b.spread.id && a.spread.drops.length === b.spread.drops.length && !a.spread.to === !b.spread.to;
+  !!a?.spread &&
+  !!b.spread &&
+  a.spread.id === b.spread.id &&
+  a.spread.drops.length === b.spread.drops.length &&
+  !a.spread.to === !b.spread.to;
 
 const position = (s: string) => ({ x: s.charCodeAt(0) - 97, y: Number(s[1]) - 1 });
 const place = (at: string, kind: 'F' | 'S' | 'C' = 'F'): Action => ({ type: 'place', at: position(at), kind });
-const spread = (from: string, at: string): Action => ({ type: 'spread', from: position(from), drops: [{ at: position(at), count: 1 }] });
+const spread = (from: string, at: string): Action => ({
+  type: 'spread',
+  from: position(from),
+  drops: [{ at: position(at), count: 1 }],
+});
 export const sandboxSettings = defaultSettings(5);
 export function openingDemo(): Entry[] {
   const entries: Entry[] = [{ state: initialState(sandboxSettings) }];
   const actions = [
-    place('a1'), place('e5'), place('c3'), place('b2'), place('d3'), place('c2'), place('b3'),
-    place('d2'), place('c4', 'S'), place('d4', 'C'), place('e3'), spread('c2', 'c3'), spread('b3', 'c3'), place('a4'),
+    place('a1'),
+    place('e5'),
+    place('c3'),
+    place('b2'),
+    place('d3'),
+    place('c2'),
+    place('b3'),
+    place('d2'),
+    place('c4', 'S'),
+    place('d4', 'C'),
+    place('e3'),
+    spread('c2', 'c3'),
+    spread('b3', 'c3'),
+    place('a4'),
   ];
   for (const action of actions) {
     const old = entries.at(-1)!.state;
@@ -265,7 +333,12 @@ export function openingDemo(): Entry[] {
 export class Timeline {
   private lines: Branch[] = [];
   private serial = 0;
-  private stepCache?: { entries: Entry[]; tip?: Entry; indices: number[]; pairs?: Map<number, readonly [number, number]> };
+  private stepCache?: {
+    entries: Entry[];
+    tip?: Entry;
+    indices: number[];
+    pairs?: Map<number, readonly [number, number]>;
+  };
   selected = 0;
   index = -1;
   time?: number;
@@ -277,11 +350,21 @@ export class Timeline {
     this.order = order;
   }
 
-  get entries(): Entry[] { return this.lines.find(v => v.id === this.selected)?.entries ?? this.main; }
-  get cursor(): number { return this.index < 0 ? this.entries.length - 1 : Math.min(this.index, this.entries.length - 1); }
-  get current(): Entry { return this.entries[this.cursor]; }
-  get atLive(): boolean { return !this.selected && this.index < 0 && this.time === undefined; }
-  get isTimed(): boolean { return !this.selected && this.entries.length > 0 && this.entries[0].at !== undefined; }
+  get entries(): Entry[] {
+    return this.lines.find(v => v.id === this.selected)?.entries ?? this.main;
+  }
+  get cursor(): number {
+    return this.index < 0 ? this.entries.length - 1 : Math.min(this.index, this.entries.length - 1);
+  }
+  get current(): Entry {
+    return this.entries[this.cursor];
+  }
+  get atLive(): boolean {
+    return !this.selected && this.index < 0 && this.time === undefined;
+  }
+  get isTimed(): boolean {
+    return !this.selected && this.entries.length > 0 && this.entries[0].at !== undefined;
+  }
   get branches(): BranchSummary[] {
     const depths = new Map([[0, 0]]);
     return this.lines.map(({ id, parentId, forkIndex, head }) => {
@@ -292,7 +375,8 @@ export class Timeline {
   }
 
   get stepIndices(): readonly number[] {
-    const entries = this.entries, tip = entries.at(-1);
+    const entries = this.entries,
+      tip = entries.at(-1);
     // Online snapshots replace the array; local moves and takebacks change its tip.
     if (this.stepCache?.entries === entries && this.stepCache.tip === tip) return this.stepCache.indices;
     if (this.order === 'simultak') {
@@ -327,7 +411,8 @@ export class Timeline {
 
   stepPosition(steps: readonly number[]): number {
     const cursor = this.cursor;
-    let hi = steps.length, lo = 0;
+    let hi = steps.length,
+      lo = 0;
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
       if (steps[mid] <= cursor) lo = mid + 1;
@@ -356,8 +441,10 @@ export class Timeline {
     const start = entries[0].at!;
     const lastAt = entries.at(-1)?.at ?? start;
     const end = Math.max(start, liveEnd !== undefined ? Math.max(lastAt, liveEnd) : lastAt);
-    const current = this.index < 0 && this.time === undefined
-      ? end : Math.min(end, Math.max(start, this.time ?? entries[this.cursor]?.at ?? end));
+    const current =
+      this.index < 0 && this.time === undefined
+        ? end
+        : Math.min(end, Math.max(start, this.time ?? entries[this.cursor]?.at ?? end));
     return { start, end, current };
   }
 
@@ -397,7 +484,8 @@ export class Timeline {
     const active = steps[pos];
     if (delta < 0) {
       const activeAt = this.entries[active]?.at;
-      const afterActive = this.cursor > active || (this.time !== undefined && activeAt !== undefined && this.time > activeAt);
+      const afterActive =
+        this.cursor > active || (this.time !== undefined && activeAt !== undefined && this.time > activeAt);
       const targetPos = afterActive ? pos + delta + 1 : pos + delta;
       this.move(steps[Math.max(0, targetPos)]);
     } else {
@@ -439,7 +527,10 @@ export class Timeline {
     if (!unmasked || this.selected || this.index < 0 || prevTime === undefined) return;
     if ((prevEntry?.action || prevEntry?.spread) && prevTime === prevEntry.at) {
       const match = main.findIndex(h => h.at === prevTime && (sameMove(h, prevEntry) || sameSpread(h, prevEntry)));
-      if (match >= 0) { this.move(match); return; }
+      if (match >= 0) {
+        this.move(match);
+        return;
+      }
     }
     this.seekTime(prevTime);
   }
@@ -466,7 +557,11 @@ export class Timeline {
     if (!removed) return;
     this.lines = this.lines
       .filter(l => l.id !== id)
-      .map(l => l.parentId === id ? { ...l, parentId: removed.parentId, forkIndex: Math.min(l.forkIndex, removed.forkIndex) } : l);
+      .map(l =>
+        l.parentId === id
+          ? { ...l, parentId: removed.parentId, forkIndex: Math.min(l.forkIndex, removed.forkIndex) }
+          : l,
+      );
     if (this.selected === id) {
       this.selected = this.lines.some(l => l.id === removed.parentId) ? removed.parentId : 0;
       this.move(removed.forkIndex);
@@ -475,8 +570,12 @@ export class Timeline {
 
   /** Only the sandbox may edit main; recorded games may undo local analysis moves only. */
   canUndo(editMain: boolean): boolean {
-    return this.index < 0 && this.time === undefined && this.entries.length > 1
-      && (editMain || this.lines.some(l => l.id === this.selected));
+    return (
+      this.index < 0 &&
+      this.time === undefined &&
+      this.entries.length > 1 &&
+      (editMain || this.lines.some(l => l.id === this.selected))
+    );
   }
 
   undo(editMain: boolean): void {
@@ -514,8 +613,9 @@ export class Timeline {
       this.move(forkIndex + 1);
       return;
     }
-    const existing = this.lines.find(l =>
-      l.parentId === parentId && l.forkIndex === forkIndex && sameMove(l.entries[l.moveIndex], entry));
+    const existing = this.lines.find(
+      l => l.parentId === parentId && l.forkIndex === forkIndex && sameMove(l.entries[l.moveIndex], entry),
+    );
     if (existing) {
       this.selected = existing.id;
       this.move(existing.moveIndex);
@@ -546,10 +646,20 @@ export function resultText(result: State['result'], players?: Partial<Record<Col
   const name = result.winner && (players?.[result.winner] || (result.winner === 'W' ? 'White' : 'Black'));
   const reason = result.reason.toLowerCase().replaceAll('_', '-');
   const label: Record<string, string> = {
-    'road': 'by road', 'crossroads': 'by crossroads', 'flat': 'on flats', 'flats': 'on flats',
-    'flat count': 'on flats', 'board fill': 'on flats', 'fill': 'on flats', 'flat out': 'on flats',
-    'flat-out': 'on flats', 'no-legal-actions': 'on flats', 'timeout': 'on time', 'time': 'on time',
-    'resign': 'by resignation', 'resignation': 'by resignation',
+    road: 'by road',
+    crossroads: 'by crossroads',
+    flat: 'on flats',
+    flats: 'on flats',
+    'flat count': 'on flats',
+    'board fill': 'on flats',
+    fill: 'on flats',
+    'flat out': 'on flats',
+    'flat-out': 'on flats',
+    'no-legal-actions': 'on flats',
+    timeout: 'on time',
+    time: 'on time',
+    resign: 'by resignation',
+    resignation: 'by resignation',
   };
   const detail = label[reason] ?? `(${result.reason})`;
   return name ? `${name} wins ${detail}` : `Draw ${detail}`;

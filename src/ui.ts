@@ -1,13 +1,25 @@
 const paths: Record<string, string> = {
-  first: '<path d="M6 5v14m12-13-8 6 8 6"/>', last: '<path d="M18 5v14M6 6l8 6-8 6"/>', prev: '<path d="m15 5-7 7 7 7"/>', next: '<path d="m9 5 7 7-7 7"/>',
+  first: '<path d="M6 5v14m12-13-8 6 8 6"/>',
+  last: '<path d="M18 5v14M6 6l8 6-8 6"/>',
+  prev: '<path d="m15 5-7 7 7 7"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
   // Pieces are solid and proportioned like the stones on the board.
-  flat: '<path d="M2 2h20v20H2z" fill="currentColor" stroke="none"/>', wall: '<path d="M8.25 2h7.5v20h-7.5z" transform="rotate(-45 12 12)" fill="currentColor" stroke="none"/>', cap: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/>',
+  flat: '<path d="M2 2h20v20H2z" fill="currentColor" stroke="none"/>',
+  wall: '<path d="M8.25 2h7.5v20h-7.5z" transform="rotate(-45 12 12)" fill="currentColor" stroke="none"/>',
+  cap: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/>',
 };
 export function icon(name: string, size = 14) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true">${paths[name] ?? ''}</svg>`;
 }
-export const esc = (val: unknown) => String(val ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
+export const esc = (val: unknown) =>
+  String(val ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) =>
+  root.querySelector<T>(sel)!;
 export type HelpItem = { label: string; text: string; active?: boolean; value?: string };
 export type HelpSpec = { title?: string; body?: string; code?: string; items?: HelpItem[] };
 
@@ -30,7 +42,9 @@ export function helpTrigger(label: string, help: string | HelpSpec, opts: HelpTr
     opts.forSelect ? `data-help-for="${esc(opts.forSelect)}"` : '',
     opts.anchor ? `data-help-anchor="${esc(opts.anchor)}"` : '',
     `data-help-spec="${esc(JSON.stringify(spec))}"`,
-  ].filter(Boolean).join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
   return `<button ${attrs}>${esc(label)}</button>`;
 }
 
@@ -67,8 +81,10 @@ function isPopoverOpen(): boolean {
   return supportsPopover ? popover.matches(':popover-open') : !popover.hidden;
 }
 function clearTimers() {
-  clearTimeout(openTimer); openTimer = undefined;
-  clearTimeout(closeTimer); closeTimer = undefined;
+  clearTimeout(openTimer);
+  openTimer = undefined;
+  clearTimeout(closeTimer);
+  closeTimer = undefined;
 }
 function resolveHelp(trigger: HTMLElement): HelpSpec | undefined {
   const raw = trigger.dataset.helpSpec;
@@ -80,11 +96,16 @@ function resolveHelp(trigger: HTMLElement): HelpSpec | undefined {
       const control = document.getElementById(forId) as HTMLSelectElement | null;
       if (control) {
         const current = control.value;
-        return { ...spec, items: spec.items.map(item => ({ ...item, active: item.value !== undefined && item.value === current })) };
+        return {
+          ...spec,
+          items: spec.items.map(item => ({ ...item, active: item.value !== undefined && item.value === current })),
+        };
       }
     }
     return spec;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 function renderPopoverContent(el: HTMLDivElement, spec: HelpSpec) {
   const frag = document.createDocumentFragment();
@@ -149,7 +170,10 @@ function positionPopover(trigger: HTMLElement) {
   const vw = vv?.width ?? document.documentElement.clientWidth;
   const vh = vv?.height ?? window.innerHeight;
   const anchor = anchorElementFor(trigger);
-  if (!isAnchorVisible(anchor, vw, vh, vx, vy)) { hideHelp(); return; }
+  if (!isAnchorVisible(anchor, vw, vh, vx, vy)) {
+    hideHelp();
+    return;
+  }
   const margin = 8;
   const gap = 6;
   const rect = anchor.getBoundingClientRect();
@@ -176,7 +200,10 @@ function positionPopover(trigger: HTMLElement) {
 function openHelp(trigger: HTMLElement, pin: boolean) {
   clearTimers();
   const spec = resolveHelp(trigger);
-  if (!spec) { hideHelp(); return; }
+  if (!spec) {
+    hideHelp();
+    return;
+  }
   const el = ensurePopover();
   const host = dialog.open ? dialog : document.body;
   if (el.parentElement !== host) host.append(el);
@@ -203,7 +230,10 @@ export function hideHelp() {
   clearTimers();
   outsideTouch = null;
   pressedTrigger = null;
-  if (repositionFrame !== undefined) { cancelAnimationFrame(repositionFrame); repositionFrame = undefined; }
+  if (repositionFrame !== undefined) {
+    cancelAnimationFrame(repositionFrame);
+    repositionFrame = undefined;
+  }
   if (activeTrigger) {
     activeTrigger.setAttribute('aria-expanded', 'false');
     activeTrigger.removeAttribute('aria-describedby');
@@ -222,14 +252,23 @@ export function hideHelp() {
 }
 export function syncHelp() {
   if (!activeTrigger) return;
-  if (!activeTrigger.isConnected || (dialog.open && !dialog.contains(activeTrigger))) { hideHelp(); return; }
+  if (!activeTrigger.isConnected || (dialog.open && !dialog.contains(activeTrigger))) {
+    hideHelp();
+    return;
+  }
   positionPopover(activeTrigger);
 }
 export function refreshHelp() {
   if (!activeTrigger || !popover || !isPopoverOpen()) return;
-  if (!activeTrigger.isConnected) { hideHelp(); return; }
+  if (!activeTrigger.isConnected) {
+    hideHelp();
+    return;
+  }
   const spec = resolveHelp(activeTrigger);
-  if (!spec) { hideHelp(); return; }
+  if (!spec) {
+    hideHelp();
+    return;
+  }
   renderPopoverContent(popover, spec);
   positionPopover(activeTrigger);
 }
@@ -248,45 +287,65 @@ function scheduleReposition() {
   });
 }
 
-document.addEventListener('pointerdown', event => {
-  const isTouch = Boolean(event.pointerType && event.pointerType !== 'mouse');
-  if (isTouch) lastTouchAt = performance.now();
-  outsideTouch = null;
-  pressedTrigger = null;
-  if (!activeTrigger) return;
-  const target = event.target instanceof Element ? event.target : null;
-  if (pinned && popover?.contains(target)) return;
-  const trigger = triggerFor(target);
-  if (trigger === activeTrigger) {
-    pressedTrigger = trigger;
-    return;
-  }
-  // Close hover previews immediately on press. For pinned popovers, remember short
-  // outside taps so blank areas dismiss on iOS Safari too, while touch scrolling stays open.
-  if (!pinned) hideHelp();
-  else if (isTouch && !trigger) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
-}, true);
-document.addEventListener('pointercancel', () => { outsideTouch = null; pressedTrigger = null; }, true);
-document.addEventListener('pointerup', event => {
-  if (event.pointerType && event.pointerType !== 'mouse') lastTouchAt = performance.now();
-  pressedTrigger = null;
-  if (outsideTouch && event.pointerId === outsideTouch.id) {
-    const moved = Math.hypot(event.clientX - outsideTouch.x, event.clientY - outsideTouch.y);
+document.addEventListener(
+  'pointerdown',
+  event => {
+    const isTouch = Boolean(event.pointerType && event.pointerType !== 'mouse');
+    if (isTouch) lastTouchAt = performance.now();
     outsideTouch = null;
-    if (moved < 8 && activeTrigger && pinned) hideHelp();
-  }
-}, true);
+    pressedTrigger = null;
+    if (!activeTrigger) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (pinned && popover?.contains(target)) return;
+    const trigger = triggerFor(target);
+    if (trigger === activeTrigger) {
+      pressedTrigger = trigger;
+      return;
+    }
+    // Close hover previews immediately on press. For pinned popovers, remember short
+    // outside taps so blank areas dismiss on iOS Safari too, while touch scrolling stays open.
+    if (!pinned) hideHelp();
+    else if (isTouch && !trigger) outsideTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  },
+  true,
+);
+document.addEventListener(
+  'pointercancel',
+  () => {
+    outsideTouch = null;
+    pressedTrigger = null;
+  },
+  true,
+);
+document.addEventListener(
+  'pointerup',
+  event => {
+    if (event.pointerType && event.pointerType !== 'mouse') lastTouchAt = performance.now();
+    pressedTrigger = null;
+    if (outsideTouch && event.pointerId === outsideTouch.id) {
+      const moved = Math.hypot(event.clientX - outsideTouch.x, event.clientY - outsideTouch.y);
+      outsideTouch = null;
+      if (moved < 8 && activeTrigger && pinned) hideHelp();
+    }
+  },
+  true,
+);
 document.addEventListener('pointerover', event => {
   if (event.pointerType !== 'mouse' || performance.now() - lastTouchAt < 600 || pinned) return;
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
   const trigger = triggerFor(target);
   if (!trigger) return;
-  clearTimeout(closeTimer); closeTimer = undefined;
+  clearTimeout(closeTimer);
+  closeTimer = undefined;
   if (activeTrigger === trigger && isPopoverOpen()) return;
   clearTimeout(openTimer);
   if (activeTrigger && isPopoverOpen()) openHelp(trigger, false);
-  else openTimer = setTimeout(() => { openTimer = undefined; if (!pinned && trigger.isConnected) openHelp(trigger, false); }, 160);
+  else
+    openTimer = setTimeout(() => {
+      openTimer = undefined;
+      if (!pinned && trigger.isConnected) openHelp(trigger, false);
+    }, 160);
 });
 document.addEventListener('pointerout', event => {
   if (event.pointerType !== 'mouse' || pinned) return;
@@ -294,10 +353,14 @@ document.addEventListener('pointerout', event => {
   if (!target || !triggerFor(target)) return;
   const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
   if (related && activeTrigger && triggerFor(related) === activeTrigger) return;
-  clearTimeout(openTimer); openTimer = undefined;
+  clearTimeout(openTimer);
+  openTimer = undefined;
   if (!activeTrigger) return;
   clearTimeout(closeTimer);
-  closeTimer = setTimeout(() => { closeTimer = undefined; if (!pinned) hideHelp(); }, 120);
+  closeTimer = setTimeout(() => {
+    closeTimer = undefined;
+    if (!pinned) hideHelp();
+  }, 120);
 });
 document.addEventListener('click', event => {
   const target = event.target instanceof Element ? event.target : null;
@@ -316,7 +379,10 @@ document.addEventListener('focusin', event => {
   const trigger = triggerFor(target);
   if (trigger) {
     if (activeTrigger === trigger) return;
-    if (target === trigger && trigger.matches(':focus-visible')) { openHelp(trigger, false); return; }
+    if (target === trigger && trigger.matches(':focus-visible')) {
+      openHelp(trigger, false);
+      return;
+    }
   }
   if (activeTrigger && pressedTrigger !== activeTrigger) hideHelp();
 });
@@ -326,25 +392,39 @@ document.addEventListener('focusout', event => {
   if (related && triggerFor(related) === activeTrigger) return;
   hideHelp();
 });
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && activeTrigger) {
-    event.preventDefault();
-    event.stopPropagation();
-    const prev = activeTrigger;
-    const restore = prev.isConnected && document.activeElement === document.body;
-    hideHelp();
-    if (restore) prev.focus({ preventScroll: true });
-  }
-}, true);
-document.addEventListener('scroll', event => {
-  if (!activeTrigger) return;
-  if (pinned && event.target instanceof Node && popover?.contains(event.target)) return;
-  if (pinned) scheduleReposition();
-  else hideHelp();
-}, true);
-window.addEventListener('resize', () => { if (activeTrigger) scheduleReposition(); });
-window.visualViewport?.addEventListener('resize', () => { if (activeTrigger) scheduleReposition(); });
-window.visualViewport?.addEventListener('scroll', () => { if (activeTrigger) scheduleReposition(); });
+document.addEventListener(
+  'keydown',
+  event => {
+    if (event.key === 'Escape' && activeTrigger) {
+      event.preventDefault();
+      event.stopPropagation();
+      const prev = activeTrigger;
+      const restore = prev.isConnected && document.activeElement === document.body;
+      hideHelp();
+      if (restore) prev.focus({ preventScroll: true });
+    }
+  },
+  true,
+);
+document.addEventListener(
+  'scroll',
+  event => {
+    if (!activeTrigger) return;
+    if (pinned && event.target instanceof Node && popover?.contains(event.target)) return;
+    if (pinned) scheduleReposition();
+    else hideHelp();
+  },
+  true,
+);
+window.addEventListener('resize', () => {
+  if (activeTrigger) scheduleReposition();
+});
+window.visualViewport?.addEventListener('resize', () => {
+  if (activeTrigger) scheduleReposition();
+});
+window.visualViewport?.addEventListener('scroll', () => {
+  if (activeTrigger) scheduleReposition();
+});
 
 export const dialog = $<HTMLDialogElement>('#dialog');
 export function showDialog(title: string, content: string, wide = false) {
@@ -362,23 +442,51 @@ dialog.addEventListener('cancel', event => {
   }
 });
 dialog.addEventListener('close', () => hideHelp());
-dialog.addEventListener('click', event => { if (event.target === dialog) {
-  const rect = dialog.getBoundingClientRect();
-  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
-}});
+dialog.addEventListener('click', event => {
+  if (event.target === dialog) {
+    const rect = dialog.getBoundingClientRect();
+    if (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    )
+      dialog.close();
+  }
+});
 let toastTimer: ReturnType<typeof setTimeout>;
 export function notify(text: string, error = false) {
-  const toast = $('#toast'); toast.textContent = text; toast.hidden = false;
+  const toast = $('#toast');
+  toast.textContent = text;
+  toast.hidden = false;
   toast.classList.toggle('error', error);
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 4200);
 }
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
 }
 export type ApiTiming = { elapsed: number; server?: number };
-export async function api<T = unknown>(path: string, method = 'GET', value?: unknown, onTiming?: (timing: ApiTiming) => void): Promise<T> {
+export async function api<T = unknown>(
+  path: string,
+  method = 'GET',
+  value?: unknown,
+  onTiming?: (timing: ApiTiming) => void,
+): Promise<T> {
   const started = onTiming ? performance.now() : 0;
-  const response = await fetch(`/api/${path}`, { method, headers: value === undefined ? {} : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value), cache: 'no-store' });
+  const response = await fetch(`/api/${path}`, {
+    method,
+    headers: value === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: value === undefined ? undefined : JSON.stringify(value),
+    cache: 'no-store',
+  });
   const payload = await response.json();
   if (!response.ok) throw new ApiError(payload.error || `Request failed (${response.status})`, response.status);
   if (onTiming) {
@@ -388,16 +496,21 @@ export async function api<T = unknown>(path: string, method = 'GET', value?: unk
   }
   return payload as T;
 }
-export const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 export const anError = (err: unknown) => notify(errorText(err), true);
 export function bindForm(form: HTMLFormElement, handler: (form: FormData) => Promise<void>) {
-  form.onsubmit = (event) => {
+  form.onsubmit = event => {
     event.preventDefault();
     const data = new FormData(form);
     const submit = form.querySelectorAll<HTMLButtonElement>('button[type=submit]');
     const error = form.querySelector<HTMLElement>('.form-error');
     if (error) error.textContent = '';
-    submit.forEach(b => b.disabled = true);
-    void handler(data).catch(err => { if (error) error.textContent = errorText(err); else anError(err); }).finally(() => submit.forEach(b => b.disabled = false));
+    submit.forEach(b => (b.disabled = true));
+    void handler(data)
+      .catch(err => {
+        if (error) error.textContent = errorText(err);
+        else anError(err);
+      })
+      .finally(() => submit.forEach(b => (b.disabled = false)));
   };
 }

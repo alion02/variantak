@@ -1,7 +1,10 @@
 export type HistoryPage<T> = { history: T[]; historyKey?: string; historyFrom?: number };
 
 /** The live board is always a snapshot. Only the immutable, viewer-specific replay prefix is reused. */
-export async function readRoom<T extends HistoryPage<unknown>>(read: (query: string) => Promise<T>, previous?: T): Promise<T> {
+export async function readRoom<T extends HistoryPage<unknown>>(
+  read: (query: string) => Promise<T>,
+  previous?: T,
+): Promise<T> {
   if (!previous?.historyKey) return read('');
   const from = previous.history.length;
   const next = await read(`?historyKey=${encodeURIComponent(previous.historyKey)}&historyFrom=${from}`);

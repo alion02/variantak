@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cancelKungFu, createKungFu, kungFuAt, kungFuView, runKungFu, submitKungFu } from '../kungfu.js';
-import { defaultSettings, initialState, settleFlights } from '../rules.js';
 import type { Action, Kind, Settings } from '../rules.js';
+import { defaultSettings, initialState, settleFlights } from '../rules.js';
 
 const flatAt = (x: number, kind: Kind = 'F', y = 0): Action => ({ type: 'place', at: { x, y }, kind });
-const spread = (x: number, ...drops: number[]): Action => ({ type: 'spread', from: { x, y: 0 },
-  drops: drops.map(at => ({ at: { x: at, y: 0 }, count: 1 })) });
+const spread = (x: number, ...drops: number[]): Action => ({
+  type: 'spread',
+  from: { x, y: 0 },
+  drops: drops.map(at => ({ at: { x: at, y: 0 }, count: 1 })),
+});
 function settings(tps = ''): Settings {
   const s = defaultSettings(5);
-  s.order = 'kung-fu'; s.opening = 'none'; s.tps = tps;
+  s.order = 'kung-fu';
+  s.opening = 'none';
+  s.tps = tps;
   for (const side of Object.values(s.sides)) {
-    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
-    side.fill = side.flatOut = false; side.road = 'off';
+    side.travelMs = 100;
+    side.placementMs = 350;
+    side.movementMs = 200;
+    side.fill = side.flatOut = false;
+    side.road = 'off';
   }
   return s;
 }
@@ -27,7 +35,10 @@ test('countdown and equal-time placements resolve White first without charging t
   assert.equal(kungFuAt(run), 4000);
   assert.deepEqual(runKungFu(run, state, s, 3999), []);
   const events = runKungFu(run, state, s, 4000);
-  assert.deepEqual(events.map(e => e.actor), ['W']);
+  assert.deepEqual(
+    events.map(e => e.actor),
+    ['W'],
+  );
   state = events[0].state;
   assert.equal(run.placements.B, undefined);
   assert.equal(run.placements.W, 4350);
@@ -89,12 +100,18 @@ test('stack placements respect reservations, reset cooldowns and cancel premoves
   assert.equal(run.placements.B, undefined);
   submitKungFu(run, state, s, flatAt(1), 'B', 4020);
   state = runKungFu(run, state, s, 4020)[0].state;
-  assert.deepEqual(state.board['1,0'].map(p => p.color), ['B', 'B']);
+  assert.deepEqual(
+    state.board['1,0'].map(p => p.color),
+    ['B', 'B'],
+  );
   assert.equal(run.placements.B, 4370);
   assert.equal(run.squares['1,0'], 4220);
   assert.deepEqual(run.pending, []);
   state = runKungFu(run, state, s, 4100)[0].state;
-  assert.deepEqual(state.board['1,0'].map(p => p.color), ['B', 'B', 'W']);
+  assert.deepEqual(
+    state.board['1,0'].map(p => p.color),
+    ['B', 'B', 'W'],
+  );
 });
 
 test('a later impossible reservation truncates the recorded spread and drops the rest', () => {
@@ -106,9 +123,16 @@ test('a later impossible reservation truncates the recorded spread and drops the
   submitKungFu(run, state, s, flatAt(2, 'C'), 'B', 4050);
   state = runKungFu(run, state, s, 4050)[0].state;
   const completed = runKungFu(run, state, s, 4100)[0];
-  assert.deepEqual(completed.action, { type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 2 }] });
+  assert.deepEqual(completed.action, {
+    type: 'spread',
+    from: { x: 0, y: 0 },
+    drops: [{ at: { x: 1, y: 0 }, count: 2 }],
+  });
   assert.ok(!('label' in completed));
-  assert.deepEqual(completed.state.board['1,0'].map(p => p.kind), ['F', 'C']);
+  assert.deepEqual(
+    completed.state.board['1,0'].map(p => p.kind),
+    ['F', 'C'],
+  );
   assert.equal(run.flights.length, 0);
 });
 
@@ -125,7 +149,10 @@ test('a wall is permitted for a reserved final capstone and the duck cannot occu
   state = runKungFu(run, state, s, 4020)[0].state;
   assert.equal(state.board['1,0'][0].kind, 'S');
   state = runKungFu(run, state, s, 4100)[0].state;
-  assert.deepEqual(state.board['1,0'].map(p => p.kind), ['F', 'C']);
+  assert.deepEqual(
+    state.board['1,0'].map(p => p.kind),
+    ['F', 'C'],
+  );
   assert.deepEqual(state.duck, { x: 2, y: 0 });
   assert.deepEqual(Object.keys(run.squares).sort(), ['1,0']);
 });
@@ -147,7 +174,8 @@ test('only occupied squares cool down', () => {
 
 test('fog spends the placement cooldown if the new duck target was secretly occupied', () => {
   const s = settings('x5/x5/x5/x5/2,x4 1 2');
-  s.sides.W.duck = true; s.sides.W.fog = 'on';
+  s.sides.W.duck = true;
+  s.sides.W.fog = 'on';
   const run = createKungFu(1000);
   const state = initialState(s);
   submitKungFu(run, state, s, { ...flatAt(1), duck: { x: 0, y: 0 } }, 'W', 4000);
@@ -160,7 +188,8 @@ test('fog spends the placement cooldown if the new duck target was secretly occu
 
 test('fog spends the placement cooldown on a placement onto the unseen duck', () => {
   const s = settings('x5/x5/x5/x5/1,x3,D 1 2');
-  s.sides.W.duck = true; s.sides.W.fog = 'on';
+  s.sides.W.duck = true;
+  s.sides.W.fog = 'on';
   const run = createKungFu(1000);
   const state = initialState(s);
   submitKungFu(run, state, s, { ...flatAt(4), duck: { x: 2, y: 2 } }, 'W', 4000);
@@ -252,7 +281,8 @@ test('free probing and a reservation in plain sight both refuse a blocker for fr
 
 test('a blind duck target refused by a reservation is charged like a failed fog probe', () => {
   const s = settings('x5/x5/x5/x5/1,x,1,x,x 1 2');
-  s.sides.B.fog = 'on'; s.sides.B.duck = true;
+  s.sides.B.fog = 'on';
+  s.sides.B.duck = true;
   const run = createKungFu(1000);
   let state = initialState(s);
   submitKungFu(run, state, s, spread(0, 1), 'W', 4000);
@@ -307,7 +337,10 @@ test('queued moves are shown only to their owner and can be withdrawn before the
   const state = initialState(s);
   submitKungFu(run, state, s, flatAt(3), 'W', 1500);
   submitKungFu(run, state, s, spread(0, 1), 'W', 1600);
-  assert.deepEqual(kungFuView(run, undefined, 'W').pending.map(p => p.action.type), ['place', 'spread']);
+  assert.deepEqual(
+    kungFuView(run, undefined, 'W').pending.map(p => p.action.type),
+    ['place', 'spread'],
+  );
   assert.deepEqual(kungFuView(run, undefined, 'B').pending, []);
   assert.deepEqual(kungFuView(run).pending, []);
   assert.equal(kungFuView(run, undefined, undefined, ['W', 'B']).pending.length, 2);
@@ -374,7 +407,10 @@ test('fog blind probes in kung-fu do not dodge the swap opening', () => {
   // Also check hidden duck target failures during swap in kung-fu.
   const duckS = settings();
   duckS.opening = 'swap';
-  for (const side of Object.values(duckS.sides)) { side.fog = 'on'; side.duck = true; }
+  for (const side of Object.values(duckS.sides)) {
+    side.fog = 'on';
+    side.duck = true;
+  }
   const duckRun = createKungFu(1000);
   let duckState = initialState(duckS);
   submitKungFu(duckRun, duckState, duckS, { ...flatAt(0), duck: { x: 2, y: 2 } }, 'W', 4000);
@@ -401,9 +437,7 @@ test('every kung-fu change carries an atomic flights snapshot conserving stones 
   submitKungFu(run, state, s, spread(0, 1, 2, 3), 'W', 4000);
   submitKungFu(run, state, s, flatAt(4, 'F', 4), 'B', 4000);
 
-  const trace = [
-    ...runKungFu(run, state, s, 4000),
-  ];
+  const trace = [...runKungFu(run, state, s, 4000)];
   state = trace.at(-1)!.state;
   for (const t of [4100, 4200, 4300]) {
     const step = runKungFu(run, state, s, t);
@@ -411,11 +445,20 @@ test('every kung-fu change carries an atomic flights snapshot conserving stones 
     state = step.at(-1)!.state;
   }
   assert.equal(trace.length, 5); // W takeoff, B placement, leg 1, leg 2, leg 3
-  assert.deepEqual(trace.map(e => e.flights.length), [1, 1, 1, 1, 0]);
+  assert.deepEqual(
+    trace.map(e => e.flights.length),
+    [1, 1, 1, 1, 0],
+  );
   for (const event of trace) {
     const settled = settleFlights(event.state, s, event.flights);
-    const whiteStones = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
-    const whiteCaps = Object.values(settled.board).flat().filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
+    const whiteStones =
+      Object.values(settled.board)
+        .flat()
+        .filter(p => p.color === 'W' && p.kind !== 'C').length + settled.reserves!.W.stones;
+    const whiteCaps =
+      Object.values(settled.board)
+        .flat()
+        .filter(p => p.color === 'W' && p.kind === 'C').length + settled.reserves!.W.caps;
     assert.equal(whiteStones, 21);
     assert.equal(whiteCaps, 1);
   }
@@ -452,9 +495,21 @@ test('split kung-fu timings and torus apply per player and stack controller', ()
 
   // White spreads [B, W] from b1 -> b2 -> b3, but Black drops a capstone on b3 mid-flight:
   // fallback drops W on top of B at b2, so b2 cools down for W (200ms), not B (500ms).
-  submitKungFu(run, state, s, {
-    type: 'spread', from: { x: 1, y: 0 }, drops: [{ at: { x: 1, y: 1 }, count: 1 }, { at: { x: 1, y: 2 }, count: 1 }],
-  }, 'W', 4800);
+  submitKungFu(
+    run,
+    state,
+    s,
+    {
+      type: 'spread',
+      from: { x: 1, y: 0 },
+      drops: [
+        { at: { x: 1, y: 1 }, count: 1 },
+        { at: { x: 1, y: 2 }, count: 1 },
+      ],
+    },
+    'W',
+    4800,
+  );
   state = runKungFu(run, state, s, 4800)[0].state;
   s.sides.B.caps = 2;
   state = { ...state, reserves: { ...state.reserves!, B: { ...state.reserves!.B, caps: 1 } } };
@@ -471,15 +526,22 @@ test('kung-fu spread emits incremental spread progress without revealing unlande
   s.sides.W.snak = 'full';
   const run = createKungFu(1000);
   let state = initialState(s);
-  submitKungFu(run, state, s, {
-    type: 'spread',
-    from: { x: 1, y: 2 },
-    drops: [
-      { at: { x: 2, y: 2 }, count: 2 },
-      { at: { x: 2, y: 1 }, count: 1 },
-      { at: { x: 2, y: 0 }, count: 2 },
-    ],
-  }, 'W', 4000);
+  submitKungFu(
+    run,
+    state,
+    s,
+    {
+      type: 'spread',
+      from: { x: 1, y: 2 },
+      drops: [
+        { at: { x: 2, y: 2 }, count: 2 },
+        { at: { x: 2, y: 1 }, count: 1 },
+        { at: { x: 2, y: 0 }, count: 2 },
+      ],
+    },
+    'W',
+    4000,
+  );
 
   const [ev0] = runKungFu(run, state, s, 4000);
   assert.equal(ev0.action, undefined);
@@ -489,26 +551,46 @@ test('kung-fu spread emits incremental spread progress without revealing unlande
   const [ev1] = runKungFu(run, state, s, 4100);
   assert.equal(ev1.action, undefined);
   assert.deepEqual(ev1.spread, {
-    id: 1, from: { x: 1, y: 2 }, drops: [{ at: { x: 2, y: 2 }, count: 2 }], to: { x: 2, y: 1 }, carry: 5,
+    id: 1,
+    from: { x: 1, y: 2 },
+    drops: [{ at: { x: 2, y: 2 }, count: 2 }],
+    to: { x: 2, y: 1 },
+    carry: 5,
   });
   state = ev1.state;
 
   const [ev2] = runKungFu(run, state, s, 4200);
   assert.equal(ev2.action, undefined);
   assert.deepEqual(ev2.spread, {
-    id: 1, from: { x: 1, y: 2 }, drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }],
-    to: { x: 2, y: 0 }, carry: 5,
+    id: 1,
+    from: { x: 1, y: 2 },
+    drops: [
+      { at: { x: 2, y: 2 }, count: 2 },
+      { at: { x: 2, y: 1 }, count: 1 },
+    ],
+    to: { x: 2, y: 0 },
+    carry: 5,
   });
   state = ev2.state;
 
   const [ev3] = runKungFu(run, state, s, 4300);
   assert.deepEqual(ev3.action, {
-    type: 'spread', from: { x: 1, y: 2 },
-    drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }, { at: { x: 2, y: 0 }, count: 2 }],
+    type: 'spread',
+    from: { x: 1, y: 2 },
+    drops: [
+      { at: { x: 2, y: 2 }, count: 2 },
+      { at: { x: 2, y: 1 }, count: 1 },
+      { at: { x: 2, y: 0 }, count: 2 },
+    ],
   });
   assert.deepEqual(ev3.spread, {
-    id: 1, from: { x: 1, y: 2 },
-    drops: [{ at: { x: 2, y: 2 }, count: 2 }, { at: { x: 2, y: 1 }, count: 1 }, { at: { x: 2, y: 0 }, count: 2 }],
+    id: 1,
+    from: { x: 1, y: 2 },
+    drops: [
+      { at: { x: 2, y: 2 }, count: 2 },
+      { at: { x: 2, y: 1 }, count: 1 },
+      { at: { x: 2, y: 0 }, count: 2 },
+    ],
     carry: 5,
   });
 });
@@ -531,7 +613,11 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   assert.equal(events1[0].state.ply, state1.ply + 1);
   assert.deepEqual(events1[0].state.board['1,0'], [{ color: 'W', kind: 'F' }]);
   assert.deepEqual(events1[0].spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [{ at: { x: 1, y: 0 }, count: 1 }],
+    to: { x: 2, y: 0 },
+    carry: 2,
   });
   assert.equal(events1[0].flights.length, 1);
   const settled1 = settleFlights(events1[0].state, roadS, events1[0].flights);
@@ -542,9 +628,18 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   uncoverS.sides.W.road = 'on';
   const run2 = createKungFu(1000);
   const state2 = initialState(uncoverS);
-  submitKungFu(run2, state2, uncoverS, {
-    type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }],
-  }, 'W', 4000);
+  submitKungFu(
+    run2,
+    state2,
+    uncoverS,
+    {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [{ at: { x: 0, y: 1 }, count: 1 }],
+    },
+    'W',
+    4000,
+  );
   const [ev2] = runKungFu(run2, state2, uncoverS, 4000);
   assert.deepEqual(ev2.state.result, { winner: 'W', reason: 'road' });
   assert.deepEqual(ev2.spread, { id: 1, from: { x: 0, y: 0 }, drops: [], to: { x: 0, y: 1 }, carry: 1 });
@@ -554,9 +649,18 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   oppUncoverS.sides.B.road = 'on';
   const runOpp = createKungFu(1000);
   const stateOpp = initialState(oppUncoverS);
-  submitKungFu(runOpp, stateOpp, oppUncoverS, {
-    type: 'spread', from: { x: 0, y: 0 }, drops: [{ at: { x: 0, y: 1 }, count: 1 }],
-  }, 'W', 4000);
+  submitKungFu(
+    runOpp,
+    stateOpp,
+    oppUncoverS,
+    {
+      type: 'spread',
+      from: { x: 0, y: 0 },
+      drops: [{ at: { x: 0, y: 1 }, count: 1 }],
+    },
+    'W',
+    4000,
+  );
   const [evOpp] = runKungFu(runOpp, stateOpp, oppUncoverS, 4000);
   assert.deepEqual(evOpp.state.result, { winner: 'B', reason: 'road' });
 
@@ -567,8 +671,12 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   fillS.sides.W.caps = 1;
   fillS.tps = '1,2,1/2,1,2/111C,x,2 1 5';
   for (const side of Object.values(fillS.sides)) {
-    side.travelMs = 100; side.placementMs = 350; side.movementMs = 200;
-    side.road = 'off'; side.fill = true; side.flatOut = false;
+    side.travelMs = 100;
+    side.placementMs = 350;
+    side.movementMs = 200;
+    side.road = 'off';
+    side.fill = true;
+    side.flatOut = false;
   }
   const run3 = createKungFu(1000);
   let state3 = initialState(fillS);
@@ -578,6 +686,10 @@ test('partially completed spreads immediately end the game on road, takeoff unco
   const [ev3] = runKungFu(run3, state3, fillS, 4100);
   assert.deepEqual(ev3.state.result, { winner: 'W', reason: 'fill' });
   assert.deepEqual(ev3.spread, {
-    id: 1, from: { x: 0, y: 0 }, drops: [{ at: { x: 1, y: 0 }, count: 1 }], to: { x: 2, y: 0 }, carry: 2,
+    id: 1,
+    from: { x: 0, y: 0 },
+    drops: [{ at: { x: 1, y: 0 }, count: 1 }],
+    to: { x: 2, y: 0 },
+    carry: 2,
   });
 });
