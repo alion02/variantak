@@ -18,6 +18,8 @@ pnpm start
 
 Run one server process against the data directory.
 
+If you host a modified version, point `SOURCE_URL` in `src/client.ts` (the **Source code** link in **Settings**) at your source, as the [AGPL](../LICENSE) requires.
+
 `pnpm build` cleans `dist/`, bundles the browser with Vite, generates the embed font and compiles only the server dependency graph (`tsconfig.server.json`). `pnpm test` additionally compiles the browser modules and tests into the ignored `dist/` for Node's test runner, so run `pnpm build` again before deploying.
 
 Deploy the complete `dist/` (including `manifest.json`, `assets/` and `embed-font.json`) as one release and restart Node. No `node_modules`, installed fonts or source tree are needed at runtime. The server loads the release at startup. An already open tab needs a reload to switch versions.

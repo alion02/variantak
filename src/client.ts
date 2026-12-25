@@ -101,6 +101,8 @@ type Account = {
 type Bootstrap = { account: Account; open: GameSummary[]; active: GameSummary[] };
 type ArchivePage = { games: GameSummary[]; total: number; hasMore: boolean };
 type Page = 'lobby' | 'new' | 'history' | 'sandbox' | 'settings' | 'game';
+// The AGPL requires offering users of a hosted copy its source. Forks: point this at yours.
+const SOURCE_URL = 'https://github.com/alion02/variantak';
 const roles: Record<Color, string> = { W: 'White', B: 'Black' };
 const orderLabels: Record<Settings['order'], string> = {
   alternating: 'Alternating',
@@ -570,7 +572,7 @@ function renderSettings() {
       <div class="field-inline"><label for="style-select">Board style</label><select id="style-select"><option value="">Theme default</option>${BOARD_STYLES.map(s => `<option value="${s}"${s === prefs.style ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
       <div class="toggle-grid divided">${toggles.map(([key, label]) => `<label class="check"><input type="checkbox" data-pref="${key}"${prefs[key] ? ' checked' : ''}>${label}</label>`).join('')}</div>
     </div></section>
-  </div></div>`;
+  </div><div class="row"><a class="button" href="${SOURCE_URL}" target="_blank" rel="noreferrer">Source code (AGPL)</a></div></div>`;
   showTransfer();
   bindForm($<HTMLFormElement>('#name-form'), async data => {
     await api('account', 'PATCH', { name: String(data.get('name')).trim() });
