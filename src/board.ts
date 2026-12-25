@@ -87,9 +87,8 @@ const PLAYER: Record<Color, 1 | 2> = { W: 1, B: 2 };
 // Stack geometry in percent of a square, as in PTN Ninja.
 const SPACING = 7;
 const LIFT = 3 * SPACING;
-// Reserve geometry in squares.
+// Reserve geometry in squares. A selected piece rises out of its strip; no room is kept for that.
 const STONE = 0.5;
-const RAISE = LIFT / 100;
 const MAX_FLATS = 35;
 const MAX_CAPS = 8;
 const HEARTBEAT_MS = 1000;
@@ -1054,7 +1053,7 @@ export class Board {
         top:
           clockHeight +
           (prefs.turn !== false ? font * 2.2 + (this.settings.order === 'thue-morse' ? board / 20 : 0) : 0),
-        bottom: vertical ? (coords ? label : 0) + 1.1 * square + label : coords || reserves ? label : 0,
+        bottom: vertical ? (coords ? label : 0) + 0.74 * square + label : coords || reserves ? label : 0,
       };
     };
     let board = Math.min(width, height);
@@ -1767,9 +1766,9 @@ export class Board {
       // Slots follow the starting reserve, so pieces keep their place as the reserve empties.
       const capSlots = Math.min(MAX_CAPS, Math.max(caps, start.caps));
       const capStep = capSlots > 1 ? Math.min(0.32, 1 / (capSlots - 1)) : 0;
-      const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + (vertical ? 0.15 : RAISE + 0.09) : 0;
+      const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + (vertical ? 0.15 : 0.12) : 0;
       const flatSlots = Math.min(MAX_FLATS, Math.max(stones, start.stones));
-      const room = length - capZone - STONE - (vertical ? 0.2 : 0.12 + RAISE + 0.14);
+      const room = length - capZone - STONE - (vertical ? 0.2 : 0.12 + 0.14);
       const flatStep = flatSlots > 1 ? Math.min(vertical ? 0.2 : 0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
       const zones: [Kind, number, number, number, number][] = [
         ['C', caps, Math.min(caps, MAX_CAPS), capStep, 0.1],

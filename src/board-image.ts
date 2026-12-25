@@ -29,7 +29,6 @@ const HOST_PADDING = 12;
 // Stack geometry in percent of a square and in squares, as in the browser board.
 const SPACING = 7;
 const STONE = 0.5;
-const RAISE = 0.21;
 const MAX_FLATS = 35;
 const MAX_CAPS = 8;
 const DIRS: Pos[] = [
@@ -506,9 +505,9 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
     const reserve = state.reserves?.[color] ?? { stones: 0, caps: 0 };
     const capSlots = Math.min(MAX_CAPS, Math.max(reserve.caps, start.caps));
     const capStep = capSlots > 1 ? Math.min(0.32, 1 / (capSlots - 1)) : 0;
-    const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + RAISE + 0.09 : 0;
+    const capZone = capSlots ? 0.1 + (capSlots - 1) * capStep + STONE + 0.12 : 0;
     const flatSlots = Math.min(MAX_FLATS, Math.max(reserve.stones, start.stones));
-    const room = size - capZone - STONE - (0.12 + RAISE + 0.14);
+    const room = size - capZone - STONE - (0.12 + 0.14);
     const flatStep = flatSlots > 1 ? Math.min(0.11, Math.max(0, room) / (flatSlots - 1)) : 0;
     const cx = reservesLeft + (color === 'W' ? 0.5 : 1.5) * cardWidth;
     const shownCap = Math.min(reserve.caps, MAX_CAPS),

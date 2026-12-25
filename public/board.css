@@ -719,8 +719,12 @@
   grid-column: 2;
   grid-row: 4;
   width: var(--tak-board);
-  height: calc(1.1 * var(--tak-sq));
+  height: calc(0.74 * var(--tak-sq));
   margin-bottom: var(--tak-label);
+}
+/* A selected piece rises out of the strip, over the grid when no coordinates separate them. */
+.tak-board.vertical .tak-reserves:has(.is-raised) {
+  z-index: 3;
 }
 .tak-reserve {
   position: relative;
@@ -791,7 +795,7 @@
   transform: translateY(calc(var(--tak-raise, 0) * -0.21 * var(--tak-sq)));
 }
 .tak-board.vertical .tak-reserve .tak-piece {
-  bottom: calc(-0.07 * var(--tak-sq));
+  bottom: calc(-0.13 * var(--tak-sq));
   transform: translateY(calc(var(--tak-raise, 0) * -0.21 * var(--tak-sq)));
 }
 .tak-board.vertical .tak-reserve[data-color="W"] .tak-piece {
