@@ -316,11 +316,43 @@ function emptyState(settings: Settings): State {
   };
 }
 
-export function parseTPS(tps: string, settings: Settings): State {
-  const text = tps
+function tpsBody(tps: string): string {
+  return tps
     .trim()
     .replace(/^\[TPS\s+"([^"]*)"\s*\]$/i, '$1')
     .trim();
+}
+
+/** Width of one TPS cell: an empty run, a stack, or the duck. */
+function tpsCellSpan(cell: string): number | undefined {
+  const value = cell.toUpperCase();
+  if (/^X(?:[1-9])?$/.test(value)) return value.length === 1 ? 1 : Number(value[1]);
+  if (value === 'D' || /^[12]+[SC]?$/.test(value)) return 1;
+  return undefined;
+}
+
+/** Square board size implied by a TPS diagram, from 3 to 9. Incomplete or non-square text has none. */
+export function tpsBoardSize(tps: string): number | undefined {
+  const diagram = tpsBody(tps).split(/\s+/)[0] ?? '';
+  if (!diagram) return undefined;
+  const rows = diagram.split('/');
+  const size = rows.length;
+  if (size < 3 || size > 9) return undefined;
+  for (const row of rows) {
+    let width = 0;
+    for (const cell of row.split(',')) {
+      const span = tpsCellSpan(cell);
+      if (span === undefined) return undefined;
+      width += span;
+      if (width > size) return undefined;
+    }
+    if (width !== size) return undefined;
+  }
+  return size;
+}
+
+export function parseTPS(tps: string, settings: Settings): State {
+  const text = tpsBody(tps);
   const [diagram, player, move, ...extra] = text.split(/\s+/);
   const moveNumber = Number(move);
   if (

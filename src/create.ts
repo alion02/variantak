@@ -7,7 +7,15 @@ import {
   sideFieldHelp,
   visibilityHelp,
 } from './rule-help.js';
-import { type Color, coord, defaultSettings, normalizeSettings, type Settings, type Side } from './rules.js';
+import {
+  type Color,
+  coord,
+  defaultSettings,
+  normalizeSettings,
+  type Settings,
+  type Side,
+  tpsBoardSize,
+} from './rules.js';
 import type { GameVisibility, Setup } from './store.js';
 import {
   $,
@@ -398,6 +406,27 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
         sides: { W: white, B: elem('B-stones') ? readSide('B') : structuredClone(white) },
       };
     }
+    // Keep default reserves and in-range holes when the board size changes.
+    function adoptSize(previous: number) {
+      if (settings.size === previous) return;
+      const oldDefault = defaultSettings(previous),
+        newDefault = defaultSettings(settings.size);
+      for (const c of ['W', 'B'] as const)
+        for (const f of ['stones', 'caps', 'carry'] as const)
+          if (settings.sides[c][f] === oldDefault.sides[c][f]) settings.sides[c][f] = newDefault.sides[c][f];
+      settings.holes = settings.holes.filter(k => k.split(',').every(v => Number(v) < settings.size));
+    }
+    function applyTpsSize() {
+      // A source position owns the size; the TPS field is disabled in that mode.
+      if (elem('tps').disabled) return false;
+      const next = tpsBoardSize(elem('tps').value);
+      if (next === undefined || next === settings.size) return false;
+      const previous = settings.size;
+      capture();
+      settings.size = next;
+      adoptSize(previous);
+      return true;
+    }
     const current = (): Setup => ({
       settings: normalizeSettings(settings),
       color,
@@ -436,14 +465,19 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     elem<HTMLSelectElement>('size').onchange = () => {
       const previous = settings.size;
       capture();
-      const oldDefault = defaultSettings(previous),
-        newDefault = defaultSettings(settings.size);
-      for (const c of ['W', 'B'] as const)
-        for (const f of ['stones', 'caps', 'carry'] as const)
-          if (settings.sides[c][f] === oldDefault.sides[c][f]) settings.sides[c][f] = newDefault.sides[c][f];
-      settings.holes = settings.holes.filter(k => k.split(',').every(v => Number(v) < settings.size));
+      adoptSize(previous);
       render();
       $<HTMLSelectElement>('[name=size]', host).focus();
+    };
+    elem('tps').oninput = () => {
+      const input = elem('tps');
+      const start = input.selectionStart;
+      const end = input.selectionEnd;
+      if (!applyTpsSize()) return;
+      render();
+      const field = $<HTMLInputElement>('[name=tps]', host);
+      field.focus();
+      if (start !== null && end !== null) field.setSelectionRange(start, end);
     };
     holeCells.forEach(
       b =>
@@ -516,6 +550,8 @@ export function mountCreate(host: HTMLElement, opts: CreateOptions) {
     };
     bindForm(form, async () => {
       capture();
+      // Pasting a TPS resizes immediately; this covers a submit that raced that update.
+      applyTpsSize();
       const setup = current();
       clearTimeout(saveJob);
       await store(setup);

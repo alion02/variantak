@@ -18,6 +18,7 @@ import {
   normalizeSettings,
   settleFlights,
   swapPending,
+  tpsBoardSize,
   visibleSquares,
 } from '../rules.js';
 
@@ -805,4 +806,19 @@ test('split torus applies per player to spreads, roads, crossroads, fog visibili
   assert.equal(hasRoad(blackSpan, s, 'B'), true);
   // White has crossroads, so completing Black's planar road wins for White.
   assert.deepEqual(finish(blackSpan, s, 'W').result, { winner: 'W', reason: 'road' });
+});
+
+test('tpsBoardSize reads a square TPS diagram and ignores incomplete text', () => {
+  assert.equal(tpsBoardSize('x5/x5/x5/x5/x5 1 1'), 5);
+  assert.equal(tpsBoardSize('[TPS "21C,x,2S/D,x2/x,1,x 2 7"]'), 3);
+  assert.equal(
+    tpsBoardSize('x,2,x,1,2,x/x2,2S,211,x,2/2,12C,x,1,D,x/1,1,121C,1221,x,2/x,2,1S,1,1,1/x,2,x2,2,x 2 17'),
+    6,
+  );
+  assert.equal(tpsBoardSize('x9/x9/x9/x9/x9/x9/x9/x9/x9 1 1'), 9);
+  assert.equal(tpsBoardSize(''), undefined);
+  assert.equal(tpsBoardSize('x5/x5/x5'), undefined);
+  assert.equal(tpsBoardSize('x6/x6/x6/x6/x6/x'), undefined);
+  assert.equal(tpsBoardSize('x2/x2'), undefined);
+  assert.equal(tpsBoardSize('x5/x5/x5/x5/x5/x5/x5/x5/x5/x5 1 1'), undefined);
 });

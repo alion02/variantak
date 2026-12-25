@@ -93,7 +93,7 @@ export const matchHelp = {
   size: 'Board width and height, from 3x3 to 9x9.',
   holes: 'Squares missing from board.',
   source: 'Start from the board position you were viewing.',
-  tps: 'Starting position in TPS notation. Leave blank for an empty board; use D for the duck.',
+  tps: 'Starting position in TPS notation. Leave blank for an empty board; use D for the duck. Board size follows the TPS.',
   separate: 'Give White and Black different piece counts, clocks, or rules.',
 } as const;
 
