@@ -8,5 +8,4 @@
 - add sounds
 - review the logic for code paths that cannot possibly be reached, and simplify
 - tournament (details tbd)
-- add formatter
 - simultak consider changing so that conflict adds increment time

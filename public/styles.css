@@ -93,7 +93,14 @@ input[type=range]:disabled { opacity: 0.4; cursor: default; }
 kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--ui-border-strong); background: var(--ui-bg); font: inherit; font-size: 11px; }
 
 /* Shell */
-#app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh is the fallback for browsers without dvh. */
+  height: 100dvh;
+  overflow: hidden;
+}
 .topbar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--ui-border); background: var(--ui-surface); }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .topbar-right { flex-shrink: 0; }

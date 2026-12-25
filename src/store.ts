@@ -106,7 +106,7 @@ function diffHistory(prev: unknown, next: unknown, path: (string | number)[], op
     const before = prev as Record<string, unknown>;
     const after = next as Record<string, unknown>;
     for (const key of Object.keys(after)) {
-      if (Object.prototype.hasOwnProperty.call(before, key)) diffHistory(before[key], after[key], [...path, key], ops);
+      if (Object.hasOwn(before, key)) diffHistory(before[key], after[key], [...path, key], ops);
       else ops.push([escapePath([...path, key]), after[key]]);
     }
     for (const key of Object.keys(before)) if (!(key in after)) ops.push([escapePath([...path, key])]);

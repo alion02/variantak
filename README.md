@@ -12,6 +12,8 @@ pnpm dev
 pnpm test
 ```
 
+[Biome](https://biomejs.dev) formats and lints the code: `pnpm lint` checks it, and `pnpm format` applies formatting, import order and safe lint fixes.
+
 For deployment, use `pnpm build` followed by `pnpm start`. The service serves both the static app and the JSON/event endpoints, so it only needs one listener. Set `HOST` and `PORT` on the server; for Cloudflare Tunnel point the tunnel's HTTP origin at this listener (e.g. `http://127.0.0.1:7414`) rather than exposing Node directly. Keep the server's persistent `data/` directory across deploys and back it up, or set `DATA_DIR` to a mounted writable directory. See [operations notes](OPERATIONS.md) for proxy behavior and variant conventions. Run one server process against the data directory. Account identity is a cookie, not a password: to use a second browser, generate a code in **Your account**, enter it in the other browser, then confirm on the original one. The cookie is reissued for another year on every authenticated request, so regular use keeps it alive; only the stored session token matters, and it does not expire server-side.
 
 ## Play

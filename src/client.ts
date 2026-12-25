@@ -441,7 +441,7 @@ function syncPieces() {
   });
 }
 function kungFuEnd(): number | undefined {
-  if (!game || game.settings.order !== 'kung-fu') return undefined;
+  if (game?.settings.order !== 'kung-fu') return undefined;
   const lastAt = timeline.entries.at(-1)?.at;
   if (game.status !== 'live' || lastAt === undefined) return lastAt;
   const flightEnd = Math.max(lastAt, ...(timeline.entries.at(-1)?.flights?.map(f => f.arrive) ?? []));
@@ -1016,7 +1016,7 @@ function refresh(update: { games?: string[]; lists?: boolean } = {}) {
   }, 100);
 }
 function onUpdate(event: MessageEvent) {
-  let update;
+  let update: Parameters<typeof refresh>[0];
   try { update = JSON.parse(event.data); } catch { /* Older servers send no details. */ }
   refresh(update ?? {});
 }

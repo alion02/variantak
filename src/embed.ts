@@ -90,12 +90,12 @@ export function gameEmbed({ settings, status, players, result }: EmbedGame): Omi
     : { title, description: `${resultText(result, players)}. Replay their game of ${rules}.`, imageAlt: 'The final position' };
 }
 
-const escape = (value: string) => value.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const escapeHtml = (value: string) => value.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 /** Fill the page's head. Embeds need absolute addresses, so the origin comes from the request. */
 export function embedTags({ title, description, image, imageAlt }: Embed, origin: string, path: string): string {
-  const meta = (attribute: string, name: string, content: string | number) => `<meta ${attribute}="${name}" content="${escape(String(content))}">`;
+  const meta = (attribute: string, name: string, content: string | number) => `<meta ${attribute}="${name}" content="${escapeHtml(String(content))}">`;
   return [
-    `<title>${escape(title === 'Variantak' ? title : `${title} - Variantak`)}</title>`,
+    `<title>${escapeHtml(title === 'Variantak' ? title : `${title} - Variantak`)}</title>`,
     meta('name', 'description', description),
     meta('property', 'og:site_name', 'Variantak'),
     meta('property', 'og:type', 'website'),
