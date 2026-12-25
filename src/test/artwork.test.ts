@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { startServer } from './http.js';
 
 test('embed artwork versions change when the rules renderer changes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'variantak-artwork-'));
@@ -15,12 +16,9 @@ test('embed artwork versions change when the rules renderer changes', async t =>
 
   async function imageVersion() {
     const { createApp } = (await import(`${entry}?revision=${++revision}`)) as typeof import('../server.js');
-    const server = createApp(join(dir, 'store.sqlite'));
-    await new Promise<void>((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail));
+    const { server, origin } = await startServer(() => createApp(join(dir, 'store.sqlite')));
     try {
-      const address = server.address();
-      assert(address && typeof address !== 'string');
-      const response = await fetch(`http://127.0.0.1:${address.port}/`);
+      const response = await fetch(`${origin}/`);
       assert.equal(response.status, 200);
       const html = await response.text();
       const image = /"og:image" content="([^"]+)"/.exec(html)?.[1];

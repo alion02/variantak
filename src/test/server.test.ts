@@ -10,6 +10,7 @@ import type { Action, Color, FlightView, Settings, State } from '../rules.js';
 import { defaultSettings, settleFlights } from '../rules.js';
 import { createApp } from '../server.js';
 import type { GameVisibility, Setup } from '../store.js';
+import { startServer } from './http.js';
 
 function settings(overrides: Partial<Settings> = {}): Settings {
   const out = defaultSettings(5);
@@ -30,11 +31,9 @@ async function fixture(t: TestContext) {
     server = undefined;
   }
   async function start() {
-    server = createApp(file);
-    await new Promise<void>((done, fail) => server!.listen(0, '127.0.0.1', done).once('error', fail));
-    const address = server.address();
-    assert(address && typeof address !== 'string');
-    origin = `http://127.0.0.1:${address.port}`;
+    const started = await startServer(() => createApp(file));
+    server = started.server;
+    origin = started.origin;
   }
   await start();
   t.after(async () => {
