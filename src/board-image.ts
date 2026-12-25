@@ -5,8 +5,9 @@ import { promisify } from 'node:util';
 import { crc32, deflate } from 'node:zlib';
 import type { Weight } from './font.js';
 import { baseline, drawText, ellipsize, fill, textWidth } from './font.js';
+import { DIR_E, DIR_N, DIR_S, DIR_W, findRoadConnectors } from './roads.js';
 import type { Color, Piece, Pos, Settings, State } from './rules.js';
-import { coord, flatCount, hasRoad, key, opposite, scheduledTurn } from './rules.js';
+import { coord, flatCount, key, opposite, scheduledTurn } from './rules.js';
 import type { BoardStyle } from './themes.js';
 import { compositeColors, isDarkColor, parseHexRgba, resolveTheme } from './themes.js';
 
@@ -31,12 +32,6 @@ const SPACING = 7;
 const STONE = 0.5;
 const MAX_FLATS = 35;
 const MAX_CAPS = 8;
-const DIRS: Pos[] = [
-  { x: 1, y: 0 },
-  { x: 0, y: 1 },
-  { x: -1, y: 0 },
-  { x: 0, y: -1 },
-];
 const COLORS: Record<Color, string> = { W: 'White', B: 'Black' };
 const theme = resolveTheme();
 const { colors, vars } = theme;
@@ -214,7 +209,7 @@ function drawPiece(canvas: Canvas, piece: Piece | 'duck', cx: number, cy: number
   canvas.box(cx, cy, w - 2 * stroke, h - 2 * stroke, paint(fill), { turn, radius: Math.max(0, radius - stroke) });
 }
 
-/** Road links of every square in screen directions, and the squares of a winning road. */
+/** Road links of every square in screen directions, and the winning-road connector mask. */
 function roads(state: State, settings: Settings) {
   const { size } = settings;
   const colorAt = (p: Pos): Color | undefined => {
@@ -223,7 +218,7 @@ function roads(state: State, settings: Settings) {
   };
   const inside = (p: Pos) => p.x >= 0 && p.y >= 0 && p.x < size && p.y < size;
   const wrap = (v: number) => (v + size) % size;
-  const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: boolean }>();
+  const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: number }>();
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const p = { x, y },
@@ -241,39 +236,18 @@ function roads(state: State, settings: Settings) {
         e: link({ x: 1, y: 0 }),
         s: link({ x: 0, y: -1 }),
         w: link({ x: -1, y: 0 }),
-        win: false,
+        win: 0,
       });
     }
   const { result } = state;
   if (result?.reason === 'road' && result.winner) {
     const mark = (color: Color) => {
-      if (settings.sides[color].torus) return hasRoad(state, settings, color);
-      let found = false;
-      const seen = new Set<string>();
-      for (const [start, info] of out) {
-        if (seen.has(start) || info.color !== color) continue;
-        const [sx, sy] = start.split(',').map(Number);
-        const group: Pos[] = [{ x: sx, y: sy }];
-        seen.add(start);
-        for (const p of group)
-          for (const vector of DIRS) {
-            const q = { x: p.x + vector.x, y: p.y + vector.y },
-              id = key(q);
-            if (!seen.has(id) && out.get(id)?.color === color) {
-              seen.add(id);
-              group.push(q);
-            }
-          }
-        const touches = (edge: (p: Pos) => boolean) => group.some(edge);
-        if (
-          (touches(p => p.x === 0) && touches(p => p.x === size - 1)) ||
-          (touches(p => p.y === 0) && touches(p => p.y === size - 1))
-        ) {
-          found = true;
-          for (const p of group) out.get(key(p))!.win = true;
-        }
+      const { links } = findRoadConnectors(size, settings.sides[color].torus, color, colorAt);
+      for (const [id, mask] of links) {
+        const entry = out.get(id);
+        if (entry && entry.color === color) entry.win |= mask;
       }
-      return found;
+      return links.size > 0;
     };
     if (!mark(result.winner) && settings.sides[result.winner].road === 'crossroads') mark(opposite(result.winner));
   }
@@ -600,19 +574,22 @@ export function boardImage({ settings, state, names, clocks }: Scene): Promise<B
     const [col, row] = id.split(',').map(Number);
     const left = column + col * S,
       top = gridTop + (size - 1 - row) * S;
-    const color = paint(colors[road.color === 'W' ? 'player1road' : 'player2road'], road.win ? 0.82 : 0.22);
+    const base = colors[road.color === 'W' ? 'player1road' : 'player2road'];
+    const dim = paint(base, 0.22);
+    const lit = paint(base, 0.82);
+    const pick = (bit: number) => (road.win & bit ? lit : dim);
     if (road.n)
       canvas.rect(
         left + third,
         row === size - 1 ? top : top - third,
         third,
         row === size - 1 ? third : 2 * third,
-        color,
+        pick(DIR_N),
       );
-    if (road.s) canvas.rect(left + third, top + 2 * third, third, third, color);
-    if (road.e) canvas.rect(left + 2 * third, top + third, col === size - 1 ? third : 2 * third, third, color);
-    if (road.w) canvas.rect(left, top + third, third, third, color);
-    canvas.rect(left + third, top + third, third, third, color);
+    if (road.s) canvas.rect(left + third, top + 2 * third, third, third, pick(DIR_S));
+    if (road.e) canvas.rect(left + 2 * third, top + third, col === size - 1 ? third : 2 * third, third, pick(DIR_E));
+    if (road.w) canvas.rect(left, top + third, third, third, pick(DIR_W));
+    canvas.rect(left + third, top + third, third, third, road.win ? lit : dim);
   }
 
   // Pieces: lower pieces first across the whole board, since a stack may reach over the square behind it.

@@ -1,4 +1,5 @@
 import type { ClockDisplay } from './clock.js';
+import { DIR_E, DIR_N, DIR_S, DIR_W, findRoadConnectors } from './roads.js';
 import type { Action, Color, Kind, Piece, Pos, Settings, State } from './rules.js';
 import {
   actionId,
@@ -7,7 +8,6 @@ import {
   coord,
   flatCount,
   forcedPlacement,
-  hasRoad,
   inVoidRing,
   isLegalSpreadPrefix,
   key,
@@ -124,6 +124,11 @@ function plus(a: Pos, b: Pos): Pos {
 function position(id: string): Pos {
   const [x, y] = id.split(',').map(Number);
   return { x, y };
+}
+function flipMask(mask: number): number {
+  return (
+    (mask & DIR_N ? DIR_S : 0) | (mask & DIR_S ? DIR_N : 0) | (mask & DIR_E ? DIR_W : 0) | (mask & DIR_W ? DIR_E : 0)
+  );
 }
 function top<T>(array: T[]): T | undefined {
   return array[array.length - 1];
@@ -1139,7 +1144,7 @@ export class Board {
     );
   }
 
-  /** Road links of each visible square in screen directions, and the squares of a winning road. */
+  /** Road links of each visible square in screen directions, and the winning-road connector mask. */
   private roads() {
     const { size } = this.settings;
     const result = this.options!.state.result;
@@ -1149,7 +1154,7 @@ export class Board {
     };
     const flip = this.prefs.flip ? -1 : 1;
     const screen = { n: { x: 0, y: flip }, e: { x: flip, y: 0 }, s: { x: 0, y: -flip }, w: { x: -flip, y: 0 } };
-    const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: boolean }>();
+    const out = new Map<string, { color: Color; n: boolean; e: boolean; s: boolean; w: boolean; win: number }>();
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const p = { x, y },
@@ -1166,37 +1171,17 @@ export class Board {
           e: link(screen.e),
           s: link(screen.s),
           w: link(screen.w),
-          win: false,
+          win: 0,
         });
       }
     if (result?.reason === 'road' && result.winner) {
       const mark = (color: Color) => {
-        if (this.settings.sides[color].torus) return hasRoad(this.options!.state, this.settings, color);
-        let found = false;
-        const seen = new Set<string>();
-        for (const [start, info] of out) {
-          if (seen.has(start) || info.color !== color) continue;
-          const group = [position(start)];
-          seen.add(start);
-          for (const p of group)
-            for (const vector of DIRS) {
-              const q = plus(p, vector),
-                id = key(q);
-              if (!seen.has(id) && out.get(id)?.color === color) {
-                seen.add(id);
-                group.push(q);
-              }
-            }
-          const touches = (edge: (p: Pos) => boolean) => group.some(edge);
-          if (
-            (touches(p => p.x === 0) && touches(p => p.x === size - 1)) ||
-            (touches(p => p.y === 0) && touches(p => p.y === size - 1))
-          ) {
-            found = true;
-            for (const p of group) out.get(key(p))!.win = true;
-          }
+        const { links } = findRoadConnectors(size, this.settings.sides[color].torus, color, colorAt);
+        for (const [id, mask] of links) {
+          const entry = out.get(id);
+          if (entry && entry.color === color) entry.win |= this.prefs.flip ? flipMask(mask) : mask;
         }
-        return found;
+        return links.size > 0;
       };
       if (!mark(result.winner) && this.settings.sides[result.winner].road === 'crossroads')
         mark(opposite(result.winner));
@@ -1297,13 +1282,20 @@ export class Board {
     if (road && (this.prefs.roads !== false || road.win)) {
       button.classList.add(`p${PLAYER[road.color]}`);
       const layer = element('span', 'tak-road');
-      const lit = road.win ? 'win' : 'conn';
-      for (const side of ['s', 'w', 'n', 'e'] as const) {
+      const sides = [
+        ['s', DIR_S],
+        ['w', DIR_W],
+        ['n', DIR_N],
+        ['e', DIR_E],
+      ] as const;
+      for (const [side, bit] of sides) {
         if (!road[side]) continue;
+        const win = (road.win & bit) !== 0;
+        if (this.prefs.roads === false && !win) continue;
         const edge = (side === 'n' && where.y === 0) || (side === 'e' && where.x === size - 1);
-        layer.append(element('span', `${side} ${lit}${edge ? ' edge' : ''}`));
+        layer.append(element('span', `${side} ${win ? 'win' : 'conn'}${edge ? ' edge' : ''}`));
       }
-      if (layer.childElementCount) layer.append(element('span', `center ${lit}`));
+      if (layer.childElementCount) layer.append(element('span', `center ${road.win ? 'win' : 'conn'}`));
       button.append(layer);
     }
     if (fog) button.append(element('span', 'tak-fog'));

@@ -546,7 +546,7 @@ function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string,
 
 // A position may be unchanged across releases even when its artwork or font changed.
 const artwork = createHash('sha256');
-for (const file of ['board-image.js', 'font.js', 'embed-font.json', 'themes.js', 'rules.js']) {
+for (const file of ['board-image.js', 'font.js', 'embed-font.json', 'themes.js', 'rules.js', 'roads.js']) {
   artwork.update(readFileSync(new URL(file, import.meta.url)));
 }
 const sceneKey = (scene: Scene) => artwork.copy().update(JSON.stringify(scene)).digest('base64url').slice(0, 12);

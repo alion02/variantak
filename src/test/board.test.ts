@@ -1217,6 +1217,64 @@ test('a void preview stops before a capstone the side may not drop there', () =>
   });
 });
 
+test('winning road lights only minimal road connectors for planar and torus boards, respecting roads pref and flip', () => {
+  withFakeDom(({ root }) => {
+    const stone = { color: 'W', kind: 'F' } as const;
+    const square = (id: string) => root.querySelectorAll('.tak-square').find(el => el.dataset.key === id)!;
+    const classes = (id: string) =>
+      square(id)
+        .querySelector('.tak-road')
+        ?.children.map(el => el.className)
+        .sort() ?? [];
+
+    // Planar: vertical road along file a with a dead-end spur at b2.
+    const settings = defaultSettings(3);
+    settings.opening = 'none';
+    const state = {
+      ...initialState(settings),
+      board: { '0,0': [stone], '0,1': [stone], '0,2': [stone], '1,1': [stone] },
+      result: { winner: 'W' as const, reason: 'road' },
+    };
+    const board = new Board(root as unknown as HTMLElement, () => {});
+    board.update({ state, settings, actor: 'W', interactive: false });
+    assert.deepEqual(classes('0,1'), ['center win', 'e conn', 'n win', 's win', 'w conn']);
+    assert.deepEqual(classes('1,1'), ['center conn', 'w conn']);
+    assert.deepEqual(classes('0,0'), ['center win', 'n win', 's win', 'w conn']);
+    assert.deepEqual(classes('0,2'), ['center win', 'n win edge', 's win', 'w conn']);
+
+    // With roads pref disabled, only winning connectors remain.
+    board.update({ state, settings, actor: 'W', interactive: false, prefs: { roads: false } });
+    assert.deepEqual(classes('0,1'), ['center win', 'n win', 's win']);
+    assert.deepEqual(classes('1,1'), []);
+
+    // With flip enabled, board-direction win bits flip to screen directions.
+    const horiz = {
+      ...initialState(settings),
+      board: { '0,1': [stone], '1,1': [stone], '2,1': [stone], '1,2': [stone] },
+      result: { winner: 'W' as const, reason: 'road' },
+    };
+    board.update({ state: horiz, settings, actor: 'W', interactive: false, prefs: { flip: true } });
+    // On a flipped board, b2's north link (to spur b3) renders as screen south (.s).
+    assert.deepEqual(classes('1,1'), ['center win', 'e win', 's conn', 'w win']);
+
+    // Torus: horizontal loop along row 2 with a spur at b3 lights only the loop (including seam edges).
+    const torusSettings = defaultSettings(3);
+    torusSettings.opening = 'none';
+    torusSettings.sides.W.torus = true;
+    const torusState = {
+      ...initialState(torusSettings),
+      board: { '0,1': [stone], '1,1': [stone], '2,1': [stone], '1,2': [stone] },
+      result: { winner: 'W' as const, reason: 'road' },
+    };
+    board.update({ state: torusState, settings: torusSettings, actor: 'W', interactive: false });
+    assert.deepEqual(classes('0,1'), ['center win', 'e win', 'w win']);
+    assert.deepEqual(classes('1,1'), ['center win', 'e win', 'n conn', 'w win']);
+    assert.deepEqual(classes('2,1'), ['center win', 'e win edge', 'w win']);
+    assert.deepEqual(classes('1,2'), ['center conn', 's conn']);
+    board.destroy();
+  });
+});
+
 test('board CSS fades a preview as one group, never piece by piece', () => {
   const css = readFileSync(new URL('../../public/board.css', import.meta.url), 'utf8');
   assert.ok(!css.includes('.tak-piece.is-ghost'), 'no per-piece ghost styling');
