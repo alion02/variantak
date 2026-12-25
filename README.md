@@ -42,6 +42,7 @@ For a real deployment, see [operations](docs/operations.md).
 | [Operations](docs/operations.md) | Deployment, proxies, data and backups, accounts. |
 | [Performance](docs/performance.md) | Network statistics and diagnosing lag. |
 | [Agent guide](AGENTS.md) | Orientation and conventions for coding agents. |
+| [Contributing](CONTRIBUTING.md) | Pull requests and the contributor license agreement. |
 
 ## License
 
